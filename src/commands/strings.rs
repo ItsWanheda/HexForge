@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn extracts_ascii_and_utf16_strings() {
-        let ascii = extract_ascii(&b"..hello\0world"[..], 4, 10, 128).unwrap();
+        let ascii = extract_ascii(&b"\x01\x02hello\0world"[..], 4, 10, 128).unwrap();
         assert_eq!(ascii.entries.len(), 2);
         assert_eq!(ascii.entries[0].offset, 2);
 
