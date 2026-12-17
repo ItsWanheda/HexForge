@@ -93,6 +93,7 @@ hexforge --help
 - [Contributing Guide](CONTRIBUTING.md) — development setup and pull request expectations.
 - [Security Policy](SECURITY.md) — supported versions and vulnerability reporting.
 - [Code of Conduct](CODE_OF_CONDUCT.md) — community participation standards.
+- [Accessibility](ACCESSIBILITY.md) — current accessibility features, limitations, and feedback.
 
 ## Tests
 
