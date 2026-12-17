@@ -1,0 +1,9 @@
+[package]
+name = "hexforge"
+version = "0.1.0"
+edition = "2021"
+description = "A lightweight command-line tool for inspecting binary files."
+readme = "README.md"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
