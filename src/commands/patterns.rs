@@ -82,7 +82,7 @@ fn detect_repeats<R: Read>(
     mut reader: R,
     pattern_length: usize,
 ) -> io::Result<(HashMap<Vec<u8>, PatternOccurrence>, u64, bool)> {
-    let mut patterns = HashMap::new();
+    let mut patterns: HashMap<Vec<u8>, PatternOccurrence> = HashMap::new();
     let mut chunk = vec![0_u8; READ_BUFFER_SIZE];
     let mut carry = Vec::with_capacity(pattern_length - 1);
     let mut consumed = 0_u64;
