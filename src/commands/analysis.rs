@@ -156,10 +156,10 @@ pub fn detect_signatures(prefix: &[u8]) -> Vec<SignatureMatch> {
     ];
 
     for (format, description, signature) in signatures {
-        if prefix.starts_with(*signature) {
+        if prefix.starts_with(signature) {
             matches.push(SignatureMatch {
-                format: *format,
-                description: *description,
+                format,
+                description,
                 offset: 0,
             });
         }
