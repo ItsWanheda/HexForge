@@ -1,38 +1,35 @@
 # HexForge
 
-HexForge is a lightweight Rust command-line toolkit for inspecting and analyzing binary files. It presents bytes in hexadecimal, decimal, binary, and ASCII forms, and provides practical search, comparison, file-signature, entropy, byte-statistics, endianness, and export commands.
+HexForge is a lightweight Rust command-line toolkit for inspecting and analyzing binary files. It presents bytes in hexadecimal, decimal, binary, and ASCII forms, and provides search, comparison, file-signature recognition, structural header inspection, entropy, string extraction, offset mapping, checksums, and byte-level analysis.
 
-The v0.2.0 work is currently under development on the v0.2.0 branch. It has not been declared a stable release.
+The v0.2.0 work is under development on the v0.2.0 branch. It has not been declared a stable release.
 
 ## Features
 
-### Binary inspection
+### Binary inspection and search
 - Display file bytes as hexadecimal, decimal, binary, or combined output.
 - Show zero-based file offsets and a printable ASCII preview.
-- Start at a decimal or hexadecimal offset and limit the displayed range.
-- Configure row width from 1 to 64 bytes.
-- Stream file content instead of loading the complete file into memory.
+- Search hexadecimal, UTF-8/ASCII, and byte-aligned binary patterns.
+- Compare files byte by byte, including size differences.
+- Preserve matches across read-buffer boundaries.
 
-### Searching
-- Search for hexadecimal byte sequences.
-- Search for UTF-8 text represented as ASCII input.
-- Search for byte-aligned binary patterns.
-- Report every match count while limiting the number of printed offsets.
-- Preserve matches that cross internal read-buffer boundaries.
-
-### Comparison and analysis
-- Compare two files byte by byte, including size differences.
-- Recognize common file signatures from the beginning of a file.
-- Calculate Shannon entropy in bits per byte.
-- Calculate frequencies for all 256 possible byte values.
+### Advanced binary analysis
+- Calculate Shannon entropy and 256-value byte-frequency distributions.
+- Identify known magic-byte signatures using a curated built-in database.
+- Extract printable ASCII, UTF-16LE, and UTF-16BE strings.
+- Detect contiguous null-byte regions.
+- Detect repeated fixed-length byte sequences with bounded candidate tracking.
+- Render a text histogram of byte frequencies.
+- Map fixed-size file regions and calculate per-region entropy and byte percentages.
+- Calculate CRC32 and SHA-256 checksums.
+- Inspect selected structural header fields in ELF, PE, PNG, ZIP, and PDF files.
 - Interpret 16-, 32-, and 64-bit signed or unsigned integers using either byte order.
 
-### Export
-- Export statistics, entropy, signature results, or the complete analysis.
-- Write JSON or plain-text reports.
+### Reporting
+- Export the original file-level statistics, entropy, and signature analysis to JSON or text.
 - Refuse to overwrite an existing export destination.
 
-All inspection and analysis commands are read-only with respect to their input files. Export creates a separate output file.
+All analysis commands treat input files as read-only. Export creates a separate output file.
 
 ## Requirements
 
@@ -41,8 +38,6 @@ All inspection and analysis commands are read-only with respect to their input f
 
 ## Build
 
-Clone the repository and build the current source:
-
 ~~~bash
 git clone https://github.com/ItsWanheda/HexForge.git
 cd HexForge
@@ -50,102 +45,136 @@ git switch v0.2.0
 cargo build --release
 ~~~
 
-The original file-first inspection form remains available for compatibility, so `hexforge sample.bin --format all` is equivalent to `hexforge inspect sample.bin --format all`.
-
-The executable is available at:
-
-- Linux/macOS: target/release/hexforge
-- Windows: target/release/hexforge.exe
+The original file-first inspection form remains supported: hexforge sample.bin --format all is equivalent to hexforge inspect sample.bin --format all.
 
 ## Usage
 
-### Inspect a file
+### Inspect and search
 
 ~~~bash
-hexforge inspect sample.bin
-hexforge inspect sample.bin --format all
-hexforge inspect sample.bin --offset 0x20 --length 0x80 --width 8
-~~~
-
-Supported display formats are hex, decimal, binary, and all.
-
-### Search byte patterns
-
-~~~bash
+hexforge inspect firmware.bin --offset 0x20 --length 0x80 --format all
 hexforge search firmware.bin --hex "48 8B FF"
 hexforge search firmware.bin --ascii "firmware"
 hexforge search firmware.bin --binary "01001000 10001011"
-~~~
-
-Hexadecimal input accepts spaced or compact byte pairs. Binary input must contain complete 8-bit bytes. Search results are reported as zero-based byte offsets.
-
-### Compare files
-
-~~~bash
-hexforge compare original.bin modified.bin
 hexforge compare original.bin modified.bin --max-diffs 250
 ~~~
 
-A missing byte on one side of a size mismatch is shown as EOF.
-
-### Identify file signatures
+### Identify signatures and structures
 
 ~~~bash
-hexforge signatures sample.bin
+hexforge signatures firmware.bin
+hexforge structure firmware.bin
 ~~~
 
-Signature matches are based on a small built-in set of common file headers. A match does not prove that a file is valid or safe.
+The signature database is curated rather than exhaustive. Structural inspection reads selected headers; it is not a complete parser or file-integrity validator.
 
-### Analyze entropy and byte frequencies
+### Extract strings
 
 ~~~bash
-hexforge entropy sample.bin
-hexforge stats sample.bin
+hexforge strings firmware.bin
+hexforge strings firmware.bin --encoding ascii --min-length 6
+hexforge strings firmware.bin --encoding utf16le --min-length 4
+hexforge strings firmware.bin --encoding utf16be --max-strings 200
 ~~~
 
-Entropy is a statistical measurement, not a malware verdict. The text statistics view shows the most frequent byte values; exports contain the complete frequency table.
+Encoding accepts ascii, utf16le, utf16be, or all. Scans are byte-aligned from the beginning of the file. Output is bounded by max-strings and max-string-bytes.
 
-### Interpret integer endianness
+### Analyze null bytes and repeated patterns
 
 ~~~bash
-hexforge endian sample.bin --offset 0x10 --type u32 --endian big
-hexforge endian sample.bin --offset 0x10 --type i16 --endian little
+hexforge nulls firmware.bin --min-run 4
+hexforge patterns firmware.bin --pattern-length 8 --min-occurrences 3
 ~~~
 
-Supported integer types are u16, u32, u64, i16, i32, and i64. The bytes are read in file order and interpreted using the selected endianness.
+Repeated-pattern detection is bounded to 100,000 unique candidates. When that cap is reached, the command reports that unseen candidates may have been skipped.
 
-### Export analysis
+### Histogram and offset mapping
 
 ~~~bash
-hexforge export sample.bin --analysis all --format json --output analysis.json
-hexforge export sample.bin --analysis stats --format text --output stats.txt
+hexforge histogram firmware.bin
+hexforge histogram firmware.bin --all-values --width 24
+hexforge map firmware.bin --segment-size 4096 --max-segments 128
 ~~~
 
-Analysis choices are all, stats, entropy, and signatures. Formats are json and text. The destination must not already exist.
+The offset map reports inclusive start/end byte offsets, segment size, local Shannon entropy, zero-byte percentage, and printable-ASCII percentage.
 
-### Help and tests
+### Checksums and integer interpretation
+
+~~~bash
+hexforge checksum firmware.bin
+hexforge endian firmware.bin --offset 0x10 --type u32 --endian big
+hexforge endian firmware.bin --offset 0x10 --type i16 --endian little
+~~~
+
+Checksums include CRC32 and SHA-256. Integer types are u16, u32, u64, i16, i32, and i64.
+
+### Export existing file-level reports
+
+~~~bash
+hexforge export firmware.bin --analysis all --format json --output report.json
+hexforge export firmware.bin --analysis stats --format text --output stats.txt
+~~~
+
+Export currently covers the original aggregate statistics, entropy, and magic-signature report. The newer focused analysis commands print their own bounded text reports.
+
+### Help, tests, and quality checks
 
 ~~~bash
 hexforge --help
-hexforge search --help
+hexforge strings --help
 cargo fmt --all -- --check
 cargo test --all-targets
 cargo clippy --all-targets --all-features -- -D warnings
+cargo build --release
+~~~
+
+## Project structure
+
+~~~text
+src/
+├── main.rs
+├── cli.rs
+├── binary.rs
+├── output.rs
+├── commands/
+│   ├── analysis.rs
+│   ├── checksum.rs
+│   ├── compare.rs
+│   ├── endian.rs
+│   ├── export.rs
+│   ├── histogram.rs
+│   ├── inspect.rs
+│   ├── nulls.rs
+│   ├── offset_map.rs
+│   ├── patterns.rs
+│   ├── search.rs
+│   ├── strings.rs
+│   └── structure.rs
+└── formats/
+    ├── mod.rs
+    ├── elf.rs
+    ├── pe.rs
+    ├── png.rs
+    └── zip.rs
+
+tests/
+├── cli.rs
+└── advanced_analysis.rs
 ~~~
 
 ## Documentation
 
-- [Command-line Reference](docs/CLI.md) — subcommands, options, output formats, and examples.
-- [Design Notes](docs/DESIGN.md) — byte representation, search behavior, analysis methods, and implementation boundaries.
-- [Changelog](CHANGELOG.md) — notable changes by version.
-- [Contributing Guide](CONTRIBUTING.md) — development setup and pull request expectations.
-- [Security Policy](SECURITY.md) — supported development line and vulnerability reporting.
-- [Code of Conduct](CODE_OF_CONDUCT.md) — community participation standards.
-- [Accessibility](ACCESSIBILITY.md) — current accessibility features, limitations, and feedback.
+- [Command-line Reference](docs/CLI.md)
+- [Design Notes](docs/DESIGN.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Accessibility](ACCESSIBILITY.md)
 
 ## Current boundaries
 
-HexForge v0.2.0 remains a read-only analysis utility. It does not patch or modify input files, execute inspected files, perform malware verdicts, parse full executable formats such as ELF or PE, or guarantee that a detected file signature is correct. Binary search currently operates on complete byte-aligned patterns, not arbitrary bit offsets.
+HexForge v0.2.0 remains a read-only analysis utility. Structural inspection is intentionally partial and currently examines selected ELF, PE, PNG, ZIP, and PDF header fields. Magic-byte matches, entropy, and checksums are not malware verdicts or proof of authenticity. Repeating-pattern detection has a bounded candidate table, string extraction has a per-string byte cap, and binary search remains byte-aligned. HexForge does not patch input files, execute inspected files, or claim to validate complete file formats.
 
 ## License
 

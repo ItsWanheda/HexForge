@@ -47,53 +47,35 @@ pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
 
     loop {
         let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-
+        if count == 0 { break; }
         if prefix.len() < SIGNATURE_PREFIX_SIZE {
             let needed = SIGNATURE_PREFIX_SIZE - prefix.len();
             prefix.extend_from_slice(&buffer[..count.min(needed)]);
         }
-
         for byte in &buffer[..count] {
             counts[*byte as usize] += 1;
             if byte.is_ascii_graphic() || *byte == b' ' {
                 printable_ascii_bytes += 1;
             }
         }
-
         total += count as u64;
     }
 
     let unique_values = counts.iter().filter(|count| **count > 0).count();
-    let zero_bytes = counts[0];
     let entropy = if total == 0 {
         0.0
     } else {
-        counts
-            .iter()
-            .filter(|count| **count > 0)
-            .map(|count| {
-                let probability = *count as f64 / total as f64;
-                -probability * probability.log2()
-            })
-            .sum()
+        counts.iter().filter(|count| **count > 0).map(|count| {
+            let probability = *count as f64 / total as f64;
+            -probability * probability.log2()
+        }).sum()
     };
 
-    let frequencies = counts
-        .iter()
-        .enumerate()
-        .map(|(value, count)| ByteFrequency {
-            value: value as u8,
-            count: *count,
-            percentage: if total == 0 {
-                0.0
-            } else {
-                (*count as f64 / total as f64) * 100.0
-            },
-        })
-        .collect();
+    let frequencies = counts.iter().enumerate().map(|(value, count)| ByteFrequency {
+        value: value as u8,
+        count: *count,
+        percentage: if total == 0 { 0.0 } else { (*count as f64 / total as f64) * 100.0 },
+    }).collect();
 
     Ok(FileAnalysis {
         file: path.display().to_string(),
@@ -101,7 +83,7 @@ pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
         entropy_bits_per_byte: entropy,
         statistics: ByteStatistics {
             unique_values,
-            zero_bytes,
+            zero_bytes: counts[0],
             printable_ascii_bytes,
             frequencies,
         },
@@ -111,76 +93,57 @@ pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
 
 pub fn detect_signatures(prefix: &[u8]) -> Vec<SignatureMatch> {
     let mut matches = Vec::new();
-
+    let rar5 = b"Rar!\x1A\x07\x01\x00";
     let signatures: &[(&str, &str, &[u8])] = &[
-        (
-            "PNG",
-            "Portable Network Graphics image",
-            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
-        ),
+        ("PNG", "Portable Network Graphics image", &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
         ("JPEG", "JPEG image", &[0xFF, 0xD8, 0xFF]),
         ("GIF87a", "GIF image (87a)", b"GIF87a"),
         ("GIF89a", "GIF image (89a)", b"GIF89a"),
         ("PDF", "PDF document", b"%PDF-"),
         ("ZIP", "ZIP archive", &[b'P', b'K', 0x03, 0x04]),
+        ("ZIP (empty archive)", "ZIP end-of-central-directory record", &[b'P', b'K', 0x05, 0x06]),
         ("GZIP", "GZIP compressed data", &[0x1F, 0x8B]),
-        (
-            "ELF",
-            "Executable and Linkable Format",
-            &[0x7F, b'E', b'L', b'F'],
-        ),
+        ("ELF", "Executable and Linkable Format", &[0x7F, b'E', b'L', b'F']),
         ("MZ", "DOS/Windows executable candidate", b"MZ"),
-        (
-            "7-Zip",
-            "7-Zip archive",
-            &[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C],
-        ),
+        ("7-Zip", "7-Zip archive", &[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C]),
+        ("RAR5", "RAR 5 archive", rar5),
         ("RAR", "RAR archive", &[b'R', b'a', b'r', b'!', 0x1A, 0x07]),
         ("BMP", "Bitmap image", b"BM"),
-        (
-            "SQLite",
-            "SQLite 3 database",
-            &[
-                b'S', b'Q', b'L', b'i', b't', b'e', b' ', b'f', b'o', b'r', b'm', b'a', b't', b' ',
-                b'3', 0,
-            ],
-        ),
-        (
-            "OLE",
-            "OLE compound document",
-            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
-        ),
+        ("SQLite", "SQLite 3 database", b"SQLite format 3\0"),
+        ("OLE", "OLE compound document", &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]),
         ("TIFF (little-endian)", "TIFF image", &[b'I', b'I', 0x2A, 0]),
         ("TIFF (big-endian)", "TIFF image", &[b'M', b'M', 0, 0x2A]),
         ("MP3/ID3", "MP3 audio with ID3 metadata", b"ID3"),
+        ("OGG", "Ogg container", b"OggS"),
+        ("FLAC", "FLAC audio", b"fLaC"),
     ];
 
     for (format, description, signature) in signatures {
+        if *format == "RAR" && prefix.starts_with(rar5) {
+            continue;
+        }
         if prefix.starts_with(signature) {
-            matches.push(SignatureMatch {
-                format,
-                description,
-                offset: 0,
-            });
+            matches.push(SignatureMatch { format, description, offset: 0 });
         }
     }
 
     if prefix.len() >= 12 && prefix.starts_with(b"RIFF") {
         if &prefix[8..12] == b"WAVE" {
-            matches.push(SignatureMatch {
-                format: "WAV",
-                description: "RIFF/WAVE audio",
-                offset: 0,
-            });
+            matches.push(SignatureMatch { format: "WAV", description: "RIFF/WAVE audio", offset: 0 });
         } else if &prefix[8..12] == b"WEBP" {
-            matches.push(SignatureMatch {
-                format: "WebP",
-                description: "WebP image",
-                offset: 0,
-            });
+            matches.push(SignatureMatch { format: "WebP", description: "WebP image", offset: 0 });
+        } else if &prefix[8..12] == b"AVI " {
+            matches.push(SignatureMatch { format: "AVI", description: "RIFF/AVI video", offset: 0 });
         }
     }
 
+    if prefix.len() >= 8 && &prefix[4..8] == b"ftyp" {
+        matches.push(SignatureMatch {
+            format: "ISO BMFF",
+            description: "ISO Base Media File Format (e.g. MP4) container",
+            offset: 4,
+        });
+    }
     matches
 }
 
@@ -188,8 +151,7 @@ pub fn run_signatures(path: &Path) -> Result<(), Box<dyn Error>> {
     let file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut prefix = Vec::with_capacity(SIGNATURE_PREFIX_SIZE);
-    file.take(SIGNATURE_PREFIX_SIZE as u64)
-        .read_to_end(&mut prefix)?;
+    file.take(SIGNATURE_PREFIX_SIZE as u64).read_to_end(&mut prefix)?;
     let signatures = detect_signatures(&prefix);
 
     println!("HexForge - File Signatures");
@@ -199,13 +161,10 @@ pub fn run_signatures(path: &Path) -> Result<(), Box<dyn Error>> {
         println!("No known signature matched the beginning of this file.");
     } else {
         for signature in &signatures {
-            println!(
-                "{} at 0x{:X}: {}",
-                signature.format, signature.offset, signature.description
-            );
+            println!("{} at 0x{:X}: {}", signature.format, signature.offset, signature.description);
         }
     }
-    println!("Only the file header is checked; signatures do not prove file safety or validity.");
+    println!("The curated signature list is not exhaustive; matches do not prove file safety or validity.");
     Ok(())
 }
 
@@ -227,20 +186,11 @@ pub fn run_stats(path: &Path) -> Result<(), Box<dyn Error>> {
     println!("Size: {} bytes", report.size_bytes);
     println!("Unique byte values: {}", report.statistics.unique_values);
     println!("Zero bytes: {}", report.statistics.zero_bytes);
-    println!(
-        "Printable ASCII bytes: {}",
-        report.statistics.printable_ascii_bytes
-    );
+    println!("Printable ASCII bytes: {}", report.statistics.printable_ascii_bytes);
 
-    let mut common: Vec<_> = report
-        .statistics
-        .frequencies
-        .iter()
-        .filter(|item| item.count > 0)
-        .cloned()
-        .collect();
+    let mut common: Vec<_> = report.statistics.frequencies.iter()
+        .filter(|item| item.count > 0).cloned().collect();
     common.sort_by_key(|item| (std::cmp::Reverse(item.count), item.value));
-
     println!();
     println!("MOST FREQUENT BYTE VALUES");
     println!("HEX     DECIMAL     COUNT       PERCENT");
@@ -250,7 +200,6 @@ pub fn run_stats(path: &Path) -> Result<(), Box<dyn Error>> {
             item.value, item.value, item.count, item.percentage
         );
     }
-
     Ok(())
 }
 
@@ -267,11 +216,22 @@ mod tests {
     #[test]
     fn detects_riff_subtypes() {
         let wav = b"RIFF0000WAVE";
-        let found = detect_signatures(wav);
-        assert!(found.iter().any(|entry| entry.format == "WAV"));
+        assert!(detect_signatures(wav).iter().any(|entry| entry.format == "WAV"));
         let webp = b"RIFF0000WEBP";
-        let found = detect_signatures(webp);
-        assert!(found.iter().any(|entry| entry.format == "WebP"));
+        assert!(detect_signatures(webp).iter().any(|entry| entry.format == "WebP"));
+    }
+
+    #[test]
+    fn detects_iso_media_containers() {
+        let found = detect_signatures(b"\0\0\0\x18ftypisom");
+        assert!(found.iter().any(|entry| entry.format == "ISO BMFF" && entry.offset == 4));
+    }
+
+    #[test]
+    fn identifies_rar5_without_duplicate_rar_match() {
+        let found = detect_signatures(b"Rar!\x1A\x07\x01\x00");
+        assert_eq!(found.iter().filter(|entry| entry.format.starts_with("RAR")).count(), 1);
+        assert!(found.iter().any(|entry| entry.format == "RAR5"));
     }
 
     #[test]

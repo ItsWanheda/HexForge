@@ -2,12 +2,14 @@
 
 ## Supported versions
 
-The v0.2.0 development branch is the active development line for security-related fixes.
+The v0.2.0 branch is the active development line for security-related fixes. No stable v0.2.0 release has been tagged yet.
 
-| Version | Status |
+| Version or branch | Support status |
 | --- | --- |
-| 0.2.0 development branch | Active development; security fixes are considered here. |
-| 0.1.x | Legacy baseline; fixes are not guaranteed. |
+| v0.2.0 development branch | Active; security fixes are considered here. |
+| v0.1.x | Legacy baseline; no ongoing fixes are guaranteed. |
+| Earlier versions and untagged snapshots | Unsupported. |
+| main | Integration/default branch; active v0.2.0 development work is maintained on v0.2.0. |
 
 A version is considered a stable release only after a release tag and published release notes exist.
 
@@ -29,8 +31,10 @@ Do not include secrets, personal data, or files you are not authorized to share.
 
 ## Security scope
 
-HexForge is a local binary inspection and analysis utility. It does not intentionally execute inspected files or modify input files. The export command writes to a separate destination and refuses to overwrite an existing file.
+HexForge is a local binary inspection and analysis utility. It treats input files as read-only and does not intentionally execute inspected content. Export writes to a separate destination and refuses to overwrite an existing file.
 
-File-signature matches and entropy values are indicators only. They are not malware detections, file validation, or safety guarantees. Treat files from untrusted sources as untrusted input, keep the application and Rust toolchain updated, and do not execute a file merely because HexForge recognizes its signature.
+The new format readers inspect selected headers only. They are not full validators. String extraction, repeated-pattern analysis, and offset mapping use explicit output or memory limits, but users should still treat untrusted files as untrusted input and keep HexForge and the Rust toolchain updated.
+
+File-signature matches, entropy values, and checksums are not malware verdicts or proof of authenticity. Compare checksums against trusted references and do not execute a file merely because HexForge recognizes its signature.
 
 Reports will be reviewed when possible; no specific response or resolution time is guaranteed.

@@ -131,6 +131,88 @@ pub enum Commands {
         #[arg(short, long)]
         output: PathBuf,
     },
+
+    /// Extract printable ASCII, UTF-16LE, and UTF-16BE strings.
+    Strings {
+        /// File to scan.
+        file: PathBuf,
+        /// String encoding to scan.
+        #[arg(long, value_enum, default_value = "all")]
+        encoding: StringEncoding,
+        /// Minimum decoded character count.
+        #[arg(long, default_value_t = 4)]
+        min_length: usize,
+        /// Maximum number of extracted strings to display.
+        #[arg(long, default_value_t = 1000)]
+        max_strings: usize,
+        /// Maximum bytes retained for one string.
+        #[arg(long, default_value_t = 1_048_576)]
+        max_string_bytes: usize,
+    },
+
+    /// Find contiguous regions of zero bytes.
+    Nulls {
+        /// File to scan.
+        file: PathBuf,
+        /// Minimum zero-run length to report.
+        #[arg(long, default_value_t = 1)]
+        min_run: u64,
+        /// Maximum zero-byte regions to display.
+        #[arg(long, default_value_t = 100)]
+        max_regions: usize,
+    },
+
+    /// Find repeated fixed-length byte sequences.
+    Patterns {
+        /// File to scan.
+        file: PathBuf,
+        /// Length of each candidate byte sequence (2-64).
+        #[arg(long, default_value_t = 4)]
+        pattern_length: usize,
+        /// Minimum number of occurrences to report.
+        #[arg(long, default_value_t = 2)]
+        min_occurrences: u64,
+        /// Maximum repeated sequences to display.
+        #[arg(long, default_value_t = 100)]
+        max_patterns: usize,
+    },
+
+    /// Render a text histogram of byte frequencies.
+    Histogram {
+        /// File to analyze.
+        file: PathBuf,
+        /// Maximum bar width in terminal characters (1-120).
+        #[arg(long, default_value_t = 40)]
+        width: usize,
+        /// Include byte values that do not occur in the file.
+        #[arg(long)]
+        all_values: bool,
+    },
+
+    /// Divide a file into fixed-size regions and calculate per-region statistics.
+    #[command(name = "map")]
+    OffsetMap {
+        /// File to map.
+        file: PathBuf,
+        /// Region size in bytes (1-16777216).
+        #[arg(long, default_value_t = 4096)]
+        segment_size: usize,
+        /// Maximum number of region rows to display.
+        #[arg(long, default_value_t = 256)]
+        max_segments: usize,
+    },
+
+    /// Calculate CRC32 and SHA-256 checksums using streaming reads.
+    Checksum {
+        /// File to hash.
+        file: PathBuf,
+    },
+
+    /// Inspect basic structural fields in supported ELF, PE, PNG, ZIP, and PDF files.
+    Structure {
+        /// File to inspect.
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -217,6 +299,16 @@ pub enum AnalysisType {
 pub enum ExportFormat {
     Json,
     Text,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum StringEncoding {
+    Ascii,
+    #[value(name = "utf16le")]
+    Utf16Le,
+    #[value(name = "utf16be")]
+    Utf16Be,
+    All,
 }
 
 pub fn parse_number(value: &str) -> Result<u64, String> {

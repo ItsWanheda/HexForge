@@ -4,67 +4,58 @@ HexForge aims to make binary file inspection usable from a range of terminal env
 
 ## Current interface
 
-HexForge is a command-line application. It does not currently provide a graphical interface, interactive terminal controls, animations, or color-dependent status indicators.
+HexForge is a command-line application. It does not provide a graphical interface, interactive terminal controls, animations, or color-dependent status indicators. Output is plain text, with labels for files, sizes, offsets, counts, and analysis values.
 
-The output is plain text and does not require color to understand. Commands provide labels for files, sizes, offsets, counts, and analysis values. The ASCII preview is supplementary; byte values are also represented numerically.
+## Manage output volume
 
-## More manageable output
-
-Use a smaller inspection width to shorten rows:
+Use smaller inspection rows:
 
 ~~~bash
 hexforge inspect sample.bin --width 8
 ~~~
 
-Choose the representation that is easiest to review:
+Limit verbose analysis output:
 
 ~~~bash
-hexforge inspect sample.bin --format decimal
-hexforge inspect sample.bin --format hex
-hexforge inspect sample.bin --format binary
+hexforge strings sample.bin --max-strings 30
+hexforge nulls sample.bin --max-regions 20
+hexforge patterns sample.bin --max-patterns 20
+hexforge map sample.bin --max-segments 40
 ~~~
 
-Limit the number of detailed search matches or comparison rows:
+Use a narrower histogram:
 
 ~~~bash
-hexforge search sample.bin --ascii "header" --max-matches 20
-hexforge compare original.bin modified.bin --max-diffs 20
+hexforge histogram sample.bin --width 20
 ~~~
 
-Analysis can be exported to plain text or JSON for review in other tools:
+Aggregate file-level analysis can be exported as text or JSON:
 
 ~~~bash
 hexforge export sample.bin --analysis all --format text --output report.txt
-hexforge export sample.bin --analysis all --format json --output report.json
 ~~~
 
-The export destination must not already exist.
+The export destination must not already exist. Advanced focused analysis commands currently report to the terminal.
 
 ## Assistive technology and terminal use
 
 HexForge relies on the terminal and operating system for screen-reader, magnification, high-contrast, keyboard, and other accessibility support. Screen-reader behavior depends on the terminal, operating system, and assistive technology in use.
 
+The histogram uses repeated # characters and is not color-dependent. Numeric byte values and offsets accompany visual bars. Offset-map values are labeled rather than represented only through visual position.
+
 ## Current limitations
 
 - HexForge has not been formally audited against WCAG or a terminal accessibility standard.
 - Screen-reader compatibility has not been comprehensively tested.
-- Wide byte rows, binary output, full frequency tables, and JSON output can be verbose.
+- Long extracted strings, binary output, histograms, and structural details can still be verbose.
 - The ASCII preview replaces non-printable bytes with periods. It is not a substitute for numeric byte representations.
 - There is no one-byte-per-line or configurable-column mode yet.
 - The application does not currently provide localization or user-configurable output language.
 
 ## Reporting an accessibility barrier
 
-Please open an issue in the [HexForge repository](https://github.com/ItsWanheda/HexForge/issues) and include, where possible:
-
-- The command you ran and a small description of the output.
-- Your operating system and terminal application.
-- The assistive technology involved, including its version when known.
-- What you expected to happen and what happened instead.
-- A suggested improvement, if you have one.
-
-Do not include private data or the contents of sensitive files in a public issue. For a private or sensitive report, use the reporting guidance in [SECURITY.md](SECURITY.md).
+Please open an issue in the [HexForge repository](https://github.com/ItsWanheda/HexForge/issues). Include the command, operating system, terminal, assistive technology, expected behavior, and actual behavior. Do not include private data or sensitive file contents in a public issue. For private reports, follow [SECURITY.md](SECURITY.md).
 
 ## Future accessibility goals
 
-Potential improvements include a one-byte-per-line mode, configurable output columns, stable output schemas, and manual checks with commonly used screen readers and terminal combinations. These are future considerations, not features currently available.
+Potential improvements include a one-byte-per-line mode, configurable output columns, stable machine-readable schemas for advanced commands, and manual checks with commonly used screen readers and terminal combinations. These are future considerations, not current features.

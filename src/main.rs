@@ -1,6 +1,7 @@
 mod binary;
 mod cli;
 mod commands;
+mod formats;
 mod output;
 
 use clap::Parser;
