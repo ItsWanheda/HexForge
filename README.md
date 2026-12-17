@@ -92,6 +92,7 @@ hexforge --help
 - [Changelog](CHANGELOG.md) — notable changes by version.
 - [Contributing Guide](CONTRIBUTING.md) — development setup and pull request expectations.
 - [Security Policy](SECURITY.md) — supported versions and vulnerability reporting.
+- [Code of Conduct](CODE_OF_CONDUCT.md) — community participation standards.
 
 ## Tests
 
@@ -107,4 +108,4 @@ This initial version focuses on safe, read-only byte inspection. Editing, file c
 
 ## License
 
-No license has been specified yet.
+HexForge is licensed under the [MIT License](LICENSE).
