@@ -3,6 +3,7 @@ name = "hexforge"
 version = "0.1.0"
 edition = "2021"
 description = "A lightweight command-line tool for inspecting binary files."
+license = "MIT"
 readme = "README.md"
 
 [dependencies]
