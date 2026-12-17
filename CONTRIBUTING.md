@@ -56,7 +56,11 @@ A useful pull request includes:
 - Documentation updates where applicable.
 - Any compatibility or platform limitations.
 
-By submitting a contribution, you agree that your contribution may be distributed under the project's applicable licensing terms. A project license has not yet been selected; please discuss licensing questions with the maintainers before contributing substantial code.
+By submitting a contribution, you agree that your contribution is licensed under the project's [MIT License](LICENSE). You retain copyright to your contributions.
+
+## Code of Conduct
+
+Participation in the HexForge community is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to follow its standards and enforcement process.
 
 ## Scope of the current version
 
