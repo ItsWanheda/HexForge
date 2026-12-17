@@ -85,6 +85,14 @@ Display available options:
 hexforge --help
 ```
 
+## Documentation
+
+- [Command-line Reference](docs/CLI.md) — arguments, options, output formats, and range behavior.
+- [Design Notes](docs/DESIGN.md) — byte representation, offsets, ASCII preview, and current implementation boundaries.
+- [Changelog](CHANGELOG.md) — notable changes by version.
+- [Contributing Guide](CONTRIBUTING.md) — development setup and pull request expectations.
+- [Security Policy](SECURITY.md) — supported versions and vulnerability reporting.
+
 ## Tests
 
 Run the test suite with:
