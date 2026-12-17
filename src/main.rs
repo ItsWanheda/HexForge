@@ -31,7 +31,6 @@ struct Args {
     #[arg(
         long,
         default_value_t = 16,
-        value_parser = clap::value_parser!(usize).range(1..=64),
         help = "Bytes per row (1-64)"
     )]
     width: usize,
@@ -62,6 +61,11 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+
+    if !(1..=64).contains(&args.width) {
+        return Err(invalid_input("width must be between 1 and 64").into());
+    }
+
     let mut file = File::open(&args.file)?;
     let file_size = file.metadata()?.len();
 
