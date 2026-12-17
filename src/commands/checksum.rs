@@ -27,7 +27,9 @@ fn calculate<R: Read>(reader: &mut R) -> std::io::Result<(u64, String, String)> 
 
     loop {
         let count = reader.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         crc.update(&buffer[..count]);
         sha.update(&buffer[..count]);
         size += count as u64;

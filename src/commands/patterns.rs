@@ -34,7 +34,11 @@ pub fn run(
         .filter(|(_, occurrence)| occurrence.count >= min_occurrences)
         .collect();
     repeated.sort_by(|left, right| {
-        right.1.count.cmp(&left.1.count).then_with(|| left.0.cmp(&right.0))
+        right
+            .1
+            .count
+            .cmp(&left.1.count)
+            .then_with(|| left.0.cmp(&right.0))
     });
 
     println!("HexForge - Repeating Byte Patterns");
@@ -43,14 +47,27 @@ pub fn run(
     println!("Candidate windows scanned: {total_windows}");
     println!("Repeated patterns: {}", repeated.len());
     for (pattern, occurrence) in repeated.iter().take(max_patterns) {
-        let hex = pattern.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ");
-        let offsets = occurrence.offsets.iter()
+        let hex = pattern
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let offsets = occurrence
+            .offsets
+            .iter()
             .map(|offset| format!("0x{offset:X}"))
-            .collect::<Vec<_>>().join(", ");
-        println!("{hex}  occurrences: {}  offsets: {offsets}", occurrence.count);
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "{hex}  occurrences: {}  offsets: {offsets}",
+            occurrence.count
+        );
     }
     if repeated.len() > max_patterns {
-        println!("Displayed {max_patterns} of {} repeated patterns.", repeated.len());
+        println!(
+            "Displayed {max_patterns} of {} repeated patterns.",
+            repeated.len()
+        );
     }
     if truncated {
         println!(
@@ -74,7 +91,9 @@ fn detect_repeats<R: Read>(
 
     loop {
         let count = reader.read(&mut chunk)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         let base_offset = consumed - carry.len() as u64;
         let mut window = Vec::with_capacity(carry.len() + count);
         window.extend_from_slice(&carry);
@@ -94,7 +113,10 @@ fn detect_repeats<R: Read>(
                         }
                     }
                     Entry::Vacant(entry) if !tracking_limit_reached => {
-                        entry.insert(PatternOccurrence { count: 1, offsets: vec![offset] });
+                        entry.insert(PatternOccurrence {
+                            count: 1,
+                            offsets: vec![offset],
+                        });
                     }
                     Entry::Vacant(_) => truncated = true,
                 }
@@ -119,6 +141,8 @@ mod tests {
         let mut data = vec![0x41; 64 * 1024 - 2];
         data.extend_from_slice(b"DEADDEAD");
         let (found, _, _) = detect_repeats(&data[..], 4).unwrap();
-        assert!(found.get(b"DEAD".as_slice()).is_some_and(|entry| entry.count >= 2));
+        assert!(found
+            .get(b"DEAD".as_slice())
+            .is_some_and(|entry| entry.count >= 2));
     }
 }

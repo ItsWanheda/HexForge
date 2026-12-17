@@ -32,25 +32,39 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
 
     loop {
         let count = read_up_to(&mut file, &mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
 
         let mut frequencies = [0_u64; 256];
         let mut zero_bytes = 0_u64;
         let mut printable_bytes = 0_u64;
         for byte in &buffer[..count] {
             frequencies[*byte as usize] += 1;
-            if *byte == 0 { zero_bytes += 1; }
-            if byte.is_ascii_graphic() || *byte == b' ' { printable_bytes += 1; }
+            if *byte == 0 {
+                zero_bytes += 1;
+            }
+            if byte.is_ascii_graphic() || *byte == b' ' {
+                printable_bytes += 1;
+            }
         }
-        let entropy = frequencies.iter().filter(|frequency| **frequency > 0).map(|frequency| {
-            let probability = *frequency as f64 / count as f64;
-            -probability * probability.log2()
-        }).sum::<f64>();
+        let entropy = frequencies
+            .iter()
+            .filter(|frequency| **frequency > 0)
+            .map(|frequency| {
+                let probability = *frequency as f64 / count as f64;
+                -probability * probability.log2()
+            })
+            .sum::<f64>();
 
         total_segments += 1;
         if displayed.len() < max_segments {
             displayed.push(Segment {
-                offset, length: count, entropy, zero_bytes, printable_bytes,
+                offset,
+                length: count,
+                entropy,
+                zero_bytes,
+                printable_bytes,
             });
         }
         offset += count as u64;
@@ -72,7 +86,10 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
         );
     }
     if total_segments > displayed.len() as u64 {
-        println!("Displayed {} of {total_segments} segments.", displayed.len());
+        println!(
+            "Displayed {} of {total_segments} segments.",
+            displayed.len()
+        );
     }
     Ok(())
 }

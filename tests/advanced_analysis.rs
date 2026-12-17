@@ -7,10 +7,8 @@ static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 fn fixture(bytes: &[u8]) -> PathBuf {
     let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "hexforge-advanced-{}-{id}.bin",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("hexforge-advanced-{}-{id}.bin", std::process::id()));
     fs::write(&path, bytes).expect("write fixture");
     path
 }
@@ -33,7 +31,14 @@ fn stdout(output: &Output) -> String {
 #[test]
 fn extracts_ascii_strings() {
     let path = fixture(b"\x01hello\x00world\x00");
-    let output = run(&["strings", path_arg(&path), "--encoding", "ascii", "--min-length", "4"]);
+    let output = run(&[
+        "strings",
+        path_arg(&path),
+        "--encoding",
+        "ascii",
+        "--min-length",
+        "4",
+    ]);
     assert!(output.status.success());
     assert!(stdout(&output).contains("hello"));
     assert!(stdout(&output).contains("world"));
@@ -43,7 +48,14 @@ fn extracts_ascii_strings() {
 #[test]
 fn extracts_utf16le_strings() {
     let path = fixture(&[b'H', 0, b'i', 0, 0, 0]);
-    let output = run(&["strings", path_arg(&path), "--encoding", "utf16le", "--min-length", "2"]);
+    let output = run(&[
+        "strings",
+        path_arg(&path),
+        "--encoding",
+        "utf16le",
+        "--min-length",
+        "2",
+    ]);
     assert!(output.status.success());
     assert!(stdout(&output).contains("[UTF-16LE]  Hi"));
     fs::remove_file(path).unwrap();

@@ -8,15 +8,22 @@ pub fn run(path: &Path, width: usize, all_values: bool) -> Result<(), Box<dyn Er
     }
 
     let report = analyze_file(path)?;
-    let maximum = report.statistics.frequencies.iter()
-        .map(|item| item.count).max().unwrap_or(0);
+    let maximum = report
+        .statistics
+        .frequencies
+        .iter()
+        .map(|item| item.count)
+        .max()
+        .unwrap_or(0);
 
     println!("HexForge - Binary Histogram");
     println!("File: {}", path.display());
     println!("Size: {} bytes", report.size_bytes);
     println!("Each block represents byte frequency; bars are scaled to {width} columns.");
     for item in &report.statistics.frequencies {
-        if item.count == 0 && !all_values { continue; }
+        if item.count == 0 && !all_values {
+            continue;
+        }
         let bar_length = if maximum == 0 {
             0
         } else {
@@ -24,7 +31,10 @@ pub fn run(path: &Path, width: usize, all_values: bool) -> Result<(), Box<dyn Er
         };
         println!(
             "0x{:02X} ({:3}) | {:>10} | {}",
-            item.value, item.value, item.count, "#".repeat(bar_length)
+            item.value,
+            item.value,
+            item.count,
+            "#".repeat(bar_length)
         );
     }
     Ok(())

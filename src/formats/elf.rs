@@ -24,13 +24,22 @@ pub fn inspect(bytes: &[u8]) -> Option<StructureReport> {
         ("byte order", endian_name.to_string()),
     ];
     if !(class == 1 || class == 2) || !(data == 1 || data == 2) {
-        fields.push(("validation", "unsupported ELF class or byte-order marker".to_string()));
-        return Some(StructureReport { format: "ELF", fields });
+        fields.push((
+            "validation",
+            "unsupported ELF class or byte-order marker".to_string(),
+        ));
+        return Some(StructureReport {
+            format: "ELF",
+            fields,
+        });
     }
 
     if bytes.len() < if class == 1 { 52 } else { 64 } {
         fields.push(("validation", "truncated ELF header".to_string()));
-        return Some(StructureReport { format: "ELF", fields });
+        return Some(StructureReport {
+            format: "ELF",
+            fields,
+        });
     }
 
     let file_type = read_u16(bytes, 16, little)?;
@@ -46,5 +55,8 @@ pub fn inspect(bytes: &[u8]) -> Option<StructureReport> {
     fields.push(("machine", format!("0x{machine:04X}")));
     fields.push(("entry point", format!("0x{entry:X}")));
     fields.push(("header size", format!("{header_size} bytes")));
-    Some(StructureReport { format: "ELF", fields })
+    Some(StructureReport {
+        format: "ELF",
+        fields,
+    })
 }

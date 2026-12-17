@@ -33,14 +33,18 @@ pub fn inspect(path: &Path) -> io::Result<Vec<StructureReport>> {
         reports.push(report);
     }
     if header.starts_with(b"%PDF-") {
-        let version = header.get(5..8)
+        let version = header
+            .get(5..8)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .unwrap_or("unknown");
         reports.push(StructureReport {
             format: "PDF",
             fields: vec![
                 ("version", version.to_string()),
-                ("header", "PDF header recognized; document objects are not parsed".to_string()),
+                (
+                    "header",
+                    "PDF header recognized; document objects are not parsed".to_string(),
+                ),
             ],
         });
     }
@@ -49,15 +53,27 @@ pub fn inspect(path: &Path) -> io::Result<Vec<StructureReport>> {
 
 pub(crate) fn read_u16(bytes: &[u8], offset: usize, little: bool) -> Option<u16> {
     let pair: [u8; 2] = bytes.get(offset..offset + 2)?.try_into().ok()?;
-    Some(if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+    Some(if little {
+        u16::from_le_bytes(pair)
+    } else {
+        u16::from_be_bytes(pair)
+    })
 }
 
 pub(crate) fn read_u32(bytes: &[u8], offset: usize, little: bool) -> Option<u32> {
     let part: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
-    Some(if little { u32::from_le_bytes(part) } else { u32::from_be_bytes(part) })
+    Some(if little {
+        u32::from_le_bytes(part)
+    } else {
+        u32::from_be_bytes(part)
+    })
 }
 
 pub(crate) fn read_u64(bytes: &[u8], offset: usize, little: bool) -> Option<u64> {
     let part: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
-    Some(if little { u64::from_le_bytes(part) } else { u64::from_be_bytes(part) })
+    Some(if little {
+        u64::from_le_bytes(part)
+    } else {
+        u64::from_be_bytes(part)
+    })
 }

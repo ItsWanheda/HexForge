@@ -20,6 +20,8 @@ pub fn run(path: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     println!();
-    println!("Structure detection is partial. It does not fully validate file integrity or safety.");
+    println!(
+        "Structure detection is partial. It does not fully validate file integrity or safety."
+    );
     Ok(())
 }

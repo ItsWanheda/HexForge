@@ -37,29 +37,53 @@ pub fn run(
         return Err(format!("maximum strings cannot exceed {MAX_RETAINED_STRINGS}").into());
     }
     if max_string_bytes == 0 || max_string_bytes > MAX_STRING_BYTES {
-        return Err(format!("maximum string bytes must be between 1 and {MAX_STRING_BYTES}").into());
+        return Err(
+            format!("maximum string bytes must be between 1 and {MAX_STRING_BYTES}").into(),
+        );
     }
 
     let mut extractions = Vec::new();
     match encoding {
         StringEncoding::Ascii => extractions.push(extract_ascii(
-            File::open(path)?, min_length, max_strings, max_string_bytes,
+            File::open(path)?,
+            min_length,
+            max_strings,
+            max_string_bytes,
         )?),
         StringEncoding::Utf16Le => extractions.push(extract_utf16(
-            File::open(path)?, true, min_length, max_strings, max_string_bytes,
+            File::open(path)?,
+            true,
+            min_length,
+            max_strings,
+            max_string_bytes,
         )?),
         StringEncoding::Utf16Be => extractions.push(extract_utf16(
-            File::open(path)?, false, min_length, max_strings, max_string_bytes,
+            File::open(path)?,
+            false,
+            min_length,
+            max_strings,
+            max_string_bytes,
         )?),
         StringEncoding::All => {
             extractions.push(extract_ascii(
-                File::open(path)?, min_length, max_strings, max_string_bytes,
+                File::open(path)?,
+                min_length,
+                max_strings,
+                max_string_bytes,
             )?);
             extractions.push(extract_utf16(
-                File::open(path)?, true, min_length, max_strings, max_string_bytes,
+                File::open(path)?,
+                true,
+                min_length,
+                max_strings,
+                max_string_bytes,
             )?);
             extractions.push(extract_utf16(
-                File::open(path)?, false, min_length, max_strings, max_string_bytes,
+                File::open(path)?,
+                false,
+                min_length,
+                max_strings,
+                max_string_bytes,
             )?);
         }
     }
@@ -88,7 +112,9 @@ pub fn run(
             println!("The 64 MiB total retained-string output limit was reached.");
         }
     }
-    println!("UTF-16 scans are aligned to the beginning of the file; odd trailing bytes are ignored.");
+    println!(
+        "UTF-16 scans are aligned to the beginning of the file; odd trailing bytes are ignored."
+    );
     Ok(())
 }
 
@@ -98,7 +124,11 @@ fn extract_ascii<R: Read>(
     max_strings: usize,
     max_string_bytes: usize,
 ) -> io::Result<Extraction> {
-    let mut result = Extraction { entries: Vec::new(), total_found: 0, retained_bytes: 0 };
+    let mut result = Extraction {
+        entries: Vec::new(),
+        total_found: 0,
+        retained_bytes: 0,
+    };
     let mut buffer = [0_u8; READ_BUFFER_SIZE];
     let mut offset = 0_u64;
     let mut start = 0_u64;
@@ -107,23 +137,41 @@ fn extract_ascii<R: Read>(
 
     loop {
         let count = reader.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         for byte in &buffer[..count] {
             if (0x20..=0x7E).contains(byte) {
-                if current.is_empty() { start = offset; }
+                if current.is_empty() {
+                    start = offset;
+                }
                 if current.len() < max_string_bytes {
                     current.push(*byte);
                 } else {
                     truncated = true;
                 }
             } else {
-                flush_ascii(&mut result, &mut current, start, min_length, max_strings, truncated);
+                flush_ascii(
+                    &mut result,
+                    &mut current,
+                    start,
+                    min_length,
+                    max_strings,
+                    truncated,
+                );
                 truncated = false;
             }
             offset += 1;
         }
     }
-    flush_ascii(&mut result, &mut current, start, min_length, max_strings, truncated);
+    flush_ascii(
+        &mut result,
+        &mut current,
+        start,
+        min_length,
+        max_strings,
+        truncated,
+    );
     Ok(result)
 }
 
@@ -143,7 +191,10 @@ fn flush_ascii(
         {
             result.retained_bytes += value.len();
             result.entries.push(ExtractedString {
-                offset: start, encoding: "ASCII", value, truncated,
+                offset: start,
+                encoding: "ASCII",
+                value,
+                truncated,
             });
         }
     }
@@ -157,8 +208,16 @@ fn extract_utf16<R: Read>(
     max_strings: usize,
     max_string_bytes: usize,
 ) -> io::Result<Extraction> {
-    let encoding = if little_endian { "UTF-16LE" } else { "UTF-16BE" };
-    let mut result = Extraction { entries: Vec::new(), total_found: 0, retained_bytes: 0 };
+    let encoding = if little_endian {
+        "UTF-16LE"
+    } else {
+        "UTF-16BE"
+    };
+    let mut result = Extraction {
+        entries: Vec::new(),
+        total_found: 0,
+        retained_bytes: 0,
+    };
     let mut buffer = [0_u8; READ_BUFFER_SIZE];
     let mut offset = 0_u64;
     let mut pending: Option<(u8, u64)> = None;
@@ -169,7 +228,9 @@ fn extract_utf16<R: Read>(
 
     loop {
         let count = reader.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         for byte in &buffer[..count] {
             if let Some((first, first_offset)) = pending.take() {
                 let unit = if little_endian {
@@ -177,9 +238,12 @@ fn extract_utf16<R: Read>(
                 } else {
                     u16::from_be_bytes([first, *byte])
                 };
-                let is_control = unit == 0 || char::from_u32(u32::from(unit)).is_some_and(char::is_control);
+                let is_control =
+                    unit == 0 || char::from_u32(u32::from(unit)).is_some_and(char::is_control);
                 if !is_control {
-                    if current.is_empty() { start = first_offset; }
+                    if current.is_empty() {
+                        start = first_offset;
+                    }
                     if retained_bytes.saturating_add(2) <= max_string_bytes {
                         current.push(unit);
                         retained_bytes += 2;
@@ -188,8 +252,13 @@ fn extract_utf16<R: Read>(
                     }
                 } else {
                     flush_utf16(
-                        &mut result, &mut current, start, encoding, min_length,
-                        max_strings, truncated,
+                        &mut result,
+                        &mut current,
+                        start,
+                        encoding,
+                        min_length,
+                        max_strings,
+                        truncated,
                     );
                     retained_bytes = 0;
                     truncated = false;
@@ -202,7 +271,13 @@ fn extract_utf16<R: Read>(
     }
 
     flush_utf16(
-        &mut result, &mut current, start, encoding, min_length, max_strings, truncated,
+        &mut result,
+        &mut current,
+        start,
+        encoding,
+        min_length,
+        max_strings,
+        truncated,
     );
     Ok(result)
 }
@@ -224,7 +299,12 @@ fn flush_utf16(
                 && result.retained_bytes.saturating_add(value.len()) <= MAX_TOTAL_RETAINED_BYTES
             {
                 result.retained_bytes += value.len();
-                result.entries.push(ExtractedString { offset: start, encoding, value, truncated });
+                result.entries.push(ExtractedString {
+                    offset: start,
+                    encoding,
+                    value,
+                    truncated,
+                });
             }
         }
         current.clear();

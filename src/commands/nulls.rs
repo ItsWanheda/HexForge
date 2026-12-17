@@ -31,15 +31,24 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
 
     loop {
         let count = file.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         for byte in &buffer[..count] {
             if *byte == 0 {
                 zero_bytes += 1;
-                if run_start.is_none() { run_start = Some(offset); }
+                if run_start.is_none() {
+                    run_start = Some(offset);
+                }
                 run_length += 1;
             } else {
                 record_region(
-                    &mut regions, &mut total_regions, run_start, run_length, min_run, max_regions,
+                    &mut regions,
+                    &mut total_regions,
+                    run_start,
+                    run_length,
+                    min_run,
+                    max_regions,
                 );
                 run_start = None;
                 run_length = 0;
@@ -48,7 +57,12 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
         }
     }
     record_region(
-        &mut regions, &mut total_regions, run_start, run_length, min_run, max_regions,
+        &mut regions,
+        &mut total_regions,
+        run_start,
+        run_length,
+        min_run,
+        max_regions,
     );
 
     println!("HexForge - Null Byte Analysis");
