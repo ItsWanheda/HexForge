@@ -1,0 +1,256 @@
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "hexforge",
+    version,
+    about = "Inspect, search, compare, and analyze binary files."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+    /// Legacy shorthand: inspect this file when no subcommand is provided.
+    #[arg(value_name = "FILE")]
+    pub file: Option<PathBuf>,
+    /// Legacy shorthand option: starting byte offset.
+    #[arg(long, value_parser = parse_number, default_value = "0")]
+    pub offset: u64,
+    /// Legacy shorthand option: maximum number of bytes to display.
+    #[arg(long, value_parser = parse_number)]
+    pub length: Option<u64>,
+    /// Legacy shorthand option: number of bytes per row.
+    #[arg(long, default_value_t = 16)]
+    pub width: usize,
+    /// Legacy shorthand option: byte representation.
+    #[arg(long, value_enum, default_value = "hex")]
+    pub format: OutputFormat,
+}
+
+impl Cli {
+    pub fn into_command(self) -> Result<Commands, String> {
+        if let Some(command) = self.command {
+            if self.file.is_some() {
+                return Err("do not combine a subcommand with the legacy FILE argument".to_string());
+            }
+            return Ok(command);
+        }
+
+        let file = self.file.ok_or_else(|| {
+            "provide a command or a file path; run 'hexforge --help' for usage".to_string()
+        })?;
+
+        Ok(Commands::Inspect {
+            file,
+            offset: self.offset,
+            length: self.length,
+            width: self.width,
+            format: self.format,
+        })
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Display a file as hexadecimal, decimal, binary, and ASCII bytes.
+    Inspect {
+        /// File to inspect.
+        file: PathBuf,
+        /// Starting byte offset (decimal or 0x-prefixed hexadecimal).
+        #[arg(long, value_parser = parse_number, default_value = "0")]
+        offset: u64,
+        /// Maximum number of bytes to display.
+        #[arg(long, value_parser = parse_number)]
+        length: Option<u64>,
+        /// Number of bytes per row (1-64).
+        #[arg(long, default_value_t = 16)]
+        width: usize,
+        /// Byte representation to display.
+        #[arg(long, value_enum, default_value = "hex")]
+        format: OutputFormat,
+    },
+
+    /// Search a file for a hexadecimal, ASCII, or byte-aligned binary pattern.
+    Search(SearchArgs),
+
+    /// Compare two files byte by byte.
+    Compare {
+        /// Original file.
+        original: PathBuf,
+        /// File to compare against the original.
+        modified: PathBuf,
+        /// Maximum number of individual differences to print.
+        #[arg(long, default_value_t = 100)]
+        max_diffs: usize,
+    },
+
+    /// Identify common file types using their magic-byte signatures.
+    Signatures {
+        /// File to inspect.
+        file: PathBuf,
+    },
+
+    /// Calculate Shannon entropy for a file.
+    Entropy {
+        /// File to analyze.
+        file: PathBuf,
+    },
+
+    /// Calculate byte frequencies and file-level byte statistics.
+    Stats {
+        /// File to analyze.
+        file: PathBuf,
+    },
+
+    /// Interpret bytes at an offset as a signed or unsigned integer.
+    Endian {
+        /// File to read.
+        file: PathBuf,
+        /// Starting byte offset (decimal or 0x-prefixed hexadecimal).
+        #[arg(long, value_parser = parse_number, default_value = "0")]
+        offset: u64,
+        /// Integer width and signedness.
+        #[arg(long = "type", value_enum, default_value = "u32")]
+        integer_type: IntegerType,
+        /// Byte order used to interpret the selected bytes.
+        #[arg(long, value_enum, default_value = "little")]
+        endian: Endian,
+    },
+
+    /// Export file analysis as JSON or plain text.
+    Export {
+        /// File to analyze.
+        file: PathBuf,
+        /// Analysis to include in the export.
+        #[arg(long, value_enum, default_value = "all")]
+        analysis: AnalysisType,
+        /// Export format.
+        #[arg(long, value_enum, default_value = "json")]
+        format: ExportFormat,
+        /// Destination file. Existing files are not overwritten.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct SearchArgs {
+    /// File to search.
+    pub file: PathBuf,
+    /// Hexadecimal bytes, e.g. "48 8B FF" or "488BFF".
+    #[arg(long)]
+    pub hex: Option<String>,
+    /// UTF-8 text to search for.
+    #[arg(long)]
+    pub ascii: Option<String>,
+    /// Binary pattern made of complete bytes, e.g. "01001000 10001011".
+    #[arg(long)]
+    pub binary: Option<String>,
+    /// Maximum number of matching offsets to display.
+    #[arg(long, default_value_t = 1000)]
+    pub max_matches: usize,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum OutputFormat {
+    Hex,
+    Decimal,
+    Binary,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum IntegerType {
+    U16,
+    U32,
+    U64,
+    I16,
+    I32,
+    I64,
+}
+
+impl IntegerType {
+    pub fn byte_width(self) -> usize {
+        match self {
+            Self::U16 | Self::I16 => 2,
+            Self::U32 | Self::I32 => 4,
+            Self::U64 | Self::I64 => 8,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Endian {
+    Little,
+    Big,
+}
+
+impl Endian {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Little => "little",
+            Self::Big => "big",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum AnalysisType {
+    All,
+    Stats,
+    Entropy,
+    Signatures,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ExportFormat {
+    Json,
+    Text,
+}
+
+pub fn parse_number(value: &str) -> Result<u64, String> {
+    if let Some(hex_value) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex_value, 16)
+            .map_err(|_| format!("invalid hexadecimal value: {value}"))
+    } else {
+        value
+            .parse::<u64>()
+            .map_err(|_| format!("invalid decimal value: {value}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_number;
+
+    #[test]
+    fn parses_decimal_offsets() {
+        assert_eq!(parse_number("255").unwrap(), 255);
+    }
+
+    #[test]
+    fn parses_hexadecimal_offsets() {
+        assert_eq!(parse_number("0xFF").unwrap(), 255);
+        assert_eq!(parse_number("0X10").unwrap(), 16);
+    }
+
+    #[test]
+    fn rejects_invalid_offsets() {
+        assert!(parse_number("not-a-number").is_err());
+        assert!(parse_number("0xGG").is_err());
+    }
+}

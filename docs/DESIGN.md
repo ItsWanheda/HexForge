@@ -1,74 +1,102 @@
 # Design Notes
 
-This document describes the current implementation, not a guarantee about future versions.
+This document describes the HexForge v0.2.0 development implementation and its current boundaries.
 
-## Current scope
+## Project structure
 
-HexForge 0.1.x is a read-only command-line byte viewer. Its job is to display the raw bytes of one file in a few common representations.
+- src/main.rs: application entry point and top-level error handling.
+- src/cli.rs: Clap command definitions, value types, and numeric argument parsing.
+- src/binary.rs: reusable pattern parsing and bounded-memory byte search.
+- src/commands/: command implementations for inspection, search, comparison, analysis, endian interpretation, and export.
+- src/output.rs: plain-text and JSON rendering for analysis reports.
+- tests/cli.rs: command-level integration tests.
 
-It does not currently:
+The original byte viewer remains available as the inspect command. Its hexadecimal, decimal, binary, ASCII, offset, length, and row-width behavior is retained.
 
-- Modify, patch, or overwrite files.
-- Interpret multi-byte numbers or select an endianness.
-- Parse executable formats such as ELF, PE, or Mach-O.
-- Identify file types using magic-byte databases.
-- Capture or inspect network traffic.
-- Read from standard input or scan directories recursively.
+## Read-only input model
 
-## Data model
+All commands open source files for reading only. Search and comparison do not write to either input file. Analysis commands do not execute inspected files. Export writes a separate destination and refuses to replace an existing file.
 
-A file is read as a sequence of bytes. Each byte is an unsigned 8-bit value in the range 0-255.
+HexForge does not currently implement byte patching or in-place editing.
 
-The output formats represent the same byte:
+## Byte representation and offsets
+
+A file is treated as an ordered sequence of unsigned 8-bit values. Each byte has a value from 0 through 255.
 
 | Representation | Example for decimal 255 |
 | --- | --- |
-| Hexadecimal | `FF` |
-| Decimal | `255` |
-| Binary | `11111111` |
+| Hexadecimal | FF |
+| Decimal | 255 |
+| Binary | 11111111 |
 
-These are display formats, not different underlying data types.
+Offsets are zero-based byte positions. An offset of zero refers to the first byte. An offset equal to the file size refers to the position immediately after the final byte.
 
-## Offsets and ranges
+The ASCII display is a convenience view. Printable ASCII bytes (0x20 through 0x7E) are shown as characters; other byte values are represented by a period. This is not a UTF-8 or UTF-16 decoder.
 
-Offsets are zero-based byte positions.
+## Pattern search
 
-For a file containing bytes at positions 0 through 99:
+Hexadecimal patterns are converted to bytes before searching. ASCII input is searched as its UTF-8 byte sequence. Binary patterns are converted from groups of eight bits into bytes, with the leftmost bit as the most significant bit.
 
-- Offset `0` refers to the first byte.
-- Offset `10` refers to the eleventh byte.
-- Offset `100` is the position immediately after the final byte.
+Search is byte-aligned: it does not report matches beginning at arbitrary bit positions. Matches may overlap.
 
-The optional length specifies the maximum number of bytes to display beginning at the selected offset. Reads are bounded by the available file size.
+The search implementation reads chunks and retains up to pattern-length minus one bytes between reads. That overlap allows patterns crossing a read-buffer boundary to be found without loading the complete file into memory. Patterns are limited to 1 MiB. The total number of matches is counted, while only up to the configured display limit of offsets is retained.
+
+## File comparison
+
+Comparison reads both files in bounded chunks and checks each byte position. Different byte values count as one difference. When the files have different lengths, each remaining byte in the longer file is counted as a difference against EOF.
+
+The comparison keeps only the configured number of detailed difference records. It still counts all differing positions.
+
+## File signatures
+
+The signature command reads only the first 64 bytes and checks a curated set of known file headers. RIFF files are additionally checked for WAVE and WEBP identifiers at the expected header position.
+
+Signature matching is intentionally lightweight. It does not parse a complete file format, validate internal structures, follow offsets, or verify file integrity. A signature is only a format hint and must not be treated as a security verdict.
+
+## Entropy and byte statistics
+
+Shannon entropy is calculated from the frequency of each possible byte value:
+
+H = -sum(p(x) * log2(p(x)))
+
+where p(x) is the observed probability of a byte value. An empty file has an entropy of zero. Byte entropy ranges from zero to eight bits per byte.
+
+Entropy is a descriptive measure. High entropy can occur in compressed data, encrypted data, random data, or other binary content; it is not proof of malware or encryption.
+
+Byte statistics count occurrences for all 256 possible byte values. The terminal view displays a summary and the most frequent values. JSON exports include the full frequency table, including values with a zero count.
 
 ## Endianness
 
-HexForge currently displays each byte independently. It does not combine adjacent bytes into 16-, 32-, or 64-bit values.
+The endian command reads exactly 2, 4, or 8 bytes at the requested offset and interprets them as a signed or unsigned integer.
 
-For example, the bytes:
+Supported types are u16, u32, u64, i16, i32, and i64. Big-endian interpretation treats the first byte as the most significant byte. Little-endian interpretation treats the first byte as the least significant byte.
 
-```text
-12 34 56 78
-```
+The displayed hexadecimal and binary forms represent the selected integer's bit pattern. Signed decimal output applies two's-complement interpretation at the selected width.
 
-are shown in file order. HexForge does not label them as a big-endian or little-endian integer in this version.
+## Export format
 
-## ASCII preview
+The export command can include all analysis, statistics only, entropy only, or signature results only. It writes JSON or plain text to a new file. Existing destinations are rejected rather than overwritten.
 
-The ASCII column is a convenience view. Bytes in the printable ASCII range (`0x20`- `0x7E`) are displayed as their corresponding characters. All other values are displayed as periods.
+The JSON output is generated with explicit escaping for strings and includes numeric values as JSON numbers. It is designed to be consumed by scripts as well as read by people.
 
-This is not a text decoder. UTF-8, UTF-16, and other character encodings are not decoded.
+## Resource boundaries
 
-## Reading strategy
+- Inspection reads only the selected range using a small row buffer.
+- Search uses a fixed read buffer plus pattern overlap.
+- Comparison uses two fixed read buffers and a bounded list of displayed differences.
+- Signature detection reads only a short header prefix.
+- Entropy and statistics use a fixed-size read buffer and a 256-entry counter table.
+- Export retains the analysis report and constructs the requested output before writing it.
 
-The program opens the requested file, obtains its size, seeks to the selected offset, and reads only the requested range. It processes the data in a buffer sized to the selected row width.
+## Current limitations
 
-This avoids loading the entire file into memory. Memory used for the byte buffer is bounded by the configured width (currently 1-64 bytes), excluding standard library and runtime overhead.
+HexForge does not currently:
 
-## Error handling
-
-Expected operational errors—such as an inaccessible file, an invalid range, or a failed read—are returned to the command-line layer and printed to standard error. Invalid width values are rejected before file inspection.
-
-## Future design considerations
-
-Potential future work includes byte searching, side-by-side file comparison, file signature inspection, structured format parsers, and an interactive terminal viewer. Each feature should preserve clear boundaries between raw byte display and format-specific interpretation.
+- Perform arbitrary bit-offset searches.
+- Support wildcard or masked byte patterns.
+- Parse complete ELF, PE, Mach-O, filesystem, or firmware structures.
+- Identify unknown or custom file formats.
+- Determine whether a file is malicious.
+- Modify, patch, or overwrite input files.
+- Provide recursive directory scanning or standard-input streaming.
+- Produce a graphical or interactive terminal interface.

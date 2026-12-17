@@ -1,55 +1,59 @@
 # Accessibility
 
-HexForge aims to make binary file inspection usable from a range of terminal environments and assistive technologies. This document describes the accessibility considerations and known limitations of the current command-line interface.
+HexForge aims to make binary file inspection usable from a range of terminal environments and assistive technologies. This document describes the accessibility considerations and known limitations of the v0.2.0 command-line interface.
 
 ## Current interface
 
-HexForge 0.1.x is a command-line application. It does not currently provide a graphical interface, interactive terminal controls, animations, or color-dependent status indicators.
+HexForge is a command-line application. It does not currently provide a graphical interface, interactive terminal controls, animations, or color-dependent status indicators.
 
-The current output is plain text and does not require color to understand:
+The output is plain text and does not require color to understand. Commands provide labels for files, sizes, offsets, counts, and analysis values. The ASCII preview is supplementary; byte values are also represented numerically.
 
-- File name, size, and starting offset are printed as labeled text.
-- Byte values are displayed as hexadecimal, decimal, binary, or a combination of these formats.
-- Each row includes a hexadecimal offset.
-- The ASCII preview is supplementary; it is not the only way byte values are represented.
-- Errors are written to standard error as text.
+## More manageable output
 
-## Assistive technology and terminal use
+Use a smaller inspection width to shorten rows:
 
-HexForge relies on the terminal and operating system for screen-reader, magnification, high-contrast, keyboard, and other accessibility support.
-
-For a more compact output, use a smaller row width:
-
-```bash
-hexforge sample.bin --width 8
-```
+~~~bash
+hexforge inspect sample.bin --width 8
+~~~
 
 Choose the representation that is easiest to review:
 
-```bash
-hexforge sample.bin --format decimal
-hexforge sample.bin --format hex
-hexforge sample.bin --format binary
-```
+~~~bash
+hexforge inspect sample.bin --format decimal
+hexforge inspect sample.bin --format hex
+hexforge inspect sample.bin --format binary
+~~~
 
-The `--help` option describes available command-line options without requiring interactive navigation:
+Limit the number of detailed search matches or comparison rows:
 
-```bash
-hexforge --help
-```
+~~~bash
+hexforge search sample.bin --ascii "header" --max-matches 20
+hexforge compare original.bin modified.bin --max-diffs 20
+~~~
+
+Analysis can be exported to plain text or JSON for review in other tools:
+
+~~~bash
+hexforge export sample.bin --analysis all --format text --output report.txt
+hexforge export sample.bin --analysis all --format json --output report.json
+~~~
+
+The export destination must not already exist.
+
+## Assistive technology and terminal use
+
+HexForge relies on the terminal and operating system for screen-reader, magnification, high-contrast, keyboard, and other accessibility support. Screen-reader behavior depends on the terminal, operating system, and assistive technology in use.
 
 ## Current limitations
 
-- HexForge has not yet been formally audited against WCAG or a terminal accessibility standard.
-- Screen-reader behavior depends on the terminal, operating system, and assistive technology in use; compatibility has not been comprehensively tested.
-- Wide rows and binary output can produce long lines that may be difficult to navigate with magnification or screen readers.
-- The ASCII preview replaces non-printable bytes with periods. It is only a visual aid and must not be used as a substitute for the numeric byte columns.
-- HexForge does not currently provide configurable labels, delimiters, machine-readable output, or a one-byte-per-line mode.
+- HexForge has not been formally audited against WCAG or a terminal accessibility standard.
+- Screen-reader compatibility has not been comprehensively tested.
+- Wide byte rows, binary output, full frequency tables, and JSON output can be verbose.
+- The ASCII preview replaces non-printable bytes with periods. It is not a substitute for numeric byte representations.
+- There is no one-byte-per-line or configurable-column mode yet.
 - The application does not currently provide localization or user-configurable output language.
 
 ## Reporting an accessibility barrier
-
-Accessibility feedback and feature requests are welcome.
 
 Please open an issue in the [HexForge repository](https://github.com/ItsWanheda/HexForge/issues) and include, where possible:
 
@@ -61,14 +65,6 @@ Please open an issue in the [HexForge repository](https://github.com/ItsWanheda/
 
 Do not include private data or the contents of sensitive files in a public issue. For a private or sensitive report, use the reporting guidance in [SECURITY.md](SECURITY.md).
 
-## Accessibility goals
+## Future accessibility goals
 
-As HexForge develops, accessibility improvements may include:
-
-- A one-byte-per-line output mode for easier assistive-technology navigation.
-- Stable, machine-readable output such as JSON.
-- Configurable separators and column selection.
-- Tests or manual checks with commonly used screen readers and terminal combinations.
-- Clear documentation of terminal-specific limitations.
-
-These are future considerations, not features currently available.
+Potential improvements include a one-byte-per-line mode, configurable output columns, stable output schemas, and manual checks with commonly used screen readers and terminal combinations. These are future considerations, not features currently available.

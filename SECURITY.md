@@ -2,13 +2,14 @@
 
 ## Supported versions
 
-Security fixes are currently considered for the latest version only.
+The v0.2.0 development branch is the active development line for security-related fixes.
 
-| Version | Support |
+| Version | Status |
 | --- | --- |
-| 0.1.x | Current development line |
+| 0.2.0 development branch | Active development; security fixes are considered here. |
+| 0.1.x | Legacy baseline; fixes are not guaranteed. |
 
-This policy may change as release branches are introduced.
+A version is considered a stable release only after a release tag and published release notes exist.
 
 ## Reporting a vulnerability
 
@@ -18,7 +19,7 @@ Use GitHub's **Report a vulnerability** option in the repository's Security tab 
 
 Include, where possible:
 
-- The affected HexForge version and operating system.
+- The affected HexForge commit or version and operating system.
 - The exact command and relevant input conditions.
 - Steps to reproduce the issue.
 - Expected behavior and actual behavior.
@@ -28,6 +29,8 @@ Do not include secrets, personal data, or files you are not authorized to share.
 
 ## Security scope
 
-HexForge 0.1.x is a local, read-only file inspection utility. It does not intentionally execute inspected files or modify their contents. Treat files from untrusted sources as untrusted input, and keep the application and Rust toolchain updated.
+HexForge is a local binary inspection and analysis utility. It does not intentionally execute inspected files or modify input files. The export command writes to a separate destination and refuses to overwrite an existing file.
 
-A report is not a guarantee of a particular response or resolution time, but reports will be reviewed when possible.
+File-signature matches and entropy values are indicators only. They are not malware detections, file validation, or safety guarantees. Treat files from untrusted sources as untrusted input, keep the application and Rust toolchain updated, and do not execute a file merely because HexForge recognizes its signature.
+
+Reports will be reviewed when possible; no specific response or resolution time is guaranteed.

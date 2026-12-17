@@ -8,43 +8,46 @@ Thank you for considering a contribution to HexForge. This guide describes the e
 2. For a substantial change, open an issue first to discuss the proposed behavior.
 3. Keep changes focused. Avoid unrelated formatting or refactoring.
 4. Update documentation when command-line behavior or user-visible output changes.
-5. Add or update tests for behavior that can be tested.
+5. Add or update unit or integration tests for behavior that can be tested.
 
 ## Development requirements
 
-- A current stable Rust toolchain.
+- Rust 1.87 or later (stable toolchain).
 - Cargo, which is installed with Rust.
 - Git.
 
 Check the toolchain:
 
-```bash
+~~~bash
 rustc --version
 cargo --version
-```
+~~~
 
 ## Local validation
 
 Run these commands before submitting a change:
 
-```bash
-cargo fmt -- --check
-cargo test
+~~~bash
+cargo fmt --all -- --check
+cargo test --all-targets
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --release
-```
+~~~
 
 Fix any reported issues that are caused by your change.
 
 ## Code guidelines
 
-- Prefer safe Rust; avoid `unsafe` unless it is necessary and carefully justified.
-- Keep file handling read-only unless a separately reviewed feature explicitly requires writing.
+- Prefer safe Rust; avoid unsafe unless it is necessary and carefully justified.
+- Keep input files read-only unless a separately reviewed feature explicitly requires writing.
 - Handle invalid user input and I/O errors without panicking.
-- Be mindful of memory use when processing large files.
+- Keep large-file operations bounded in memory where practical.
+- Add regression tests for chunk-boundary, offset, and file-size edge cases.
 - Keep dependencies minimal and explain why a new dependency is needed.
+- Keep command parsing in src/cli.rs and focused command logic under src/commands/.
+- Put reusable byte parsing and search primitives in src/binary.rs.
+- Keep JSON and text report formatting in src/output.rs.
 - Use clear names and straightforward control flow.
-- Do not add comments that merely repeat what the code already says.
 
 ## Pull requests
 
@@ -62,6 +65,6 @@ By submitting a contribution, you agree that your contribution is licensed under
 
 Participation in the HexForge community is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to follow its standards and enforcement process.
 
-## Scope of the current version
+## Current scope
 
-HexForge 0.1.x is a read-only byte viewer. Features such as editing, patching, file comparison, and format-specific parsing are not part of the current implementation.
+The v0.2.0 development line is a read-only binary inspection and analysis tool. Editing and patching input files are outside the current scope.

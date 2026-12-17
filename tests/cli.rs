@@ -1,0 +1,183 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+fn fixture(bytes: &[u8]) -> PathBuf {
+    let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("hexforge-test-{}-{id}.bin", std::process::id()));
+    fs::write(&path, bytes).expect("write fixture");
+    path
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hexforge"))
+        .args(args)
+        .output()
+        .expect("run HexForge")
+}
+
+fn path_arg(path: &std::path::Path) -> &str {
+    path.to_str().expect("temporary path should be UTF-8")
+}
+
+#[test]
+fn searches_hex_ascii_and_binary_patterns() {
+    let mut contents = b"alpha".to_vec();
+    contents.extend_from_slice(&[0xDE, 0xAD]);
+    contents.extend_from_slice(b"omega");
+    contents.extend_from_slice(&[0xDE, 0xAD]);
+    let path = fixture(&contents);
+
+    let hex = run(&["search", path_arg(&path), "--hex", "DE AD"]);
+    assert!(hex.status.success());
+    assert!(String::from_utf8_lossy(&hex.stdout).contains("Matches: 2"));
+
+    let ascii = run(&["search", path_arg(&path), "--ascii", "omega"]);
+    assert!(ascii.status.success());
+    assert!(String::from_utf8_lossy(&ascii.stdout).contains("Matches: 1"));
+
+    let binary = run(&["search", path_arg(&path), "--binary", "11011110 10101101"]);
+    assert!(binary.status.success());
+    assert!(String::from_utf8_lossy(&binary.stdout).contains("Matches: 2"));
+
+    fs::remove_file(path).expect("remove fixture file");
+}
+
+#[test]
+fn compares_files_and_reports_changed_offsets() {
+    let original = fixture(&[1, 2, 3]);
+    let modified = fixture(&[1, 9, 3, 4]);
+
+    let output = run(&["compare", path_arg(&original), path_arg(&modified)]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Different byte positions: 2"));
+    assert!(stdout.contains("0x00000001"));
+    assert!(stdout.contains("0x00000003"));
+
+    fs::remove_file(original).expect("remove original fixture");
+    fs::remove_file(modified).expect("remove modified fixture");
+}
+
+#[test]
+fn detects_file_signatures_and_calculates_statistics() {
+    let path = fixture(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, b'A', b'A']);
+
+    let signatures = run(&["signatures", path_arg(&path)]);
+    assert!(signatures.status.success());
+    assert!(String::from_utf8_lossy(&signatures.stdout).contains("PNG"));
+
+    let stats = run(&["stats", path_arg(&path)]);
+    assert!(stats.status.success());
+    assert!(String::from_utf8_lossy(&stats.stdout).contains("Unique byte values"));
+
+    let entropy = run(&["entropy", path_arg(&path)]);
+    assert!(entropy.status.success());
+    assert!(String::from_utf8_lossy(&entropy.stdout).contains("bits per byte"));
+
+    fs::remove_file(path).expect("remove fixture file");
+}
+
+#[test]
+fn interprets_integer_values_with_selected_endianness() {
+    let path = fixture(&[0x12, 0x34, 0x56, 0x78]);
+
+    let big = run(&[
+        "endian",
+        path_arg(&path),
+        "--type",
+        "u32",
+        "--endian",
+        "big",
+    ]);
+    assert!(big.status.success());
+    assert!(String::from_utf8_lossy(&big.stdout).contains("0x12345678"));
+
+    let little = run(&[
+        "endian",
+        path_arg(&path),
+        "--type",
+        "u32",
+        "--endian",
+        "little",
+    ]);
+    assert!(little.status.success());
+    assert!(String::from_utf8_lossy(&little.stdout).contains("0x78563412"));
+
+    fs::remove_file(path).expect("remove fixture file");
+}
+
+#[test]
+fn exports_analysis_to_json_without_overwriting_existing_files() {
+    let path = fixture(&[0x00, b'A', b'A']);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-export-{}-{}.json",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let output_arg = output_path
+        .to_str()
+        .expect("temporary path should be UTF-8");
+
+    let export = run(&[
+        "export",
+        path_arg(&path),
+        "--analysis",
+        "stats",
+        "--format",
+        "json",
+        "--output",
+        output_arg,
+    ]);
+    assert!(export.status.success());
+
+    let json = fs::read_to_string(&output_path).expect("read JSON export");
+    assert!(json.starts_with('{'));
+    assert!(json.contains("\"statistics\""));
+    assert!(json.contains("\"unique_values\": 2"));
+
+    let second_export = run(&[
+        "export",
+        path_arg(&path),
+        "--analysis",
+        "stats",
+        "--format",
+        "json",
+        "--output",
+        output_arg,
+    ]);
+    assert!(!second_export.status.success());
+
+    fs::remove_file(path).expect("remove fixture file");
+    fs::remove_file(output_path).expect("remove export file");
+}
+
+#[test]
+fn preserves_legacy_file_first_inspection_syntax() {
+    let path = fixture(b"HEX");
+    let output = run(&[path_arg(&path), "--format", "hex"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Displayed: 3 bytes"));
+    fs::remove_file(path).expect("remove fixture file");
+}
+
+#[test]
+fn reports_entropy_and_byte_frequencies_for_known_distribution() {
+    let path = fixture(&[0xAA, 0xAA, 0xAA, 0x00]);
+
+    let entropy = run(&["entropy", path_arg(&path)]);
+    assert!(entropy.status.success());
+    assert!(String::from_utf8_lossy(&entropy.stdout).contains("0.811278 bits per byte"));
+
+    let stats = run(&["stats", path_arg(&path)]);
+    assert!(stats.status.success());
+    let stdout = String::from_utf8_lossy(&stats.stdout);
+    assert!(stdout.contains("Unique byte values: 2"));
+    assert!(stdout.contains("Zero bytes: 1"));
+    assert!(stdout.contains("75.000%"));
+
+    fs::remove_file(path).expect("remove fixture file");
+}
