@@ -1,6 +1,7 @@
 use crate::cli::StringEncoding;
+use crate::io_utils::{open_read, read_retry};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -29,6 +30,7 @@ pub fn run(
     min_length: usize,
     max_strings: usize,
     max_string_bytes: usize,
+    json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if min_length == 0 {
         return Err("minimum string length must be greater than zero".into());
@@ -42,56 +44,111 @@ pub fn run(
         );
     }
 
-    let mut extractions = Vec::new();
+    let scan_count = if matches!(encoding, StringEncoding::All) { 3 } else { 1 };
+    let per_scan_budget = MAX_TOTAL_RETAINED_BYTES / scan_count;
+    let mut extractions = Vec::with_capacity(scan_count);
     match encoding {
         StringEncoding::Ascii => extractions.push(extract_ascii(
-            File::open(path)?,
+            open_read(path)?,
             min_length,
             max_strings,
             max_string_bytes,
+            per_scan_budget,
         )?),
         StringEncoding::Utf16Le => extractions.push(extract_utf16(
-            File::open(path)?,
+            open_read(path)?,
             true,
             min_length,
             max_strings,
             max_string_bytes,
+            per_scan_budget,
         )?),
         StringEncoding::Utf16Be => extractions.push(extract_utf16(
-            File::open(path)?,
+            open_read(path)?,
             false,
             min_length,
             max_strings,
             max_string_bytes,
+            per_scan_budget,
         )?),
         StringEncoding::All => {
             extractions.push(extract_ascii(
-                File::open(path)?,
+                open_read(path)?,
                 min_length,
                 max_strings,
                 max_string_bytes,
+                per_scan_budget,
             )?);
             extractions.push(extract_utf16(
-                File::open(path)?,
+                open_read(path)?,
                 true,
                 min_length,
                 max_strings,
                 max_string_bytes,
+                per_scan_budget,
             )?);
             extractions.push(extract_utf16(
-                File::open(path)?,
+                open_read(path)?,
                 false,
                 min_length,
                 max_strings,
                 max_string_bytes,
+                per_scan_budget,
             )?);
         }
+    }
+
+    if json {
+        let total_retained_bytes = extractions
+            .iter()
+            .map(|extraction| extraction.retained_bytes as u64)
+            .sum();
+        let scans = extractions.iter().map(|extraction| {
+            let entries = extraction.entries.iter().map(|item| {
+                JsonValue::object([
+                    ("offset", JsonValue::U64(item.offset)),
+                    ("encoding", JsonValue::string(item.encoding)),
+                    ("value", JsonValue::string(item.value.clone())),
+                    ("truncated", JsonValue::Bool(item.truncated)),
+                ])
+            });
+            JsonValue::object([
+                ("total_found", JsonValue::U64(extraction.total_found)),
+                ("displayed", JsonValue::U64(extraction.entries.len() as u64)),
+                ("retained_bytes", JsonValue::U64(extraction.retained_bytes as u64)),
+                (
+                    "retention_limited",
+                    JsonValue::Bool(extraction.total_found > extraction.entries.len() as u64),
+                ),
+                ("strings", JsonValue::array(entries)),
+            ])
+        });
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("strings")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("minimum_characters", JsonValue::U64(min_length as u64)),
+                ("maximum_strings_per_scan", JsonValue::U64(max_strings as u64)),
+                ("maximum_string_bytes", JsonValue::U64(max_string_bytes as u64)),
+                (
+                    "maximum_total_retained_bytes",
+                    JsonValue::U64(MAX_TOTAL_RETAINED_BYTES as u64),
+                ),
+                ("total_retained_bytes", JsonValue::U64(total_retained_bytes)),
+                ("scans", JsonValue::array(scans)),
+            ])
+            .to_json()
+        );
+        return Ok(());
     }
 
     println!("HexForge - String Extraction");
     println!("File: {}", path.display());
     println!("Minimum decoded characters: {min_length}");
     println!("Maximum retained bytes per string: {max_string_bytes}");
+    println!("Maximum retained string data: {MAX_TOTAL_RETAINED_BYTES} bytes");
     for extraction in &extractions {
         println!();
         for item in &extraction.entries {
@@ -108,8 +165,8 @@ pub fn run(
             extraction.total_found,
             extraction.entries.len()
         );
-        if extraction.retained_bytes >= MAX_TOTAL_RETAINED_BYTES {
-            println!("The 64 MiB total retained-string output limit was reached.");
+        if extraction.total_found > extraction.entries.len() as u64 {
+            println!("Some strings were omitted by the output or memory-retention limits.");
         }
     }
     println!(
@@ -123,6 +180,7 @@ fn extract_ascii<R: Read>(
     min_length: usize,
     max_strings: usize,
     max_string_bytes: usize,
+    max_total_retained_bytes: usize,
 ) -> io::Result<Extraction> {
     let mut result = Extraction {
         entries: Vec::new(),
@@ -136,7 +194,7 @@ fn extract_ascii<R: Read>(
     let mut truncated = false;
 
     loop {
-        let count = reader.read(&mut buffer)?;
+        let count = read_retry(&mut reader, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -158,10 +216,11 @@ fn extract_ascii<R: Read>(
                     min_length,
                     max_strings,
                     truncated,
+                    max_total_retained_bytes,
                 );
                 truncated = false;
             }
-            offset += 1;
+            offset = offset.saturating_add(1);
         }
     }
     flush_ascii(
@@ -171,6 +230,7 @@ fn extract_ascii<R: Read>(
         min_length,
         max_strings,
         truncated,
+        max_total_retained_bytes,
     );
     Ok(result)
 }
@@ -182,12 +242,13 @@ fn flush_ascii(
     min_length: usize,
     max_strings: usize,
     truncated: bool,
+    max_total_retained_bytes: usize,
 ) {
     if current.len() >= min_length {
-        result.total_found += 1;
+        result.total_found = result.total_found.saturating_add(1);
         let value = String::from_utf8_lossy(current).into_owned();
         if result.entries.len() < max_strings
-            && result.retained_bytes.saturating_add(value.len()) <= MAX_TOTAL_RETAINED_BYTES
+            && result.retained_bytes.saturating_add(value.len()) <= max_total_retained_bytes
         {
             result.retained_bytes += value.len();
             result.entries.push(ExtractedString {
@@ -207,12 +268,9 @@ fn extract_utf16<R: Read>(
     min_length: usize,
     max_strings: usize,
     max_string_bytes: usize,
+    max_total_retained_bytes: usize,
 ) -> io::Result<Extraction> {
-    let encoding = if little_endian {
-        "UTF-16LE"
-    } else {
-        "UTF-16BE"
-    };
+    let encoding = if little_endian { "UTF-16LE" } else { "UTF-16BE" };
     let mut result = Extraction {
         entries: Vec::new(),
         total_found: 0,
@@ -227,7 +285,7 @@ fn extract_utf16<R: Read>(
     let mut truncated = false;
 
     loop {
-        let count = reader.read(&mut buffer)?;
+        let count = read_retry(&mut reader, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -259,6 +317,7 @@ fn extract_utf16<R: Read>(
                         min_length,
                         max_strings,
                         truncated,
+                        max_total_retained_bytes,
                     );
                     retained_bytes = 0;
                     truncated = false;
@@ -266,7 +325,7 @@ fn extract_utf16<R: Read>(
             } else {
                 pending = Some((*byte, offset));
             }
-            offset += 1;
+            offset = offset.saturating_add(1);
         }
     }
 
@@ -278,6 +337,7 @@ fn extract_utf16<R: Read>(
         min_length,
         max_strings,
         truncated,
+        max_total_retained_bytes,
     );
     Ok(result)
 }
@@ -290,13 +350,14 @@ fn flush_utf16(
     min_length: usize,
     max_strings: usize,
     truncated: bool,
+    max_total_retained_bytes: usize,
 ) {
     if !current.is_empty() {
         let value = String::from_utf16_lossy(current);
         if value.chars().count() >= min_length {
-            result.total_found += 1;
+            result.total_found = result.total_found.saturating_add(1);
             if result.entries.len() < max_strings
-                && result.retained_bytes.saturating_add(value.len()) <= MAX_TOTAL_RETAINED_BYTES
+                && result.retained_bytes.saturating_add(value.len()) <= max_total_retained_bytes
             {
                 result.retained_bytes += value.len();
                 result.entries.push(ExtractedString {
@@ -313,16 +374,55 @@ fn flush_utf16(
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_ascii, extract_utf16};
+    use super::{extract_ascii, extract_utf16, MAX_TOTAL_RETAINED_BYTES};
 
     #[test]
     fn extracts_ascii_and_utf16_strings() {
-        let ascii = extract_ascii(&b"\x01\x02hello\0world"[..], 4, 10, 128).unwrap();
+        let ascii = extract_ascii(
+            &b"\x01\x02hello\0world"[..],
+            4,
+            10,
+            128,
+            MAX_TOTAL_RETAINED_BYTES,
+        )
+        .unwrap();
         assert_eq!(ascii.entries.len(), 2);
         assert_eq!(ascii.entries[0].offset, 2);
 
         let utf16 = [b'h', 0, b'i', 0, 0, 0];
-        let found = extract_utf16(&utf16[..], true, 2, 10, 128).unwrap();
+        let found = extract_utf16(
+            &utf16[..],
+            true,
+            2,
+            10,
+            128,
+            MAX_TOTAL_RETAINED_BYTES,
+        )
+        .unwrap();
         assert_eq!(found.entries[0].value, "hi");
+    }
+
+    #[test]
+    fn caps_retained_string_output_bytes() {
+        let data = b"first\0second\0third";
+        let result = extract_ascii(data.as_slice(), 1, 10, 128, 7).unwrap();
+        assert!(result.retained_bytes <= 7);
+        assert_eq!(result.total_found, 3);
+        assert!(result.entries.len() < result.total_found as usize);
+    }
+
+    #[test]
+    fn preserves_utf16_pairs_across_short_reads() {
+        let data = [b'a', 0, b'b', 0, 0, 0];
+        let found = extract_utf16(
+            data.as_slice(),
+            true,
+            2,
+            10,
+            128,
+            MAX_TOTAL_RETAINED_BYTES,
+        )
+        .unwrap();
+        assert_eq!(found.entries[0].value, "ab");
     }
 }
