@@ -57,7 +57,7 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
         }
         Commands::Export { file, analysis, format, output } => {
             let selected_format = if json { ExportFormat::Json } else { format };
-            export::run(&file, analysis, selected_format, &output)
+            export::run(&file, analysis, selected_format, &output, json)
         }
         Commands::Strings { file, encoding, min_length, max_strings, max_string_bytes } => {
             strings::run(&file, encoding, min_length, max_strings, max_string_bytes, json)
