@@ -19,8 +19,9 @@ pub fn run(
     let mut bytes = vec![0_u8; width];
     let count = read_up_to(&mut file, &mut bytes)?;
     if count != width {
-        return Err(format!(
-            "not enough bytes at offset 0x{offset:X}: expected {width}, found {count}"
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("not enough bytes at offset 0x{offset:X}: expected {width}, found {count}"),
         )
         .into());
     }
