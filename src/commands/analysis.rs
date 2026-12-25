@@ -1,7 +1,6 @@
 use std::error::Error;
 use crate::io_utils::{open_read, read_retry, read_up_to};
 use crate::output::JsonValue;
-use std::io::Read;
 use std::path::Path;
 
 const CHUNK_SIZE: usize = 64 * 1024;
