@@ -413,6 +413,28 @@ mod tests {
     }
 
     #[test]
+    fn preserves_utf16_code_units_across_the_read_buffer_boundary() {
+        let mut data = vec![0_u8; super::READ_BUFFER_SIZE - 1];
+        for unit in "ABCD".encode_utf16() {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+        data.extend_from_slice(&[0, 0]);
+
+        let found = super::extract_utf16(
+            &data[..],
+            true,
+            4,
+            10,
+            128,
+            super::MAX_TOTAL_RETAINED_BYTES,
+        )
+        .unwrap();
+
+        assert_eq!(found.entries[0].value, "ABCD");
+        assert_eq!(found.entries[0].offset, (super::READ_BUFFER_SIZE - 1) as u64);
+    }
+
+    #[test]
     fn preserves_utf16_pairs_across_short_reads() {
         let data = [b'a', 0, b'b', 0, 0, 0];
         let found = extract_utf16(
