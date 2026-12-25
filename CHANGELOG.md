@@ -30,7 +30,7 @@ All notable changes to HexForge are documented here. The project follows a Keep 
 - Fixed-size offset mapping with per-region entropy, zero-byte, and printable-byte statistics.
 - Streaming CRC32 and SHA-256 checksum calculation.
 - Signed and unsigned 16-, 32-, and 64-bit integer interpretation in either byte order.
-- JSON and text export for the original aggregate file statistics, entropy, and signature report.
+- Versioned JSON output to standard output for every analysis command, plus JSON/text export to a separate file for the aggregate file statistics, entropy, and signature report.
 - Unit and command-level integration tests for the analysis features.
 - Cross-platform CI workflow for formatting, tests, Clippy, and release builds on Linux, Windows, and macOS.
 
