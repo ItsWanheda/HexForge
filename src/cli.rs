@@ -25,28 +25,32 @@ pub struct Cli {
     /// Legacy shorthand option: byte representation.
     #[arg(long, value_enum, default_value = "hex")]
     pub format: OutputFormat,
+    /// Emit structured JSON instead of human-readable terminal output where supported.
+    #[arg(long, global = true)]
+    pub json: bool,
 }
 
 impl Cli {
-    pub fn into_command(self) -> Result<Commands, String> {
+    pub fn into_command(self) -> Result<(Commands, bool), String> {
+        let json = self.json;
         if let Some(command) = self.command {
             if self.file.is_some() {
                 return Err("do not combine a subcommand with the legacy FILE argument".to_string());
             }
-            return Ok(command);
+            return Ok((command, json));
         }
 
         let file = self.file.ok_or_else(|| {
             "provide a command or a file path; run 'hexforge --help' for usage".to_string()
         })?;
 
-        Ok(Commands::Inspect {
+        Ok((Commands::Inspect {
             file,
             offset: self.offset,
             length: self.length,
             width: self.width,
             format: self.format,
-        })
+        }, json))
     }
 }
 
