@@ -1,0 +1,29 @@
+name: Fuzzing
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 6 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hexforge-fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  binary-inputs:
+    name: Fuzz binary parsers and search
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Run bounded fuzz session
+        run: cargo fuzz run binary_inputs -- -max_total_time=300 -timeout=5
