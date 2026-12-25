@@ -17,7 +17,10 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("hexforge: {error}");
-            ExitCode::from(1)
+            let code = error
+                .downcast_ref::<commands::CommandExitError>()
+                .map_or(1, commands::CommandExitError::code);
+            ExitCode::from(code)
         }
     }
 }
