@@ -55,12 +55,12 @@ pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
             prefix.extend_from_slice(&buffer[..count.min(needed)]);
         }
         for byte in &buffer[..count] {
-            counts[*byte as usize] += 1;
+            counts[*byte as usize] = counts[*byte as usize].saturating_add(1);
             if byte.is_ascii_graphic() || *byte == b' ' {
-                printable_ascii_bytes += 1;
+                printable_ascii_bytes = printable_ascii_bytes.saturating_add(1);
             }
         }
-        total += count as u64;
+        total = total.saturating_add(count as u64);
     }
 
     let unique_values = counts.iter().filter(|count| **count > 0).count();
