@@ -1,6 +1,6 @@
+use crate::io_utils::{open_read, read_up_to};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
-use std::io::{self, Read};
 use std::path::Path;
 
 const MAX_SEGMENT_SIZE: usize = 16 * 1024 * 1024;
@@ -15,7 +15,12 @@ struct Segment {
     printable_bytes: u64,
 }
 
-pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), Box<dyn Error>> {
+pub fn run(
+    path: &Path,
+    segment_size: usize,
+    max_segments: usize,
+    json: bool,
+) -> Result<(), Box<dyn Error>> {
     if segment_size == 0 || segment_size > MAX_SEGMENT_SIZE {
         return Err(format!("segment size must be between 1 and {MAX_SEGMENT_SIZE} bytes").into());
     }
@@ -23,7 +28,7 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
         return Err(format!("maximum segments cannot exceed {MAX_RETAINED_SEGMENTS}").into());
     }
 
-    let mut file = File::open(path)?;
+    let mut file = open_read(path)?;
     let file_size = file.metadata()?.len();
     let mut offset = 0_u64;
     let mut total_segments = 0_u64;
@@ -57,7 +62,7 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
             })
             .sum::<f64>();
 
-        total_segments += 1;
+        total_segments = total_segments.saturating_add(1);
         if displayed.len() < max_segments {
             displayed.push(Segment {
                 offset,
@@ -67,7 +72,39 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
                 printable_bytes,
             });
         }
-        offset += count as u64;
+        offset = offset.saturating_add(count as u64);
+    }
+
+    if json {
+        let segments = displayed.iter().map(|segment| {
+            let end = segment.offset.saturating_add(segment.length as u64).saturating_sub(1);
+            let zero_percent = segment.zero_bytes as f64 / segment.length as f64 * 100.0;
+            let printable_percent =
+                segment.printable_bytes as f64 / segment.length as f64 * 100.0;
+            JsonValue::object([
+                ("start_offset", JsonValue::U64(segment.offset)),
+                ("end_offset_inclusive", JsonValue::U64(end)),
+                ("size_bytes", JsonValue::U64(segment.length as u64)),
+                ("entropy_bits_per_byte", JsonValue::F64(segment.entropy)),
+                ("zero_byte_percentage", JsonValue::F64(zero_percent)),
+                ("printable_ascii_percentage", JsonValue::F64(printable_percent)),
+            ])
+        });
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("map")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("size_bytes", JsonValue::U64(file_size)),
+                ("segment_size_bytes", JsonValue::U64(segment_size as u64)),
+                ("total_segments", JsonValue::U64(total_segments)),
+                ("segments", JsonValue::array(segments)),
+                ("truncated", JsonValue::Bool(total_segments > displayed.len() as u64)),
+            ])
+            .to_json()
+        );
+        return Ok(());
     }
 
     println!("HexForge - Offset Map");
@@ -86,36 +123,22 @@ pub fn run(path: &Path, segment_size: usize, max_segments: usize) -> Result<(), 
         );
     }
     if total_segments > displayed.len() as u64 {
-        println!(
-            "Displayed {} of {total_segments} segments.",
-            displayed.len()
-        );
+        println!("Displayed {} of {total_segments} segments.", displayed.len());
     }
     Ok(())
 }
 
-fn read_up_to<R: Read>(reader: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < buffer.len() {
-        match reader.read(&mut buffer[filled..]) {
-            Ok(0) => break,
-            Ok(count) => filled += count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(filled)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::read_up_to;
+    use crate::io_utils::read_up_to;
+    use std::io::Cursor;
 
     #[test]
     fn reads_short_final_segment() {
-        let mut reader = &b"abcde"[..];
+        let mut reader = Cursor::new(b"abcde");
         let mut buffer = [0; 4];
         assert_eq!(read_up_to(&mut reader, &mut buffer).unwrap(), 4);
+        assert_eq!(&buffer, b"abcd");
         assert_eq!(read_up_to(&mut reader, &mut buffer).unwrap(), 1);
         assert_eq!(&buffer[..1], b"e");
     }
