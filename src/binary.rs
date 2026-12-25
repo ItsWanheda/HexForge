@@ -2,6 +2,7 @@ use crate::io_utils::read_retry;
 use std::io::{self, Read};
 
 const MAX_PATTERN_BYTES: usize = 1024 * 1024;
+const MAX_RETAINED_MATCHES: usize = 1_000_000;
 const CHUNK_SIZE: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -107,6 +108,12 @@ pub fn search_bytes<R: Read>(
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "search pattern exceeds the 1 MiB limit",
+        ));
+    }
+    if max_matches > MAX_RETAINED_MATCHES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "maximum retained search offsets cannot exceed 1,000,000",
         ));
     }
 
