@@ -34,13 +34,15 @@ pub fn run(
     if json {
         return print_json_rows(
             &mut file,
-            path,
-            file_size,
-            offset,
-            length,
-            bytes_to_read,
-            width,
-            format,
+            JsonInspectRequest {
+                path,
+                file_size,
+                offset,
+                requested_length: length,
+                bytes_to_read,
+                width,
+                format,
+            },
         );
     }
 
@@ -80,16 +82,29 @@ pub fn run(
     Ok(())
 }
 
-fn print_json_rows(
-    file: &mut std::fs::File,
-    path: &Path,
+struct JsonInspectRequest<'a> {
+    path: &'a Path,
     file_size: u64,
     offset: u64,
     requested_length: Option<u64>,
     bytes_to_read: u64,
     width: usize,
     format: OutputFormat,
+}
+
+fn print_json_rows(
+    file: &mut std::fs::File,
+    request: JsonInspectRequest<'_>,
 ) -> Result<(), Box<dyn Error>> {
+    let JsonInspectRequest {
+        path,
+        file_size,
+        offset,
+        requested_length,
+        bytes_to_read,
+        width,
+        format,
+    } = request;
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
     write!(
@@ -165,9 +180,9 @@ fn print_json_rows(
 
     let truncated_by_eof = displayed < bytes_to_read
         || requested_length.is_some_and(|requested| requested > bytes_to_read);
-    write!(
+    writeln!(
         writer,
-        "],\"displayed_bytes\":{},\"truncated_by_eof\":{}}}\n",
+        "],\"displayed_bytes\":{},\"truncated_by_eof\":{}}}",
         displayed, truncated_by_eof
     )?;
     writer.flush()?;
