@@ -33,15 +33,16 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if min_length == 0 {
-        return Err("minimum string length must be greater than zero".into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "minimum string length must be greater than zero").into());
     }
     if max_strings > MAX_RETAINED_STRINGS {
-        return Err(format!("maximum strings cannot exceed {MAX_RETAINED_STRINGS}").into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum strings cannot exceed {MAX_RETAINED_STRINGS}")).into());
     }
     if max_string_bytes == 0 || max_string_bytes > MAX_STRING_BYTES {
-        return Err(
-            format!("maximum string bytes must be between 1 and {MAX_STRING_BYTES}").into(),
-        );
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("maximum string bytes must be between 1 and {MAX_STRING_BYTES}"),
+        ).into());
     }
 
     let scan_count = if matches!(encoding, StringEncoding::All) { 3 } else { 1 };
