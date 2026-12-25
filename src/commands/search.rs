@@ -3,6 +3,7 @@ use crate::cli::SearchArgs;
 use crate::io_utils::open_read;
 use crate::output::JsonValue;
 use std::error::Error;
+use std::io;
 
 const MAX_RETAINED_MATCHES: usize = 1_000_000;
 const MAX_PATTERN_BYTES: usize = 1024 * 1024;
@@ -17,7 +18,7 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
     } = args;
 
     if max_matches > MAX_RETAINED_MATCHES {
-        return Err(format!("--max-matches cannot exceed {MAX_RETAINED_MATCHES}").into());
+        return Err(invalid_input(format!("--max-matches cannot exceed {MAX_RETAINED_MATCHES}")).into());
     }
 
     let supplied_patterns = [hex.is_some(), ascii.is_some(), binary.is_some()]
@@ -25,23 +26,23 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
         .filter(|present| *present)
         .count();
     if supplied_patterns != 1 {
-        return Err("provide exactly one of --hex, --ascii, or --binary".into());
+        return Err(invalid_input("provide exactly one of --hex, --ascii, or --binary").into());
     }
 
     let (label, pattern) = if let Some(value) = hex {
-        ("hexadecimal", parse_hex_pattern(&value)?)
+        ("hexadecimal", parse_hex_pattern(&value).map_err(invalid_input)?)
     } else if let Some(value) = ascii {
         if value.is_empty() {
-            return Err("ASCII search pattern cannot be empty".into());
+            return Err(invalid_input("ASCII search pattern cannot be empty").into());
         }
         if value.len() > MAX_PATTERN_BYTES {
-            return Err(format!("pattern exceeds the {MAX_PATTERN_BYTES}-byte limit").into());
+            return Err(invalid_input(format!("pattern exceeds the {MAX_PATTERN_BYTES}-byte limit")).into());
         }
         ("ASCII", value.into_bytes())
     } else if let Some(value) = binary {
-        ("binary", parse_binary_pattern(&value)?)
+        ("binary", parse_binary_pattern(&value).map_err(invalid_input)?)
     } else {
-        return Err("provide exactly one of --hex, --ascii, or --binary".into());
+        return Err(invalid_input("provide exactly one of --hex, --ascii, or --binary").into());
     };
 
     let file = open_read(&path)?;
@@ -99,4 +100,9 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
+}
+
+
+fn invalid_input(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
