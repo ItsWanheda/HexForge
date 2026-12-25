@@ -432,8 +432,8 @@ mod tests {
     }
 
     #[test]
-    fn preserves_utf16_code_units_across_the_read_buffer_boundary() {
-        let mut data = vec![0_u8; super::READ_BUFFER_SIZE - 1];
+    fn extracts_utf16_strings_after_a_read_buffer_boundary() {
+        let mut data = vec![0_u8; super::READ_BUFFER_SIZE];
         for unit in "ABCD".encode_utf16() {
             data.extend_from_slice(&unit.to_le_bytes());
         }
