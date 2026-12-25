@@ -33,7 +33,7 @@ Do not include secrets, personal data, or files you are not authorized to share.
 
 HexForge is a local binary inspection and analysis utility. It treats input files as read-only and does not intentionally execute inspected content. Export writes to a separate destination and refuses to overwrite an existing file.
 
-The new format readers inspect selected headers only. They are not full validators. String extraction, repeated-pattern analysis, and offset mapping use explicit output or memory limits, but users should still treat untrusted files as untrusted input and keep HexForge and the Rust toolchain updated.
+The format readers inspect selected headers only, including basic Mach-O thin and universal header fields. They are not full validators. String extraction, repeated-pattern analysis, and offset mapping use explicit output or memory limits, but users should still treat untrusted files as untrusted input and keep HexForge and the Rust toolchain updated.
 
 File-signature matches, entropy values, and checksums are not malware verdicts or proof of authenticity. Compare checksums against trusted references and do not execute a file merely because HexForge recognizes its signature.
 
