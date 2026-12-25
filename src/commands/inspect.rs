@@ -32,7 +32,7 @@ pub fn run(
     file.seek(SeekFrom::Start(offset))?;
 
     if json {
-        return print_json_rows(&mut file, path, file_size, offset, bytes_to_read, width, format);
+        return print_json_rows(&mut file, path, file_size, offset, length, bytes_to_read, width, format);
     }
 
     println!("HexForge v{}", env!("CARGO_PKG_VERSION"));
@@ -76,6 +76,7 @@ fn print_json_rows(
     path: &Path,
     file_size: u64,
     offset: u64,
+    requested_length: Option<u64>,
     bytes_to_read: u64,
     width: usize,
     format: OutputFormat,
@@ -88,11 +89,7 @@ fn print_json_rows(
         JsonValue::string(path.display().to_string()).to_json(),
         file_size,
         offset,
-        if bytes_to_read == file_size.saturating_sub(offset) {
-            "null".to_string()
-        } else {
-            bytes_to_read.to_string()
-        },
+        JsonValue::U64(requested_length.unwrap_or(bytes_to_read)).to_json(),
         JsonValue::string(format_label(format)).to_json(),
     )?;
 
