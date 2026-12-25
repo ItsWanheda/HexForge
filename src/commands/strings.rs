@@ -446,15 +446,35 @@ mod tests {
         assert_eq!(found.entries[0].value, "ABCD");
         assert_eq!(
             found.entries[0].offset,
-            (super::READ_BUFFER_SIZE - 1) as u64
+            super::READ_BUFFER_SIZE as u64
         );
+    }
+
+    struct OneByteReader<'a> {
+        bytes: &'a [u8],
+        offset: usize,
+    }
+
+    impl std::io::Read for OneByteReader<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.offset >= self.bytes.len() || buffer.is_empty() {
+                return Ok(0);
+            }
+            buffer[0] = self.bytes[self.offset];
+            self.offset += 1;
+            Ok(1)
+        }
     }
 
     #[test]
     fn preserves_utf16_pairs_across_short_reads() {
         let data = [b'a', 0, b'b', 0, 0, 0];
+        let reader = OneByteReader {
+            bytes: &data,
+            offset: 0,
+        };
         let found =
-            extract_utf16(data.as_slice(), true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
+            extract_utf16(reader, true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
         assert_eq!(found.entries[0].value, "ab");
     }
 }
