@@ -1,6 +1,6 @@
+use crate::io_utils::{open_read, read_retry};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 const BUFFER_SIZE: usize = 64 * 1024;
@@ -12,7 +12,12 @@ struct NullRegion {
     length: u64,
 }
 
-pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn Error>> {
+pub fn run(
+    path: &Path,
+    min_run: u64,
+    max_regions: usize,
+    json: bool,
+) -> Result<(), Box<dyn Error>> {
     if min_run == 0 {
         return Err("minimum null-run length must be greater than zero".into());
     }
@@ -20,7 +25,7 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
         return Err(format!("maximum regions cannot exceed {MAX_RETAINED_REGIONS}").into());
     }
 
-    let mut file = File::open(path)?;
+    let mut file = open_read(path)?;
     let mut buffer = [0_u8; BUFFER_SIZE];
     let mut offset = 0_u64;
     let mut zero_bytes = 0_u64;
@@ -30,17 +35,17 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
     let mut regions = Vec::new();
 
     loop {
-        let count = file.read(&mut buffer)?;
+        let count = read_retry(&mut file, &mut buffer)?;
         if count == 0 {
             break;
         }
         for byte in &buffer[..count] {
             if *byte == 0 {
-                zero_bytes += 1;
+                zero_bytes = zero_bytes.saturating_add(1);
                 if run_start.is_none() {
                     run_start = Some(offset);
                 }
-                run_length += 1;
+                run_length = run_length.saturating_add(1);
             } else {
                 record_region(
                     &mut regions,
@@ -53,7 +58,7 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
                 run_start = None;
                 run_length = 0;
             }
-            offset += 1;
+            offset = offset.saturating_add(1);
         }
     }
     record_region(
@@ -64,6 +69,35 @@ pub fn run(path: &Path, min_run: u64, max_regions: usize) -> Result<(), Box<dyn 
         min_run,
         max_regions,
     );
+
+    if json {
+        let entries = regions.iter().map(|region| {
+            JsonValue::object([
+                ("start_offset", JsonValue::U64(region.start)),
+                ("length_bytes", JsonValue::U64(region.length)),
+                (
+                    "end_offset_inclusive",
+                    JsonValue::U64(region.start.saturating_add(region.length.saturating_sub(1))),
+                ),
+            ])
+        });
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("nulls")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("size_bytes", JsonValue::U64(offset)),
+                ("zero_bytes", JsonValue::U64(zero_bytes)),
+                ("minimum_run_bytes", JsonValue::U64(min_run)),
+                ("total_regions", JsonValue::U64(total_regions)),
+                ("regions", JsonValue::array(entries)),
+                ("truncated", JsonValue::Bool(total_regions > regions.len() as u64)),
+            ])
+            .to_json()
+        );
+        return Ok(());
+    }
 
     println!("HexForge - Null Byte Analysis");
     println!("File: {}", path.display());
@@ -89,7 +123,7 @@ fn record_region(
 ) {
     if let Some(start) = start {
         if length >= min_run {
-            *total_regions += 1;
+            *total_regions = total_regions.saturating_add(1);
             if regions.len() < max_regions {
                 regions.push(NullRegion { start, length });
             }
@@ -109,5 +143,14 @@ mod tests {
         record_region(&mut regions, &mut total, Some(9), 1, 2, 10);
         assert_eq!(total, 1);
         assert_eq!(regions[0].start, 4);
+    }
+
+    #[test]
+    fn honors_zero_retention_limit_without_losing_total_count() {
+        let mut regions = Vec::new();
+        let mut total = 0;
+        record_region(&mut regions, &mut total, Some(2), 5, 1, 0);
+        assert_eq!(total, 1);
+        assert!(regions.is_empty());
     }
 }
