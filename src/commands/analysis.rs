@@ -1,5 +1,6 @@
 use std::error::Error;
-use std::fs::File;
+use crate::io_utils::{open_read, read_retry, read_up_to};
+use crate::output::JsonValue;
 use std::io::Read;
 use std::path::Path;
 
@@ -38,7 +39,7 @@ pub struct FileAnalysis {
 }
 
 pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
-    let mut file = File::open(path)?;
+    let mut file = open_read(path)?;
     let mut counts = [0_u64; 256];
     let mut prefix = Vec::with_capacity(SIGNATURE_PREFIX_SIZE);
     let mut buffer = vec![0_u8; CHUNK_SIZE];
@@ -46,7 +47,7 @@ pub fn analyze_file(path: &Path) -> Result<FileAnalysis, Box<dyn Error>> {
     let mut printable_ascii_bytes = 0_u64;
 
     loop {
-        let count = file.read(&mut buffer)?;
+        let count = read_retry(&mut file, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -197,13 +198,30 @@ pub fn detect_signatures(prefix: &[u8]) -> Vec<SignatureMatch> {
     matches
 }
 
-pub fn run_signatures(path: &Path) -> Result<(), Box<dyn Error>> {
-    let file = File::open(path)?;
+pub fn run_signatures(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
+    let mut file = open_read(path)?;
     let size = file.metadata()?.len();
-    let mut prefix = Vec::with_capacity(SIGNATURE_PREFIX_SIZE);
-    file.take(SIGNATURE_PREFIX_SIZE as u64)
-        .read_to_end(&mut prefix)?;
+    let mut prefix = vec![0_u8; SIGNATURE_PREFIX_SIZE];
+    let count = read_up_to(&mut file, &mut prefix)?;
+    prefix.truncate(count);
     let signatures = detect_signatures(&prefix);
+
+    if json {
+        let matches = signatures.iter().map(|item| JsonValue::object([
+            ("format", JsonValue::string(item.format)),
+            ("description", JsonValue::string(item.description)),
+            ("offset", JsonValue::U64(item.offset)),
+        ]));
+        println!("{}", JsonValue::object([
+            ("schema_version", JsonValue::string("1")),
+            ("command", JsonValue::string("signatures")),
+            ("file", JsonValue::string(path.display().to_string())),
+            ("size_bytes", JsonValue::U64(size)),
+            ("matches", JsonValue::array(matches)),
+            ("complete_database", JsonValue::Bool(false)),
+        ]).to_json());
+        return Ok(());
+    }
 
     println!("HexForge - File Signatures");
     println!("File: {}", path.display());
@@ -222,8 +240,19 @@ pub fn run_signatures(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn run_entropy(path: &Path) -> Result<(), Box<dyn Error>> {
+pub fn run_entropy(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let report = analyze_file(path)?;
+    if json {
+        println!("{}", JsonValue::object([
+            ("schema_version", JsonValue::string("1")),
+            ("command", JsonValue::string("entropy")),
+            ("file", JsonValue::string(report.file.clone())),
+            ("size_bytes", JsonValue::U64(report.size_bytes)),
+            ("entropy_bits_per_byte", JsonValue::F64(report.entropy_bits_per_byte)),
+            ("maximum_bits_per_byte", JsonValue::F64(8.0)),
+        ]).to_json());
+        return Ok(());
+    }
     println!("HexForge - Shannon Entropy");
     println!("File: {}", report.file);
     println!("Size: {} bytes", report.size_bytes);
@@ -233,8 +262,27 @@ pub fn run_entropy(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn run_stats(path: &Path) -> Result<(), Box<dyn Error>> {
+pub fn run_stats(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let report = analyze_file(path)?;
+    if json {
+        let frequencies = report.statistics.frequencies.iter().map(|item| JsonValue::object([
+            ("byte", JsonValue::U64(u64::from(item.value))),
+            ("hex", JsonValue::string(format!("0x{:02X}", item.value))),
+            ("count", JsonValue::U64(item.count)),
+            ("percentage", JsonValue::F64(item.percentage)),
+        ]));
+        println!("{}", JsonValue::object([
+            ("schema_version", JsonValue::string("1")),
+            ("command", JsonValue::string("stats")),
+            ("file", JsonValue::string(report.file.clone())),
+            ("size_bytes", JsonValue::U64(report.size_bytes)),
+            ("unique_values", JsonValue::U64(report.statistics.unique_values as u64)),
+            ("zero_bytes", JsonValue::U64(report.statistics.zero_bytes)),
+            ("printable_ascii_bytes", JsonValue::U64(report.statistics.printable_ascii_bytes)),
+            ("frequencies", JsonValue::array(frequencies)),
+        ]).to_json());
+        return Ok(());
+    }
     println!("HexForge - Byte Statistics");
     println!("File: {}", report.file);
     println!("Size: {} bytes", report.size_bytes);
