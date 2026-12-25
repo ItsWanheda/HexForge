@@ -86,6 +86,9 @@ pub enum Commands {
         /// Maximum number of individual differences to print.
         #[arg(long, default_value_t = 100)]
         max_diffs: usize,
+        /// Return exit code 3 when any differences are found (useful in scripts).
+        #[arg(long)]
+        fail_on_diff: bool,
     },
 
     /// Identify common file types using their magic-byte signatures.
