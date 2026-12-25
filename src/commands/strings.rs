@@ -444,10 +444,7 @@ mod tests {
                 .unwrap();
 
         assert_eq!(found.entries[0].value, "ABCD");
-        assert_eq!(
-            found.entries[0].offset,
-            super::READ_BUFFER_SIZE as u64
-        );
+        assert_eq!(found.entries[0].offset, super::READ_BUFFER_SIZE as u64);
     }
 
     struct OneByteReader<'a> {
@@ -473,8 +470,7 @@ mod tests {
             bytes: &data,
             offset: 0,
         };
-        let found =
-            extract_utf16(reader, true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
+        let found = extract_utf16(reader, true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
         assert_eq!(found.entries[0].value, "ab");
     }
 }
