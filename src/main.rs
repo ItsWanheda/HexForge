@@ -17,9 +17,18 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("hexforge: {error}");
-            let code = error
-                .downcast_ref::<commands::CommandExitError>()
-                .map_or(1, commands::CommandExitError::code);
+            let code = if let Some(command_error) =
+                error.downcast_ref::<commands::CommandExitError>()
+            {
+                command_error.code()
+            } else if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io_error| io_error.kind() == std::io::ErrorKind::InvalidInput)
+            {
+                2
+            } else {
+                1
+            };
             ExitCode::from(code)
         }
     }
