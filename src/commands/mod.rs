@@ -14,6 +14,31 @@ mod structure;
 
 use crate::cli::{Commands, ExportFormat};
 use std::error::Error;
+use std::fmt;
+
+#[derive(Debug)]
+pub struct CommandExitError {
+    message: String,
+    code: u8,
+}
+
+impl CommandExitError {
+    pub fn new(message: impl Into<String>, code: u8) -> Self {
+        Self { message: message.into(), code }
+    }
+
+    pub fn code(&self) -> u8 {
+        self.code
+    }
+}
+
+impl fmt::Display for CommandExitError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Error for CommandExitError {}
 
 pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
     match command {
@@ -21,8 +46,8 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             inspect::run(&file, offset, length, width, format, json)
         }
         Commands::Search(args) => search::run(args, json),
-        Commands::Compare { original, modified, max_diffs } => {
-            compare::run(&original, &modified, max_diffs, json)
+        Commands::Compare { original, modified, max_diffs, fail_on_diff } => {
+            compare::run(&original, &modified, max_diffs, json, fail_on_diff)
         }
         Commands::Signatures { file } => analysis::run_signatures(&file, json),
         Commands::Entropy { file } => analysis::run_entropy(&file, json),
