@@ -89,7 +89,7 @@ fn print_json_rows(
         JsonValue::string(path.display().to_string()).to_json(),
         file_size,
         offset,
-        JsonValue::U64(requested_length.unwrap_or(bytes_to_read)).to_json(),
+        requested_length.map_or(JsonValue::Null, JsonValue::U64).to_json(),
         JsonValue::string(format_label(format)).to_json(),
     )?;
 
