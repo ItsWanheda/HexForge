@@ -1,180 +1,242 @@
 # HexForge
 
-HexForge is a lightweight Rust command-line toolkit for inspecting and analyzing binary files. It presents bytes in hexadecimal, decimal, binary, and ASCII forms, and provides search, comparison, file-signature recognition, structural header inspection, entropy, string extraction, offset mapping, checksums, and byte-level analysis.
+<p align="center">
+  <img src="docs/assets/hexforge-mark.svg" width="112" alt="HexForge mark">
+</p>
 
-The v0.2.0 work is under development on the v0.2.0 branch. It has not been declared a stable release.
+<h1 align="center">HexForge</h1>
+<p align="center">
+  <strong>Inspect the bytes. Understand the structure.</strong><br>
+  A read-only binary inspection and analysis toolkit written in Rust.
+</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/ItsWanheda/HexForge/actions/workflows/ci.yml"><img src="https://github.com/ItsWanheda/HexForge/actions/workflows/ci.yml/badge.svg?branch=v0.2.0" alt="CI"></a>
+  <a href="https://github.com/ItsWanheda/HexForge/actions/workflows/fuzz.yml"><img src="https://github.com/ItsWanheda/HexForge/actions/workflows/fuzz.yml/badge.svg?branch=v0.2.0" alt="Scheduled fuzzing"></a>
+  <img src="https://img.shields.io/badge/Rust-1.87%2B-orange?logo=rust" alt="Rust 1.87 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ItsWanheda/HexForge" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/status-development%20branch-blue" alt="Development branch">
+</p>
 
-### Binary inspection and search
-- Display file bytes as hexadecimal, decimal, binary, or combined output.
-- Show zero-based file offsets and a printable ASCII preview.
-- Search hexadecimal, UTF-8/ASCII, and byte-aligned binary patterns.
-- Compare files byte by byte, including size differences.
-- Preserve matches across read-buffer boundaries.
+HexForge is a command-line toolkit for exploring binary files without modifying or executing them. It combines a terminal hexdump with byte-level search, comparison, format recognition, structural header inspection, statistics, string extraction, checksums, and machine-readable reports.
 
-### Advanced binary analysis
-- Calculate Shannon entropy and 256-value byte-frequency distributions.
-- Identify known magic-byte signatures using a curated built-in database.
-- Extract printable ASCII, UTF-16LE, and UTF-16BE strings.
-- Detect contiguous null-byte regions.
-- Detect repeated fixed-length byte sequences with bounded candidate tracking.
-- Render a text histogram of byte frequencies.
-- Map fixed-size file regions and calculate per-region entropy and byte percentages.
-- Calculate CRC32 and SHA-256 checksums.
-- Inspect selected structural header fields in ELF, PE, PNG, ZIP, and PDF files.
-- Interpret 16-, 32-, and 64-bit signed or unsigned integers using either byte order.
+> **Development status:** `v0.2.0` is an active development branch, not a declared stable release. The repository's default `main` branch is not the release source for this work.
 
-### Reporting
-- Export the original file-level statistics, entropy, and signature analysis to JSON or text.
-- Refuse to overwrite an existing export destination.
+## Capabilities
 
-All analysis commands treat input files as read-only. Export creates a separate output file.
+| Area | Features |
+| --- | --- |
+| Byte inspection | Hex, decimal, binary, combined rows, offsets, ASCII preview |
+| Search | Hex, UTF-8/ASCII, byte-aligned binary patterns; overlapping and cross-buffer matches |
+| Comparison | Streaming byte comparison, size differences, bounded difference samples |
+| File recognition | Curated magic-byte signatures for common executable, archive, image, audio, document, and database formats |
+| Structure readers | Selected ELF, PE, Mach-O, PNG, ZIP, and PDF header fields |
+| Statistical analysis | Shannon entropy, 256-bin byte frequencies, printable-byte and zero-byte counts |
+| String analysis | Printable ASCII, UTF-16LE, UTF-16BE, null-byte regions, repeated byte sequences |
+| Visualization | Text histogram and fixed-size offset map |
+| Integrity utilities | Streaming CRC32 and SHA-256 |
+| Integer interpretation | Signed and unsigned 16-, 32-, and 64-bit values in either byte order |
+| Reporting | JSON output for analysis commands and JSON/text aggregate report export |
 
-## Requirements
+### Design principles
 
-- Rust 1.87 or later and Cargo.
-- Git.
+- **Read-only input:** commands open inspected files for reading. HexForge does not patch or execute input files.
+- **Bounded memory:** large files are streamed; retained matches, patterns, strings, and displayed rows have explicit limits.
+- **Honest format detection:** signature and header matches are indicators, not full format validation or security verdicts.
+- **Scriptable output:** `--json` emits versioned JSON on standard output for supported commands.
+- **Portable terminal output:** plain text, no ANSI color dependency, no interactive terminal requirement.
 
-## Build
+## Quick start
 
-~~~bash
+### Requirements
+
+- Rust 1.87 or later
+- Cargo
+- Git
+
+### Build from source
+
+```bash
 git clone https://github.com/ItsWanheda/HexForge.git
 cd HexForge
 git switch v0.2.0
 cargo build --release
-~~~
+```
 
-The original file-first inspection form remains supported: hexforge sample.bin --format all is equivalent to hexforge inspect sample.bin --format all.
+The executable is created at `target/release/hexforge` (or `target/release/hexforge.exe` on Windows).
 
-## Usage
+You can also install the development branch directly with Cargo:
 
-### Inspect and search
+```bash
+cargo install --git https://github.com/ItsWanheda/HexForge.git --branch v0.2.0
+```
 
-~~~bash
+Release downloads will be published by the tag-driven workflow when a version tag is created. No stable `v0.2.0` release is being claimed by this development branch.
+
+## Command examples
+
+### Inspect bytes
+
+```bash
 hexforge inspect firmware.bin --offset 0x20 --length 0x80 --format all
+```
+
+The original file-first form remains supported:
+
+```bash
+hexforge firmware.bin --format hex
+```
+
+### Search and compare
+
+```bash
 hexforge search firmware.bin --hex "48 8B FF"
 hexforge search firmware.bin --ascii "firmware"
 hexforge search firmware.bin --binary "01001000 10001011"
-hexforge compare original.bin modified.bin --max-diffs 250
-~~~
 
-### Identify signatures and structures
+hexforge compare original.bin modified.bin --max-diffs 50
+hexforge compare original.bin modified.bin --fail-on-diff
+```
 
-~~~bash
-hexforge signatures firmware.bin
+`--fail-on-diff` returns exit code `3` when at least one byte position differs.
+
+### Inspect file types and structures
+
+```bash
+hexforge signatures unknown.bin
 hexforge structure firmware.bin
-~~~
+```
 
-The signature database is curated rather than exhaustive. Structural inspection reads selected headers; it is not a complete parser or file-integrity validator.
+The format readers expose selected header fields for ELF, PE, Mach-O, PNG, ZIP, and PDF. They do not parse or validate every structure, section, object, checksum, or payload.
 
-### Extract strings
+### Analyze and extract
 
-~~~bash
-hexforge strings firmware.bin
-hexforge strings firmware.bin --encoding ascii --min-length 6
-hexforge strings firmware.bin --encoding utf16le --min-length 4
-hexforge strings firmware.bin --encoding utf16be --max-strings 200
-~~~
-
-Encoding accepts ascii, utf16le, utf16be, or all. Scans are byte-aligned from the beginning of the file. Output is bounded by max-strings and max-string-bytes.
-
-### Analyze null bytes and repeated patterns
-
-~~~bash
-hexforge nulls firmware.bin --min-run 4
+```bash
+hexforge entropy firmware.bin
+hexforge stats firmware.bin
+hexforge strings firmware.bin --encoding utf16le --min-length 5
+hexforge nulls firmware.bin --min-run 8
 hexforge patterns firmware.bin --pattern-length 8 --min-occurrences 3
-~~~
-
-Repeated-pattern detection is bounded to 100,000 unique candidates. When that cap is reached, the command reports that unseen candidates may have been skipped.
-
-### Histogram and offset mapping
-
-~~~bash
 hexforge histogram firmware.bin
-hexforge histogram firmware.bin --all-values --width 24
 hexforge map firmware.bin --segment-size 4096 --max-segments 128
-~~~
+```
 
-The offset map reports inclusive start/end byte offsets, segment size, local Shannon entropy, zero-byte percentage, and printable-ASCII percentage.
+### Checksums and integer decoding
 
-### Checksums and integer interpretation
-
-~~~bash
+```bash
 hexforge checksum firmware.bin
 hexforge endian firmware.bin --offset 0x10 --type u32 --endian big
-hexforge endian firmware.bin --offset 0x10 --type i16 --endian little
-~~~
+```
 
-Checksums include CRC32 and SHA-256. Integer types are u16, u32, u64, i16, i32, and i64.
+### Machine-readable reports
 
-### Export existing file-level reports
+Add `--json` to supported commands. JSON objects include a `schema_version` field; command-specific fields are documented in the [CLI reference](docs/CLI.md).
 
-~~~bash
+```bash
+hexforge stats firmware.bin --json
+hexforge search firmware.bin --hex "DE AD BE EF" --json
+hexforge compare original.bin modified.bin --json
+hexforge structure firmware.bin --json
+```
+
+Save an aggregate report to a new file:
+
+```bash
 hexforge export firmware.bin --analysis all --format json --output report.json
 hexforge export firmware.bin --analysis stats --format text --output stats.txt
-~~~
+```
 
-Export currently covers the original aggregate statistics, entropy, and magic-signature report. The newer focused analysis commands print their own bounded text reports.
+Export refuses to overwrite an existing destination.
 
-### Help, tests, and quality checks
+## Terminal preview
 
-~~~bash
-hexforge --help
-hexforge strings --help
+The following is an illustrative preview of the plain-text structure report for the sample PNG generated by [the demo script](examples/demo.sh). It is a designed documentation preview, not a screenshot captured from a live binary run.
+
+<p align="center">
+  <img src="docs/assets/terminal-demo.svg" alt="Illustrative HexForge terminal preview showing PNG header inspection" width="900">
+</p>
+
+Run the reproducible demo locally:
+
+```bash
+chmod +x examples/demo.sh
+./examples/demo.sh
+```
+
+## Resource limits and behavior
+
+| Operation | Default / maximum |
+| --- | --- |
+| Search pattern | 1 MiB maximum |
+| Search result offsets | 1,000,000 maximum retained |
+| Compare difference rows | 1,000,000 maximum retained |
+| String length | 16 MiB maximum retained per string |
+| String output | 64 MiB total retained across all selected encodings |
+| String count | 100,000 maximum per scan |
+| Repeated-pattern candidates | 100,000 unique candidates tracked |
+| Repeated-pattern length | 2–64 bytes |
+| Offset-map segment | 1–16 MiB |
+| Offset-map and null-region rows | 1,000,000 maximum retained |
+
+Limits bound retained output and memory. Some commands continue scanning the complete file to calculate accurate totals after the display limit is reached; their JSON output includes truncation or retention indicators where applicable.
+
+## Project layout
+
+```text
+src/
+├── main.rs                 # CLI entry point and process exit handling
+├── lib.rs                  # reusable library surface
+├── cli.rs                  # Clap definitions and argument parsing
+├── io_utils.rs             # read-only opening and resilient bounded reads
+├── binary.rs               # pattern parsing and streaming search
+├── output.rs               # versioned JSON and text serialization
+├── commands/               # focused command implementations
+└── formats/                # lightweight file-header readers
+
+tests/                      # CLI and regression integration tests
+fuzz/                       # cargo-fuzz targets for untrusted binary inputs
+docs/                       # CLI, design, demo assets, and project policies
+.github/
+├── workflows/              # CI, fuzzing, and release automation
+├── ISSUE_TEMPLATE/         # issue forms
+└── PULL_REQUEST_TEMPLATE.md
+```
+
+## Development and quality checks
+
+```bash
 cargo fmt --all -- --check
 cargo test --all-targets
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --release
-~~~
+```
 
-## Project structure
+The CI workflow runs the quality matrix on Linux, Windows, and macOS, checks the Rust 1.87 minimum supported version, and audits the resolved dependency graph. Dependabot monitors Cargo dependencies and GitHub Actions. Scheduled/manual fuzzing targets binary parsing and search primitives.
 
-~~~text
-src/
-├── main.rs
-├── cli.rs
-├── binary.rs
-├── output.rs
-├── commands/
-│   ├── analysis.rs
-│   ├── checksum.rs
-│   ├── compare.rs
-│   ├── endian.rs
-│   ├── export.rs
-│   ├── histogram.rs
-│   ├── inspect.rs
-│   ├── nulls.rs
-│   ├── offset_map.rs
-│   ├── patterns.rs
-│   ├── search.rs
-│   ├── strings.rs
-│   └── structure.rs
-└── formats/
-    ├── mod.rs
-    ├── elf.rs
-    ├── pe.rs
-    ├── png.rs
-    └── zip.rs
+To run the fuzz target locally, install `cargo-fuzz` with a nightly toolchain:
 
-tests/
-├── cli.rs
-└── advanced_analysis.rs
-~~~
+```bash
+cargo install cargo-fuzz --locked
+cargo +nightly fuzz run binary_inputs -- -max_total_time=60
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow.
 
 ## Documentation
 
-- [Command-line Reference](docs/CLI.md)
-- [Design Notes](docs/DESIGN.md)
+- [Command-line reference](docs/CLI.md)
+- [Architecture and design notes](docs/DESIGN.md)
 - [Changelog](CHANGELOG.md)
-- [Contributing Guide](CONTRIBUTING.md)
-- [Security Policy](SECURITY.md)
+- [Security policy](SECURITY.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Accessibility notes](ACCESSIBILITY.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Accessibility](ACCESSIBILITY.md)
 
-## Current boundaries
+## Security and limitations
 
-HexForge v0.2.0 remains a read-only analysis utility. Structural inspection is intentionally partial and currently examines selected ELF, PE, PNG, ZIP, and PDF header fields. Magic-byte matches, entropy, and checksums are not malware verdicts or proof of authenticity. Repeating-pattern detection has a bounded candidate table, string extraction has a per-string byte cap, and binary search remains byte-aligned. HexForge does not patch input files, execute inspected files, or claim to validate complete file formats.
+HexForge is a local inspection utility, not an antivirus engine, sandbox, or complete file-format validator. File signatures, entropy, and checksums do not prove that a file is safe, authentic, or valid. Do not execute an untrusted file because HexForge recognizes its header.
+
+HexForge reads source files without modifying them. Export creates a separate file and refuses to replace an existing destination. For vulnerability reports, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
 
 ## License
 
