@@ -1,5 +1,5 @@
 use crate::cli::OutputFormat;
-use crate::io_utils::{open_read, read_retry, read_up_to};
+use crate::io_utils::{open_read, read_up_to};
 use crate::output::JsonValue;
 use std::error::Error;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
@@ -55,7 +55,7 @@ pub fn run(
 
     while remaining > 0 {
         let target = remaining.min(width as u64) as usize;
-        let count = read_retry(&mut file, &mut buffer[..target])?;
+        let count = read_up_to(&mut file, &mut buffer[..target])?;
         if count == 0 {
             break;
         }
