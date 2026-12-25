@@ -1,7 +1,8 @@
 use crate::cli::OutputFormat;
+use crate::io_utils::{open_read, read_retry, read_up_to};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub fn run(
@@ -10,12 +11,13 @@ pub fn run(
     length: Option<u64>,
     width: usize,
     format: OutputFormat,
+    json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !(1..=64).contains(&width) {
         return Err(invalid_input("width must be between 1 and 64").into());
     }
 
-    let mut file = File::open(path)?;
+    let mut file = open_read(path)?;
     let file_size = file.metadata()?.len();
 
     if offset > file_size {
@@ -28,6 +30,10 @@ pub fn run(
     let available = file_size - offset;
     let bytes_to_read = length.unwrap_or(available).min(available);
     file.seek(SeekFrom::Start(offset))?;
+
+    if json {
+        return print_json_rows(&mut file, path, file_size, offset, bytes_to_read, width, format);
+    }
 
     println!("HexForge v{}", env!("CARGO_PKG_VERSION"));
     println!("File:   {}", path.display());
@@ -42,25 +48,132 @@ pub fn run(
 
     print_header(format);
 
-    let mut reader = file.take(bytes_to_read);
+    let mut remaining = bytes_to_read;
     let mut buffer = vec![0_u8; width];
     let mut current_offset = offset;
     let mut displayed = 0_u64;
 
-    loop {
-        let count = reader.read(&mut buffer)?;
+    while remaining > 0 {
+        let target = remaining.min(width as u64) as usize;
+        let count = read_retry(&mut file, &mut buffer[..target])?;
         if count == 0 {
             break;
         }
 
         print_row(current_offset, &buffer[..count], width, format);
-        current_offset += count as u64;
-        displayed += count as u64;
+        current_offset = current_offset.saturating_add(count as u64);
+        displayed = displayed.saturating_add(count as u64);
+        remaining -= count as u64;
     }
 
     println!();
     println!("Displayed: {displayed} bytes");
     Ok(())
+}
+
+fn print_json_rows(
+    file: &mut std::fs::File,
+    path: &Path,
+    file_size: u64,
+    offset: u64,
+    bytes_to_read: u64,
+    width: usize,
+    format: OutputFormat,
+) -> Result<(), Box<dyn Error>> {
+    let stdout = io::stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    write!(
+        writer,
+        "{{\"schema_version\":\"1\",\"command\":\"inspect\",\"file\":{},\"size_bytes\":{},\"start_offset\":{},\"requested_length\":{},\"display_format\":{},\"rows\":[",
+        JsonValue::string(path.display().to_string()).to_json(),
+        file_size,
+        offset,
+        if bytes_to_read == file_size.saturating_sub(offset) {
+            "null".to_string()
+        } else {
+            bytes_to_read.to_string()
+        },
+        JsonValue::string(format_label(format)).to_json(),
+    )?;
+
+    let mut remaining = bytes_to_read;
+    let mut current_offset = offset;
+    let mut displayed = 0_u64;
+    let mut first = true;
+    let mut buffer = vec![0_u8; width];
+
+    while remaining > 0 {
+        let target = remaining.min(width as u64) as usize;
+        let count = read_up_to(file, &mut buffer[..target])?;
+        if count == 0 {
+            break;
+        }
+
+        if !first {
+            writer.write_all(b",")?;
+        }
+        first = false;
+        let row = JsonValue::object([
+            ("offset", JsonValue::U64(current_offset)),
+            (
+                "bytes",
+                JsonValue::array(
+                    buffer[..count]
+                        .iter()
+                        .map(|byte| JsonValue::U64(u64::from(*byte))),
+                ),
+            ),
+            (
+                "hex",
+                JsonValue::string(
+                    buffer[..count]
+                        .iter()
+                        .map(|byte| format!("{byte:02X}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            ),
+            (
+                "decimal",
+                JsonValue::array(
+                    buffer[..count]
+                        .iter()
+                        .map(|byte| JsonValue::U64(u64::from(*byte))),
+                ),
+            ),
+            (
+                "binary",
+                JsonValue::array(
+                    buffer[..count]
+                        .iter()
+                        .map(|byte| JsonValue::string(format!("{byte:08b}"))),
+                ),
+            ),
+            ("ascii", JsonValue::string(ascii_view(&buffer[..count]))),
+        ]);
+        writer.write_all(row.to_json().as_bytes())?;
+        current_offset = current_offset.saturating_add(count as u64);
+        displayed = displayed.saturating_add(count as u64);
+        remaining -= count as u64;
+    }
+
+    write!(
+        writer,
+        "],\"displayed_bytes\":{},\"truncated_by_eof\":{}}}\n",
+        displayed,
+        displayed < bytes_to_read
+    )?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn format_label(format: OutputFormat) -> &'static str {
+    match format {
+        OutputFormat::Hex => "hex",
+        OutputFormat::Decimal => "decimal",
+        OutputFormat::Binary => "binary",
+        OutputFormat::All => "all",
+    }
 }
 
 fn print_header(format: OutputFormat) {
@@ -142,10 +255,17 @@ fn invalid_input(message: impl Into<String>) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::ascii_view;
+    use super::{ascii_view, format_label};
+    use crate::cli::OutputFormat;
 
     #[test]
     fn preserves_printable_ascii_and_replaces_other_bytes() {
         assert_eq!(ascii_view(&[b'H', b'i', b' ', 0x00, 0xFF]), "Hi ..");
+    }
+
+    #[test]
+    fn labels_all_output_formats() {
+        assert_eq!(format_label(OutputFormat::Hex), "hex");
+        assert_eq!(format_label(OutputFormat::All), "all");
     }
 }
