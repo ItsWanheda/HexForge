@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title desc">
+  <title id="title">HexForge mark</title>
+  <desc id="desc">A geometric hexagonal frame containing an H-shaped circuit trace.</desc>
+  <defs>
+    <linearGradient id="frame" x1="20" y1="20" x2="220" y2="220" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7DD3FC"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <path d="M120 16 210 68v104l-90 52-90-52V68l90-52Z" fill="#0B1220" stroke="url(#frame)" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M83 76v88M157 76v88M83 120h74" fill="none" stroke="#E5F3FF" stroke-width="14" stroke-linecap="square"/>
+  <path d="M83 76h-18M157 164h18M120 120v-26" fill="none" stroke="#38BDF8" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="65" cy="76" r="7" fill="#38BDF8"/>
+  <circle cx="175" cy="164" r="7" fill="#38BDF8"/>
+  <circle cx="120" cy="88" r="7" fill="#38BDF8"/>
+  <path d="M48 193h144" stroke="#1E293B" stroke-width="3"/>
+</svg>
