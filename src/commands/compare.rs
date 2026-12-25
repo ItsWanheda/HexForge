@@ -20,8 +20,9 @@ pub fn run(
     fail_on_diff: bool,
 ) -> Result<(), Box<dyn Error>> {
     if max_diffs > MAX_RETAINED_DIFFERENCES {
-        return Err(format!(
-            "--max-diffs cannot exceed {MAX_RETAINED_DIFFERENCES}"
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("--max-diffs cannot exceed {MAX_RETAINED_DIFFERENCES}"),
         )
         .into());
     }
