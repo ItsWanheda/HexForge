@@ -1,24 +1,23 @@
-mod binary;
-mod cli;
-mod commands;
-mod formats;
-mod output;
-
 use clap::Parser;
-use cli::Cli;
+use hexforge::cli::Cli;
+use hexforge::commands;
+use std::process::ExitCode;
 
-fn main() {
+fn main() -> ExitCode {
     let cli = Cli::parse();
-    let command = match cli.into_command() {
+    let (command, json) = match cli.into_command() {
         Ok(command) => command,
         Err(error) => {
             eprintln!("hexforge: {error}");
-            std::process::exit(2);
+            return ExitCode::from(2);
         }
     };
 
-    if let Err(error) = commands::run(command) {
-        eprintln!("hexforge: {error}");
-        std::process::exit(1);
+    match commands::run(command, json) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("hexforge: {error}");
+            ExitCode::from(1)
+        }
     }
 }
