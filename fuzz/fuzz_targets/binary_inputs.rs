@@ -13,6 +13,13 @@ fuzz_target!(|data: &[u8]| {
         let _ = search_bytes(data, &pattern, 32);
     }
 
+    if let Some((&seed, haystack)) = data.split_first() {
+        let pattern_length = (usize::from(seed) % 16) + 1;
+        if haystack.len() >= pattern_length {
+            let _ = search_bytes(haystack, &haystack[..pattern_length], 32);
+        }
+    }
+
     let _ = elf::inspect(data);
     let _ = macho::inspect(data);
     let _ = png::inspect(data);
