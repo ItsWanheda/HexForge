@@ -2,6 +2,7 @@ use crate::cli::{Endian, IntegerType};
 use crate::io_utils::{open_read, read_up_to};
 use crate::output::JsonValue;
 use std::error::Error;
+use std::io::Seek;
 use std::path::Path;
 
 pub fn run(
