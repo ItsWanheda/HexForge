@@ -24,6 +24,13 @@ struct Extraction {
     retained_bytes: usize,
 }
 
+#[derive(Clone, Copy)]
+struct RetentionLimits {
+    min_length: usize,
+    max_strings: usize,
+    max_total_retained_bytes: usize,
+}
+
 pub fn run(
     path: &Path,
     encoding: StringEncoding,
@@ -342,10 +349,12 @@ fn extract_utf16<R: Read>(
                         &mut current,
                         start,
                         encoding,
-                        min_length,
-                        max_strings,
                         truncated,
-                        max_total_retained_bytes,
+                        RetentionLimits {
+                            min_length,
+                            max_strings,
+                            max_total_retained_bytes,
+                        },
                     );
                     retained_bytes = 0;
                     truncated = false;
@@ -362,10 +371,12 @@ fn extract_utf16<R: Read>(
         &mut current,
         start,
         encoding,
-        min_length,
-        max_strings,
         truncated,
-        max_total_retained_bytes,
+        RetentionLimits {
+            min_length,
+            max_strings,
+            max_total_retained_bytes,
+        },
     );
     Ok(result)
 }
@@ -375,17 +386,16 @@ fn flush_utf16(
     current: &mut Vec<u16>,
     start: u64,
     encoding: &'static str,
-    min_length: usize,
-    max_strings: usize,
     truncated: bool,
-    max_total_retained_bytes: usize,
+    limits: RetentionLimits,
 ) {
     if !current.is_empty() {
         let value = String::from_utf16_lossy(current);
-        if value.chars().count() >= min_length {
+        if value.chars().count() >= limits.min_length {
             result.total_found = result.total_found.saturating_add(1);
-            if result.entries.len() < max_strings
-                && result.retained_bytes.saturating_add(value.len()) <= max_total_retained_bytes
+            if result.entries.len() < limits.max_strings
+                && result.retained_bytes.saturating_add(value.len())
+                    <= limits.max_total_retained_bytes
             {
                 result.retained_bytes += value.len();
                 result.entries.push(ExtractedString {
