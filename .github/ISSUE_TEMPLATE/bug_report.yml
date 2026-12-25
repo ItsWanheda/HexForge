@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a reproducible defect in HexForge.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach confidential, sensitive, or unauthorized binary files. Reduce a sample to the smallest safe reproducer.
+  - type: input
+    id: version
+    attributes:
+      label: HexForge version or commit
+      description: Include the version shown by `hexforge --version` and the branch/commit if applicable.
+      placeholder: "0.2.0 (v0.2.0 branch)"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and arguments
+      description: Paste the exact command, redacting private paths if needed.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include a small synthetic fixture or safe steps to reproduce.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Include stdout/stderr. Remove secrets and personal information.
+      render: text
+    validations:
+      required: false
