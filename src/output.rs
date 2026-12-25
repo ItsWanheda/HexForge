@@ -2,6 +2,13 @@ use crate::cli::AnalysisType;
 use crate::commands::analysis::FileAnalysis;
 use std::fmt::Write as _;
 
+macro_rules! push_line {
+    ($output:expr, $($arg:tt)*) => {
+        writeln!($output, $($arg)*).expect("writing to a String cannot fail")
+    };
+}
+
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonValue {
     Null,
@@ -83,7 +90,7 @@ fn write_json_string(output: &mut String, value: &str) -> std::fmt::Result {
             '\n' => output.push_str("\\n"),
             '\r' => output.push_str("\\r"),
             '\t' => output.push_str("\\t"),
-            character if character <= '\\u{001F}' => {
+            character if character <= '\u{001F}' => {
                 write!(output, "\\u{:04X}", character as u32)?;
             }
             character => output.push(character),
@@ -219,12 +226,6 @@ pub fn json_string(value: &str) -> String {
     let mut output = String::new();
     write_json_string(&mut output, value).expect("writing JSON to a String cannot fail");
     output
-}
-
-macro_rules! push_line {
-    ($output:expr, $($arg:tt)*) => {
-        writeln!($output, $($arg)*).expect("writing to a String cannot fail")
-    };
 }
 
 #[cfg(test)]
