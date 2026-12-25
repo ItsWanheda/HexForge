@@ -3,11 +3,21 @@ name = "hexforge"
 version = "0.2.0"
 edition = "2021"
 rust-version = "1.87"
-description = "A lightweight Rust CLI for binary file inspection and analysis."
+description = "A read-only Rust CLI for inspecting, searching, comparing, and analyzing binary files."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/ItsWanheda/HexForge"
+homepage = "https://github.com/ItsWanheda/HexForge"
+documentation = "https://github.com/ItsWanheda/HexForge/tree/v0.2.0/docs"
+keywords = ["hex", "binary", "reverse-engineering", "cli", "inspection"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
 crc32fast = "1.4"
 sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
