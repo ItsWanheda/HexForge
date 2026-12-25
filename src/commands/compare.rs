@@ -17,6 +17,7 @@ pub fn run(
     modified_path: &Path,
     max_diffs: usize,
     json: bool,
+    fail_on_diff: bool,
 ) -> Result<(), Box<dyn Error>> {
     if max_diffs > MAX_RETAINED_DIFFERENCES {
         return Err(format!(
@@ -147,6 +148,13 @@ pub fn run(
             displayed.len(),
             total_differences
         );
+    }
+
+    if fail_on_diff && total_differences > 0 {
+        return Err(Box::new(super::CommandExitError::new(
+            format!("{total_differences} differing byte positions found"),
+            3,
+        )));
     }
 
     Ok(())
