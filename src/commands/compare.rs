@@ -1,9 +1,9 @@
+use crate::io_utils::{open_read, read_up_to};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
-use std::io::{self, Read};
 use std::path::Path;
 
-const CHUNK_SIZE: usize = 64 * 1024;
+const MAX_RETAINED_DIFFERENCES: usize = 1_000_000;
 
 #[derive(Debug)]
 struct Difference {
@@ -16,9 +16,17 @@ pub fn run(
     original_path: &Path,
     modified_path: &Path,
     max_diffs: usize,
+    json: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let mut original = File::open(original_path)?;
-    let mut modified = File::open(modified_path)?;
+    if max_diffs > MAX_RETAINED_DIFFERENCES {
+        return Err(format!(
+            "--max-diffs cannot exceed {MAX_RETAINED_DIFFERENCES}"
+        )
+        .into());
+    }
+
+    let mut original = open_read(original_path)?;
+    let mut modified = open_read(modified_path)?;
     let original_size = original.metadata()?.len();
     let modified_size = modified.metadata()?.len();
 
@@ -29,8 +37,8 @@ pub fn run(
     let mut displayed = Vec::new();
 
     loop {
-        let original_count = read_chunk(&mut original, &mut original_buffer)?;
-        let modified_count = read_chunk(&mut modified, &mut modified_buffer)?;
+        let original_count = read_up_to(&mut original, &mut original_buffer)?;
+        let modified_count = read_up_to(&mut modified, &mut modified_buffer)?;
 
         if original_count == 0 && modified_count == 0 {
             break;
@@ -50,10 +58,10 @@ pub fn run(
             };
 
             if left != right {
-                total_differences += 1;
+                total_differences = total_differences.saturating_add(1);
                 if displayed.len() < max_diffs {
                     displayed.push(Difference {
-                        offset: offset + index as u64,
+                        offset: offset.saturating_add(index as u64),
                         original: left,
                         modified: right,
                     });
@@ -61,7 +69,52 @@ pub fn run(
             }
         }
 
-        offset += count as u64;
+        offset = offset.saturating_add(count as u64);
+    }
+
+    if json {
+        let differences = displayed.iter().map(|difference| {
+            JsonValue::object([
+                ("offset", JsonValue::U64(difference.offset)),
+                (
+                    "original",
+                    difference
+                        .original
+                        .map_or(JsonValue::Null, |value| JsonValue::U64(u64::from(value))),
+                ),
+                (
+                    "modified",
+                    difference
+                        .modified
+                        .map_or(JsonValue::Null, |value| JsonValue::U64(u64::from(value))),
+                ),
+            ])
+        });
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("compare")),
+                (
+                    "original_file",
+                    JsonValue::string(original_path.display().to_string()),
+                ),
+                (
+                    "modified_file",
+                    JsonValue::string(modified_path.display().to_string()),
+                ),
+                ("original_size_bytes", JsonValue::U64(original_size)),
+                ("modified_size_bytes", JsonValue::U64(modified_size)),
+                ("different_positions", JsonValue::U64(total_differences)),
+                ("displayed_differences", JsonValue::array(differences)),
+                (
+                    "truncated",
+                    JsonValue::Bool(total_differences > displayed.len() as u64),
+                ),
+            ])
+            .to_json()
+        );
+        return Ok(());
     }
 
     println!("HexForge - File Comparison");
@@ -99,18 +152,8 @@ pub fn run(
     Ok(())
 }
 
-fn read_chunk<R: Read>(reader: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < buffer.len() {
-        let count = reader.read(&mut buffer[filled..])?;
-        if count == 0 {
-            break;
-        }
-        filled += count;
-    }
-    Ok(filled)
-}
+const CHUNK_SIZE: usize = 64 * 1024;
 
 fn format_byte(value: Option<u8>) -> String {
-    value.map_or_else(|| "<EOF>".to_string(), |byte| format!("0x{byte:02X}"))
+    value.map_or_else(|| "null/EOF".to_string(), |byte| format!("0x{byte:02X}"))
 }
