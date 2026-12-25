@@ -171,6 +171,8 @@ pub fn analysis_text(report: &FileAnalysis, selection: AnalysisType) -> String {
 
 pub fn analysis_json(report: &FileAnalysis, selection: AnalysisType) -> String {
     let mut fields = vec![
+        ("schema_version", JsonValue::string("1")),
+        ("command", JsonValue::string("analysis-report")),
         ("file", JsonValue::string(&report.file)),
         ("size_bytes", JsonValue::U64(report.size_bytes)),
     ];
