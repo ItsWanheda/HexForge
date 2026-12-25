@@ -1,10 +1,11 @@
 pub mod elf;
+pub mod macho;
 pub mod pe;
 pub mod png;
 pub mod zip;
 
-use std::fs::File;
-use std::io::{self, Read};
+use crate::io_utils::{open_read, read_up_to};
+use std::io;
 use std::path::Path;
 
 #[derive(Debug)]
@@ -14,13 +15,16 @@ pub struct StructureReport {
 }
 
 pub fn inspect(path: &Path) -> io::Result<Vec<StructureReport>> {
-    let mut file = File::open(path)?;
+    let mut file = open_read(path)?;
     let mut prefix = [0_u8; 64];
-    let count = file.read(&mut prefix)?;
+    let count = read_up_to(&mut file, &mut prefix)?;
     let header = &prefix[..count];
 
     let mut reports = Vec::new();
     if let Some(report) = elf::inspect(header) {
+        reports.push(report);
+    }
+    if let Some(report) = macho::inspect(header) {
         reports.push(report);
     }
     if let Some(report) = pe::inspect(&mut file, header)? {
