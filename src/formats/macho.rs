@@ -52,7 +52,6 @@ fn thin(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport> {
 }
 
 fn universal(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport> {
-    let architecture_count = read_u32(bytes, 4, little)?;
     let format = if is_64 {
         "Mach-O Universal Binary (64-bit table)"
     } else {
@@ -60,7 +59,6 @@ fn universal(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport>
     };
     let mut fields = vec![
         ("byte order", if little { "little-endian" } else { "big-endian" }.to_string()),
-        ("architecture count", architecture_count.to_string()),
         (
             "architecture table entry size",
             if is_64 { "32 bytes" } else { "20 bytes" }.to_string(),
@@ -72,6 +70,9 @@ fn universal(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport>
     ];
     if bytes.len() < 8 {
         fields.push(("validation", "truncated universal-binary header".to_string()));
+    } else {
+        let architecture_count = read_u32(bytes, 4, little)?;
+        fields.push(("architecture count", architecture_count.to_string()));
     }
     Some(StructureReport { format, fields })
 }
