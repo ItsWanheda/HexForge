@@ -135,9 +135,10 @@ fn exports_analysis_to_json_without_overwriting_existing_files() {
     assert!(export.status.success());
 
     let json = fs::read_to_string(&output_path).expect("read JSON export");
-    assert!(json.starts_with('{'));
-    assert!(json.contains("\"statistics\""));
-    assert!(json.contains("\"unique_values\": 2"));
+    let report: serde_json::Value =
+        serde_json::from_str(&json).expect("exported report must be valid JSON");
+    assert_eq!(report["schema_version"], "1");
+    assert_eq!(report["statistics"]["unique_values"], 2);
 
     let second_export = run(&[
         "export",
