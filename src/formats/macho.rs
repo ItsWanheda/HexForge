@@ -114,6 +114,14 @@ mod tests {
     }
 
     #[test]
+    fn reports_truncated_universal_binary_headers() {
+        let report = inspect(&[0xCA, 0xFE, 0xBA, 0xBE]).unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("truncated")
+        }));
+    }
+
+    #[test]
     fn recognizes_universal_binary_headers() {
         let report = inspect(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]).unwrap();
         assert_eq!(report.format, "Mach-O Universal Binary");
