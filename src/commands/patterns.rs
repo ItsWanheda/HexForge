@@ -23,13 +23,13 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !(2..=64).contains(&pattern_length) {
-        return Err("pattern length must be between 2 and 64 bytes".into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "pattern length must be between 2 and 64 bytes").into());
     }
     if min_occurrences < 2 {
-        return Err("minimum occurrences must be at least two".into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "minimum occurrences must be at least two").into());
     }
     if max_patterns > MAX_TRACKED_PATTERNS {
-        return Err(format!("maximum patterns cannot exceed {MAX_TRACKED_PATTERNS}").into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum patterns cannot exceed {MAX_TRACKED_PATTERNS}")).into());
     }
 
     let file = open_read(path)?;
