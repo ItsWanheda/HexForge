@@ -91,4 +91,4 @@ Exit status 0 denotes success, 1 denotes runtime/I/O failure, 2 denotes CLI or i
 
 ## Current limitations
 
-HexForge does not perform arbitrary bit-offset searches, wildcard matching, full ELF/PE/Mach-O parsing, recursive directory scans, malware verdicts, or in-place editing. Advanced v0.2.0 analysis commands emit text output; only the original aggregate analysis currently supports JSON and text export.
+HexForge does not perform arbitrary bit-offset searches, wildcard matching, full ELF/PE/Mach-O parsing, recursive directory scans, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
