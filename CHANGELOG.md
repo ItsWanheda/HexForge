@@ -4,7 +4,14 @@ All notable changes to HexForge are documented here. The project follows a Keep 
 
 ## [Unreleased]
 
-No post-v0.2.0 changes have been released.
+### Added
+
+- Versioned JSON output for inspection, search, comparison, signatures, entropy, statistics, strings, null regions, repeated patterns, histograms, offset maps, checksums, integer decoding, and structure reports.
+- Script-friendly comparison failure status with `--fail-on-diff` (exit code 3).
+- Shared resilient read-only I/O helpers and additional bounded-memory safeguards.
+- Mach-O thin and universal/fat header recognition.
+- Cross-platform CI, MSRV checks, dependency auditing, Dependabot, release packaging, SHA-256 asset checksums, and scheduled fuzzing.
+- JSON integration tests, issue forms, pull-request template, terminal preview artwork, and a reproducible demo script.
 
 ## [0.2.0] - Unreleased
 
@@ -14,7 +21,7 @@ No post-v0.2.0 changes have been released.
 - Hexadecimal, ASCII, and byte-aligned binary-pattern search with chunk-boundary support.
 - Streaming file comparison with bounded difference output.
 - Curated magic-byte signature recognition for common image, archive, document, audio, database, and executable formats.
-- Basic structural header inspection for ELF, PE, PNG, ZIP, and PDF.
+- Basic structural header inspection for ELF, PE, Mach-O, PNG, ZIP, and PDF.
 - Shannon entropy and 256-value byte-frequency analysis.
 - ASCII, UTF-16LE, and UTF-16BE string extraction with per-string and result-count limits.
 - Contiguous null-byte region detection.
