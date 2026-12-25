@@ -39,6 +39,8 @@ jobs:
             executable: hexforge
 
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -64,7 +66,7 @@ jobs:
           mkdir -p dist/package
           cp "target/${{ matrix.target }}/release/${{ matrix.executable }}" dist/package/
           cp README.md LICENSE CHANGELOG.md dist/package/
-          archive="hexforge-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz"
+          archive="hexforge-${RELEASE_TAG}-${{ matrix.target }}.tar.gz"
           tar -czf "dist/$archive" -C dist/package .
           echo "ASSET=dist/$archive" >> "$GITHUB_ENV"
 
@@ -75,7 +77,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/package | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.executable }}" dist/package/
           Copy-Item README.md, LICENSE, CHANGELOG.md dist/package/
-          $archive = "hexforge-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+          $archive = "hexforge-$env:RELEASE_TAG-${{ matrix.target }}.zip"
           Compress-Archive -Path dist/package/* -DestinationPath "dist/$archive"
           "ASSET=dist/$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
 
