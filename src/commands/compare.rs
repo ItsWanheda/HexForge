@@ -115,6 +115,12 @@ pub fn run(
             ])
             .to_json()
         );
+        if fail_on_diff && total_differences > 0 {
+            return Err(Box::new(super::CommandExitError::new(
+                format!("{total_differences} differing byte positions found"),
+                3,
+            )));
+        }
         return Ok(());
     }
 
