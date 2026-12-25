@@ -1,9 +1,13 @@
 use crate::binary::{parse_binary_pattern, parse_hex_pattern, search_bytes};
 use crate::cli::SearchArgs;
+use crate::io_utils::open_read;
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
 
-pub fn run(args: SearchArgs) -> Result<(), Box<dyn Error>> {
+const MAX_RETAINED_MATCHES: usize = 1_000_000;
+const MAX_PATTERN_BYTES: usize = 1024 * 1024;
+
+pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
     let SearchArgs {
         file: path,
         hex,
@@ -11,6 +15,10 @@ pub fn run(args: SearchArgs) -> Result<(), Box<dyn Error>> {
         binary,
         max_matches,
     } = args;
+
+    if max_matches > MAX_RETAINED_MATCHES {
+        return Err(format!("--max-matches cannot exceed {MAX_RETAINED_MATCHES}").into());
+    }
 
     let supplied_patterns = [hex.is_some(), ascii.is_some(), binary.is_some()]
         .into_iter()
@@ -26,6 +34,9 @@ pub fn run(args: SearchArgs) -> Result<(), Box<dyn Error>> {
         if value.is_empty() {
             return Err("ASCII search pattern cannot be empty".into());
         }
+        if value.len() > MAX_PATTERN_BYTES {
+            return Err(format!("pattern exceeds the {MAX_PATTERN_BYTES}-byte limit").into());
+        }
         ("ASCII", value.into_bytes())
     } else if let Some(value) = binary {
         ("binary", parse_binary_pattern(&value)?)
@@ -33,8 +44,40 @@ pub fn run(args: SearchArgs) -> Result<(), Box<dyn Error>> {
         return Err("provide exactly one of --hex, --ascii, or --binary".into());
     };
 
-    let file = File::open(&path)?;
+    let file = open_read(&path)?;
     let results = search_bytes(file, &pattern, max_matches)?;
+
+    if json {
+        let offsets = results
+            .displayed_offsets
+            .iter()
+            .copied()
+            .map(JsonValue::U64);
+        let pattern_hex = pattern
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join("");
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("search")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("pattern_encoding", JsonValue::string(label)),
+                ("pattern_hex", JsonValue::string(pattern_hex)),
+                ("pattern_bytes", JsonValue::U64(pattern.len() as u64)),
+                ("total_matches", JsonValue::U64(results.total_matches)),
+                ("offsets", JsonValue::array(offsets)),
+                (
+                    "truncated",
+                    JsonValue::Bool(results.total_matches > results.displayed_offsets.len() as u64),
+                ),
+            ])
+            .to_json()
+        );
+        return Ok(());
+    }
 
     println!("HexForge - Search");
     println!("File:    {}", path.display());
