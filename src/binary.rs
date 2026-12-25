@@ -1,3 +1,4 @@
+use crate::io_utils::read_retry;
 use std::io::{self, Read};
 
 const MAX_PATTERN_BYTES: usize = 1024 * 1024;
@@ -119,7 +120,7 @@ pub fn search_bytes<R: Read>(
     };
 
     loop {
-        let count = reader.read(&mut chunk)?;
+        let count = read_retry(&mut reader, &mut chunk)?;
         if count == 0 {
             break;
         }
@@ -132,7 +133,7 @@ pub fn search_bytes<R: Read>(
         if window.len() >= pattern.len() {
             for (index, candidate) in window.windows(pattern.len()).enumerate() {
                 if candidate == pattern {
-                    results.total_matches += 1;
+                    results.total_matches = results.total_matches.saturating_add(1);
                     if results.displayed_offsets.len() < max_matches {
                         results.displayed_offsets.push(base_offset + index as u64);
                     }
@@ -140,7 +141,7 @@ pub fn search_bytes<R: Read>(
             }
         }
 
-        consumed += count as u64;
+        consumed = consumed.saturating_add(count as u64);
         let keep = overlap.min(window.len());
         carry.clear();
         if keep > 0 {
