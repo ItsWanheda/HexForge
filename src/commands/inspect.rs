@@ -154,11 +154,13 @@ fn print_json_rows(
         remaining -= count as u64;
     }
 
+    let truncated_by_eof = displayed < bytes_to_read
+        || requested_length.is_some_and(|requested| requested > bytes_to_read);
     write!(
         writer,
         "],\"displayed_bytes\":{},\"truncated_by_eof\":{}}}\n",
         displayed,
-        displayed < bytes_to_read
+        truncated_by_eof
     )?;
     writer.flush()?;
     Ok(())
