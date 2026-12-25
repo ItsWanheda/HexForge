@@ -1,6 +1,7 @@
-use std::collections::{hash_map::Entry, HashMap};
+use crate::io_utils::{open_read, read_retry};
+use crate::output::JsonValue;
+use std::collections::HashMap;
 use std::error::Error;
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -19,6 +20,7 @@ pub fn run(
     pattern_length: usize,
     min_occurrences: u64,
     max_patterns: usize,
+    json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !(2..=64).contains(&pattern_length) {
         return Err("pattern length must be between 2 and 64 bytes".into());
@@ -26,11 +28,14 @@ pub fn run(
     if min_occurrences < 2 {
         return Err("minimum occurrences must be at least two".into());
     }
+    if max_patterns > MAX_TRACKED_PATTERNS {
+        return Err(format!("maximum patterns cannot exceed {MAX_TRACKED_PATTERNS}").into());
+    }
 
-    let file = File::open(path)?;
-    let (mut patterns, total_windows, truncated) = detect_repeats(file, pattern_length)?;
+    let file = open_read(path)?;
+    let (patterns, total_windows, tracking_truncated) = detect_repeats(file, pattern_length)?;
     let mut repeated: Vec<_> = patterns
-        .drain()
+        .into_iter()
         .filter(|(_, occurrence)| occurrence.count >= min_occurrences)
         .collect();
     repeated.sort_by(|left, right| {
@@ -40,6 +45,40 @@ pub fn run(
             .cmp(&left.1.count)
             .then_with(|| left.0.cmp(&right.0))
     });
+
+    let displayed = repeated.iter().take(max_patterns);
+    if json {
+        let entries = displayed.map(|(pattern, occurrence)| {
+            let offsets = occurrence.offsets.iter().copied().map(JsonValue::U64);
+            JsonValue::object([
+                (
+                    "pattern_hex",
+                    JsonValue::string(
+                        pattern.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
+                    ),
+                ),
+                ("occurrences", JsonValue::U64(occurrence.count)),
+                ("example_offsets", JsonValue::array(offsets)),
+            ])
+        });
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("patterns")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("pattern_length_bytes", JsonValue::U64(pattern_length as u64)),
+                ("minimum_occurrences", JsonValue::U64(min_occurrences)),
+                ("candidate_windows_scanned", JsonValue::U64(total_windows)),
+                ("repeated_patterns_found", JsonValue::U64(repeated.len() as u64)),
+                ("patterns", JsonValue::array(entries)),
+                ("tracking_truncated", JsonValue::Bool(tracking_truncated)),
+                ("display_truncated", JsonValue::Bool(repeated.len() > max_patterns)),
+            ])
+            .to_json()
+        );
+        return Ok(());
+    }
 
     println!("HexForge - Repeating Byte Patterns");
     println!("File: {}", path.display());
@@ -69,7 +108,7 @@ pub fn run(
             repeated.len()
         );
     }
-    if truncated {
+    if tracking_truncated {
         println!(
             "Warning: the {MAX_TRACKED_PATTERNS} unique-pattern tracking limit was reached; \
              additional previously unseen candidates were skipped."
@@ -90,7 +129,7 @@ fn detect_repeats<R: Read>(
     let mut truncated = false;
 
     loop {
-        let count = reader.read(&mut chunk)?;
+        let count = read_retry(&mut reader, &mut chunk)?;
         if count == 0 {
             break;
         }
@@ -101,29 +140,28 @@ fn detect_repeats<R: Read>(
 
         if window.len() >= pattern_length {
             for (index, bytes) in window.windows(pattern_length).enumerate() {
-                total_windows += 1;
-                let offset = base_offset + index as u64;
-                let tracking_limit_reached = patterns.len() >= MAX_TRACKED_PATTERNS;
-                match patterns.entry(bytes.to_vec()) {
-                    Entry::Occupied(mut entry) => {
-                        let occurrence = entry.get_mut();
-                        occurrence.count = occurrence.count.saturating_add(1);
-                        if occurrence.offsets.len() < MAX_RETAINED_OFFSETS {
-                            occurrence.offsets.push(offset);
-                        }
+                total_windows = total_windows.saturating_add(1);
+                let offset = base_offset.saturating_add(index as u64);
+                if let Some(occurrence) = patterns.get_mut(bytes) {
+                    occurrence.count = occurrence.count.saturating_add(1);
+                    if occurrence.offsets.len() < MAX_RETAINED_OFFSETS {
+                        occurrence.offsets.push(offset);
                     }
-                    Entry::Vacant(entry) if !tracking_limit_reached => {
-                        entry.insert(PatternOccurrence {
+                } else if patterns.len() < MAX_TRACKED_PATTERNS {
+                    patterns.insert(
+                        bytes.to_vec(),
+                        PatternOccurrence {
                             count: 1,
                             offsets: vec![offset],
-                        });
-                    }
-                    Entry::Vacant(_) => truncated = true,
+                        },
+                    );
+                } else {
+                    truncated = true;
                 }
             }
         }
 
-        consumed += count as u64;
+        consumed = consumed.saturating_add(count as u64);
         let keep = (pattern_length - 1).min(window.len());
         carry.clear();
         carry.extend_from_slice(&window[window.len() - keep..]);
@@ -144,5 +182,12 @@ mod tests {
         assert!(found
             .get(b"DEAD".as_slice())
             .is_some_and(|entry| entry.count >= 2));
+    }
+
+    #[test]
+    fn counts_overlapping_fixed_length_windows() {
+        let (found, windows, _) = detect_repeats(&b"AAAA"[..], 2).unwrap();
+        assert_eq!(windows, 3);
+        assert_eq!(found.get(b"AA".as_slice()).unwrap().count, 3);
     }
 }
