@@ -29,19 +29,19 @@ Use a narrower histogram:
 hexforge histogram sample.bin --width 20
 ~~~
 
-Aggregate file-level analysis can be exported as text or JSON:
+All analysis commands support versioned JSON output for scripting and downstream inspection. Aggregate file-level analysis can also be exported as text or JSON:
 
 ~~~bash
 hexforge export sample.bin --analysis all --format text --output report.txt
 ~~~
 
-The export destination must not already exist. Advanced focused analysis commands currently report to the terminal.
+The export destination must not already exist. Advanced focused analysis commands support `--json` for machine-readable output; text remains the default.
 
 ## Assistive technology and terminal use
 
 HexForge relies on the terminal and operating system for screen-reader, magnification, high-contrast, keyboard, and other accessibility support. Screen-reader behavior depends on the terminal, operating system, and assistive technology in use.
 
-The histogram uses repeated # characters and is not color-dependent. Numeric byte values and offsets accompany visual bars. Offset-map values are labeled rather than represented only through visual position.
+Terminal output is plain text and does not require ANSI color support. The histogram uses repeated # characters and is not color-dependent. Numeric byte values and offsets accompany visual bars. Offset-map values are labeled rather than represented only through visual position.
 
 ## Current limitations
 
