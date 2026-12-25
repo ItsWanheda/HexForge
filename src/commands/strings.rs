@@ -33,19 +33,32 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if min_length == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "minimum string length must be greater than zero").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "minimum string length must be greater than zero",
+        )
+        .into());
     }
     if max_strings > MAX_RETAINED_STRINGS {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum strings cannot exceed {MAX_RETAINED_STRINGS}")).into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("maximum strings cannot exceed {MAX_RETAINED_STRINGS}"),
+        )
+        .into());
     }
     if max_string_bytes == 0 || max_string_bytes > MAX_STRING_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("maximum string bytes must be between 1 and {MAX_STRING_BYTES}"),
-        ).into());
+        )
+        .into());
     }
 
-    let scan_count = if matches!(encoding, StringEncoding::All) { 3 } else { 1 };
+    let scan_count = if matches!(encoding, StringEncoding::All) {
+        3
+    } else {
+        1
+    };
     let per_scan_budget = MAX_TOTAL_RETAINED_BYTES / scan_count;
     let mut extractions = Vec::with_capacity(scan_count);
     match encoding {
@@ -116,7 +129,10 @@ pub fn run(
             JsonValue::object([
                 ("total_found", JsonValue::U64(extraction.total_found)),
                 ("displayed", JsonValue::U64(extraction.entries.len() as u64)),
-                ("retained_bytes", JsonValue::U64(extraction.retained_bytes as u64)),
+                (
+                    "retained_bytes",
+                    JsonValue::U64(extraction.retained_bytes as u64),
+                ),
                 (
                     "retention_limited",
                     JsonValue::Bool(extraction.total_found > extraction.entries.len() as u64),
@@ -131,8 +147,14 @@ pub fn run(
                 ("command", JsonValue::string("strings")),
                 ("file", JsonValue::string(path.display().to_string())),
                 ("minimum_characters", JsonValue::U64(min_length as u64)),
-                ("maximum_strings_per_scan", JsonValue::U64(max_strings as u64)),
-                ("maximum_string_bytes", JsonValue::U64(max_string_bytes as u64)),
+                (
+                    "maximum_strings_per_scan",
+                    JsonValue::U64(max_strings as u64)
+                ),
+                (
+                    "maximum_string_bytes",
+                    JsonValue::U64(max_string_bytes as u64)
+                ),
                 (
                     "maximum_total_retained_bytes",
                     JsonValue::U64(MAX_TOTAL_RETAINED_BYTES as u64),
@@ -271,7 +293,11 @@ fn extract_utf16<R: Read>(
     max_string_bytes: usize,
     max_total_retained_bytes: usize,
 ) -> io::Result<Extraction> {
-    let encoding = if little_endian { "UTF-16LE" } else { "UTF-16BE" };
+    let encoding = if little_endian {
+        "UTF-16LE"
+    } else {
+        "UTF-16BE"
+    };
     let mut result = Extraction {
         entries: Vec::new(),
         total_found: 0,
@@ -297,8 +323,9 @@ fn extract_utf16<R: Read>(
                 } else {
                     u16::from_be_bytes([first, *byte])
                 };
-                let is_control =
-                    unit == 0 || char::from_u32(u32::from(unit)).is_some_and(|character| character.is_control());
+                let is_control = unit == 0
+                    || char::from_u32(u32::from(unit))
+                        .is_some_and(|character| character.is_control());
                 if !is_control {
                     if current.is_empty() {
                         start = first_offset;
@@ -391,15 +418,7 @@ mod tests {
         assert_eq!(ascii.entries[0].offset, 2);
 
         let utf16 = [b'h', 0, b'i', 0, 0, 0];
-        let found = extract_utf16(
-            &utf16[..],
-            true,
-            2,
-            10,
-            128,
-            MAX_TOTAL_RETAINED_BYTES,
-        )
-        .unwrap();
+        let found = extract_utf16(&utf16[..], true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
         assert_eq!(found.entries[0].value, "hi");
     }
 
@@ -420,32 +439,22 @@ mod tests {
         }
         data.extend_from_slice(&[0, 0]);
 
-        let found = super::extract_utf16(
-            &data[..],
-            true,
-            4,
-            10,
-            128,
-            super::MAX_TOTAL_RETAINED_BYTES,
-        )
-        .unwrap();
+        let found =
+            super::extract_utf16(&data[..], true, 4, 10, 128, super::MAX_TOTAL_RETAINED_BYTES)
+                .unwrap();
 
         assert_eq!(found.entries[0].value, "ABCD");
-        assert_eq!(found.entries[0].offset, (super::READ_BUFFER_SIZE - 1) as u64);
+        assert_eq!(
+            found.entries[0].offset,
+            (super::READ_BUFFER_SIZE - 1) as u64
+        );
     }
 
     #[test]
     fn preserves_utf16_pairs_across_short_reads() {
         let data = [b'a', 0, b'b', 0, 0, 0];
-        let found = extract_utf16(
-            data.as_slice(),
-            true,
-            2,
-            10,
-            128,
-            MAX_TOTAL_RETAINED_BYTES,
-        )
-        .unwrap();
+        let found =
+            extract_utf16(data.as_slice(), true, 2, 10, 128, MAX_TOTAL_RETAINED_BYTES).unwrap();
         assert_eq!(found.entries[0].value, "ab");
     }
 }

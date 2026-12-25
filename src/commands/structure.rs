@@ -8,9 +8,10 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
 
     if json {
         let structures = reports.iter().map(|report| {
-            let fields = report.fields.iter().map(|(name, value)| {
-                (name.to_string(), JsonValue::string(value))
-            });
+            let fields = report
+                .fields
+                .iter()
+                .map(|(name, value)| (name.to_string(), JsonValue::string(value)));
             JsonValue::object([
                 ("format", JsonValue::string(report.format)),
                 ("fields", JsonValue::object(fields)),

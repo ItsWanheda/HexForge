@@ -182,7 +182,6 @@ fn reports_entropy_and_byte_frequencies_for_known_distribution() {
     fs::remove_file(path).expect("remove fixture file");
 }
 
-
 #[test]
 fn cli_usage_and_invalid_limits_return_exit_code_two() {
     let no_arguments = run(&[]);

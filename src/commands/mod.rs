@@ -24,7 +24,10 @@ pub struct CommandExitError {
 
 impl CommandExitError {
     pub fn new(message: impl Into<String>, code: u8) -> Self {
-        Self { message: message.into(), code }
+        Self {
+            message: message.into(),
+            code,
+        }
     }
 
     pub fn code(&self) -> u8 {
@@ -42,38 +45,73 @@ impl Error for CommandExitError {}
 
 pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
     match command {
-        Commands::Inspect { file, offset, length, width, format } => {
-            inspect::run(&file, offset, length, width, format, json)
-        }
+        Commands::Inspect {
+            file,
+            offset,
+            length,
+            width,
+            format,
+        } => inspect::run(&file, offset, length, width, format, json),
         Commands::Search(args) => search::run(args, json),
-        Commands::Compare { original, modified, max_diffs, fail_on_diff } => {
-            compare::run(&original, &modified, max_diffs, json, fail_on_diff)
-        }
+        Commands::Compare {
+            original,
+            modified,
+            max_diffs,
+            fail_on_diff,
+        } => compare::run(&original, &modified, max_diffs, json, fail_on_diff),
         Commands::Signatures { file } => analysis::run_signatures(&file, json),
         Commands::Entropy { file } => analysis::run_entropy(&file, json),
         Commands::Stats { file } => analysis::run_stats(&file, json),
-        Commands::Endian { file, offset, integer_type, endian } => {
-            endian::run(&file, offset, integer_type, endian, json)
-        }
-        Commands::Export { file, analysis, format, output } => {
+        Commands::Endian {
+            file,
+            offset,
+            integer_type,
+            endian,
+        } => endian::run(&file, offset, integer_type, endian, json),
+        Commands::Export {
+            file,
+            analysis,
+            format,
+            output,
+        } => {
             let selected_format = if json { ExportFormat::Json } else { format };
             export::run(&file, analysis, selected_format, &output, json)
         }
-        Commands::Strings { file, encoding, min_length, max_strings, max_string_bytes } => {
-            strings::run(&file, encoding, min_length, max_strings, max_string_bytes, json)
-        }
-        Commands::Nulls { file, min_run, max_regions } => {
-            nulls::run(&file, min_run, max_regions, json)
-        }
-        Commands::Patterns { file, pattern_length, min_occurrences, max_patterns } => {
-            patterns::run(&file, pattern_length, min_occurrences, max_patterns, json)
-        }
-        Commands::Histogram { file, width, all_values } => {
-            histogram::run(&file, width, all_values, json)
-        }
-        Commands::OffsetMap { file, segment_size, max_segments } => {
-            offset_map::run(&file, segment_size, max_segments, json)
-        }
+        Commands::Strings {
+            file,
+            encoding,
+            min_length,
+            max_strings,
+            max_string_bytes,
+        } => strings::run(
+            &file,
+            encoding,
+            min_length,
+            max_strings,
+            max_string_bytes,
+            json,
+        ),
+        Commands::Nulls {
+            file,
+            min_run,
+            max_regions,
+        } => nulls::run(&file, min_run, max_regions, json),
+        Commands::Patterns {
+            file,
+            pattern_length,
+            min_occurrences,
+            max_patterns,
+        } => patterns::run(&file, pattern_length, min_occurrences, max_patterns, json),
+        Commands::Histogram {
+            file,
+            width,
+            all_values,
+        } => histogram::run(&file, width, all_values, json),
+        Commands::OffsetMap {
+            file,
+            segment_size,
+            max_segments,
+        } => offset_map::run(&file, segment_size, max_segments, json),
         Commands::Checksum { file } => checksum::run(&file, json),
         Commands::Structure { file } => structure::run(&file, json),
     }

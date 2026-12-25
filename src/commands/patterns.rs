@@ -23,13 +23,25 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !(2..=64).contains(&pattern_length) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "pattern length must be between 2 and 64 bytes").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pattern length must be between 2 and 64 bytes",
+        )
+        .into());
     }
     if min_occurrences < 2 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "minimum occurrences must be at least two").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "minimum occurrences must be at least two",
+        )
+        .into());
     }
     if max_patterns > MAX_TRACKED_PATTERNS {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum patterns cannot exceed {MAX_TRACKED_PATTERNS}")).into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("maximum patterns cannot exceed {MAX_TRACKED_PATTERNS}"),
+        )
+        .into());
     }
 
     let file = open_read(path)?;
@@ -54,7 +66,11 @@ pub fn run(
                 (
                     "pattern_hex",
                     JsonValue::string(
-                        pattern.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
+                        pattern
+                            .iter()
+                            .map(|byte| format!("{byte:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(" "),
                     ),
                 ),
                 ("occurrences", JsonValue::U64(occurrence.count)),
@@ -67,13 +83,22 @@ pub fn run(
                 ("schema_version", JsonValue::string("1")),
                 ("command", JsonValue::string("patterns")),
                 ("file", JsonValue::string(path.display().to_string())),
-                ("pattern_length_bytes", JsonValue::U64(pattern_length as u64)),
+                (
+                    "pattern_length_bytes",
+                    JsonValue::U64(pattern_length as u64)
+                ),
                 ("minimum_occurrences", JsonValue::U64(min_occurrences)),
                 ("candidate_windows_scanned", JsonValue::U64(total_windows)),
-                ("repeated_patterns_found", JsonValue::U64(repeated.len() as u64)),
+                (
+                    "repeated_patterns_found",
+                    JsonValue::U64(repeated.len() as u64)
+                ),
                 ("patterns", JsonValue::array(entries)),
                 ("tracking_truncated", JsonValue::Bool(tracking_truncated)),
-                ("display_truncated", JsonValue::Bool(repeated.len() > max_patterns)),
+                (
+                    "display_truncated",
+                    JsonValue::Bool(repeated.len() > max_patterns)
+                ),
             ])
             .to_json()
         );

@@ -185,10 +185,9 @@ fn every_analysis_command_emits_valid_versioned_json() {
     ]));
     assert_schema(&export, "export");
     assert_eq!(export["exported"], true);
-    let exported: Value = serde_json::from_slice(
-        &fs::read(&export_path).expect("read JSON export"),
-    )
-    .expect("exported report must be valid JSON");
+    let exported: Value =
+        serde_json::from_slice(&fs::read(&export_path).expect("read JSON export"))
+            .expect("exported report must be valid JSON");
     assert_eq!(exported["size_bytes"], data.len());
 
     fs::remove_file(original).expect("remove original fixture");

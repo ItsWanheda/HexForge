@@ -18,7 +18,10 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
     } = args;
 
     if max_matches > MAX_RETAINED_MATCHES {
-        return Err(invalid_input(format!("--max-matches cannot exceed {MAX_RETAINED_MATCHES}")).into());
+        return Err(invalid_input(format!(
+            "--max-matches cannot exceed {MAX_RETAINED_MATCHES}"
+        ))
+        .into());
     }
 
     let supplied_patterns = [hex.is_some(), ascii.is_some(), binary.is_some()]
@@ -30,17 +33,26 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
     }
 
     let (label, pattern) = if let Some(value) = hex {
-        ("hexadecimal", parse_hex_pattern(&value).map_err(invalid_input)?)
+        (
+            "hexadecimal",
+            parse_hex_pattern(&value).map_err(invalid_input)?,
+        )
     } else if let Some(value) = ascii {
         if value.is_empty() {
             return Err(invalid_input("ASCII search pattern cannot be empty").into());
         }
         if value.len() > MAX_PATTERN_BYTES {
-            return Err(invalid_input(format!("pattern exceeds the {MAX_PATTERN_BYTES}-byte limit")).into());
+            return Err(invalid_input(format!(
+                "pattern exceeds the {MAX_PATTERN_BYTES}-byte limit"
+            ))
+            .into());
         }
         ("ASCII", value.into_bytes())
     } else if let Some(value) = binary {
-        ("binary", parse_binary_pattern(&value).map_err(invalid_input)?)
+        (
+            "binary",
+            parse_binary_pattern(&value).map_err(invalid_input)?,
+        )
     } else {
         return Err(invalid_input("provide exactly one of --hex, --ascii, or --binary").into());
     };
@@ -101,7 +113,6 @@ pub fn run(args: SearchArgs, json: bool) -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
-
 
 fn invalid_input(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())

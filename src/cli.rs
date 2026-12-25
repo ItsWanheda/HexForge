@@ -44,13 +44,16 @@ impl Cli {
             "provide a command or a file path; run 'hexforge --help' for usage".to_string()
         })?;
 
-        Ok((Commands::Inspect {
-            file,
-            offset: self.offset,
-            length: self.length,
-            width: self.width,
-            format: self.format,
-        }, json))
+        Ok((
+            Commands::Inspect {
+                file,
+                offset: self.offset,
+                length: self.length,
+                width: self.width,
+                format: self.format,
+            },
+            json,
+        ))
     }
 }
 

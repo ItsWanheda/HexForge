@@ -61,13 +61,23 @@ pub fn run(
                 (
                     "bytes_hex",
                     JsonValue::string(
-                        bytes.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
+                        bytes
+                            .iter()
+                            .map(|byte| format!("{byte:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     ),
                 ),
                 ("value", value),
                 ("raw_unsigned_value", JsonValue::U64(raw)),
-                ("hex", JsonValue::string(format!("0x{:0width$X}", raw, width = width * 2))),
-                ("binary", JsonValue::string(format!("{:0bit_width$b}", raw, bit_width = width * 8))),
+                (
+                    "hex",
+                    JsonValue::string(format!("0x{:0width$X}", raw, width = width * 2))
+                ),
+                (
+                    "binary",
+                    JsonValue::string(format!("{:0bit_width$b}", raw, bit_width = width * 8))
+                ),
             ])
             .to_json()
         );

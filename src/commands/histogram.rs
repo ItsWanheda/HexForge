@@ -3,14 +3,13 @@ use crate::output::JsonValue;
 use std::error::Error;
 use std::path::Path;
 
-pub fn run(
-    path: &Path,
-    width: usize,
-    all_values: bool,
-    json: bool,
-) -> Result<(), Box<dyn Error>> {
+pub fn run(path: &Path, width: usize, all_values: bool, json: bool) -> Result<(), Box<dyn Error>> {
     if !(1..=120).contains(&width) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "histogram width must be between 1 and 120").into());
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "histogram width must be between 1 and 120",
+        )
+        .into());
     }
 
     let report = analyze_file(path)?;

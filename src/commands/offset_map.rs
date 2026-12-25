@@ -23,10 +23,18 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if segment_size == 0 || segment_size > MAX_SEGMENT_SIZE {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("segment size must be between 1 and {MAX_SEGMENT_SIZE} bytes")).into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("segment size must be between 1 and {MAX_SEGMENT_SIZE} bytes"),
+        )
+        .into());
     }
     if max_segments > MAX_RETAINED_SEGMENTS {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum segments cannot exceed {MAX_RETAINED_SEGMENTS}")).into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("maximum segments cannot exceed {MAX_RETAINED_SEGMENTS}"),
+        )
+        .into());
     }
 
     let mut file = open_read(path)?;
@@ -78,17 +86,22 @@ pub fn run(
 
     if json {
         let segments = displayed.iter().map(|segment| {
-            let end = segment.offset.saturating_add(segment.length as u64).saturating_sub(1);
+            let end = segment
+                .offset
+                .saturating_add(segment.length as u64)
+                .saturating_sub(1);
             let zero_percent = segment.zero_bytes as f64 / segment.length as f64 * 100.0;
-            let printable_percent =
-                segment.printable_bytes as f64 / segment.length as f64 * 100.0;
+            let printable_percent = segment.printable_bytes as f64 / segment.length as f64 * 100.0;
             JsonValue::object([
                 ("start_offset", JsonValue::U64(segment.offset)),
                 ("end_offset_inclusive", JsonValue::U64(end)),
                 ("size_bytes", JsonValue::U64(segment.length as u64)),
                 ("entropy_bits_per_byte", JsonValue::F64(segment.entropy)),
                 ("zero_byte_percentage", JsonValue::F64(zero_percent)),
-                ("printable_ascii_percentage", JsonValue::F64(printable_percent)),
+                (
+                    "printable_ascii_percentage",
+                    JsonValue::F64(printable_percent),
+                ),
             ])
         });
         println!(
@@ -101,7 +114,10 @@ pub fn run(
                 ("segment_size_bytes", JsonValue::U64(segment_size as u64)),
                 ("total_segments", JsonValue::U64(total_segments)),
                 ("segments", JsonValue::array(segments)),
-                ("truncated", JsonValue::Bool(total_segments > displayed.len() as u64)),
+                (
+                    "truncated",
+                    JsonValue::Bool(total_segments > displayed.len() as u64)
+                ),
             ])
             .to_json()
         );
@@ -124,7 +140,10 @@ pub fn run(
         );
     }
     if total_segments > displayed.len() as u64 {
-        println!("Displayed {} of {total_segments} segments.", displayed.len());
+        println!(
+            "Displayed {} of {total_segments} segments.",
+            displayed.len()
+        );
     }
     Ok(())
 }

@@ -32,7 +32,16 @@ pub fn run(
     file.seek(SeekFrom::Start(offset))?;
 
     if json {
-        return print_json_rows(&mut file, path, file_size, offset, length, bytes_to_read, width, format);
+        return print_json_rows(
+            &mut file,
+            path,
+            file_size,
+            offset,
+            length,
+            bytes_to_read,
+            width,
+            format,
+        );
     }
 
     println!("HexForge v{}", env!("CARGO_PKG_VERSION"));
@@ -159,8 +168,7 @@ fn print_json_rows(
     write!(
         writer,
         "],\"displayed_bytes\":{},\"truncated_by_eof\":{}}}\n",
-        displayed,
-        truncated_by_eof
+        displayed, truncated_by_eof
     )?;
     writer.flush()?;
     Ok(())

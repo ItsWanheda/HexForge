@@ -45,7 +45,10 @@ pub fn run(
                         ExportFormat::Text => "text",
                     }),
                 ),
-                ("output", JsonValue::string(output_path.display().to_string())),
+                (
+                    "output",
+                    JsonValue::string(output_path.display().to_string())
+                ),
             ])
             .to_json()
         );

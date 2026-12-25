@@ -1,8 +1,8 @@
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
 use hexforge::binary::{parse_binary_pattern, parse_hex_pattern, search_bytes};
 use hexforge::formats::{elf, macho, png, zip};
+use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let candidate = String::from_utf8_lossy(data);

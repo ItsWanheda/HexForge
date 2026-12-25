@@ -8,7 +8,6 @@ macro_rules! push_line {
     };
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonValue {
     Null,
@@ -31,7 +30,12 @@ impl JsonValue {
         K: Into<String>,
         I: IntoIterator<Item = (K, JsonValue)>,
     {
-        Self::Object(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
+        Self::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.into(), value))
+                .collect(),
+        )
     }
 
     pub fn array(values: impl IntoIterator<Item = JsonValue>) -> Self {

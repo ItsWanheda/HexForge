@@ -17,10 +17,25 @@ pub fn inspect(bytes: &[u8]) -> Option<StructureReport> {
 
 fn thin(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport> {
     let header_size = if is_64 { 32 } else { 28 };
-    let format = if is_64 { "Mach-O 64-bit" } else { "Mach-O 32-bit" };
+    let format = if is_64 {
+        "Mach-O 64-bit"
+    } else {
+        "Mach-O 32-bit"
+    };
     let mut fields = vec![
-        ("architecture width", if is_64 { "64-bit" } else { "32-bit" }.to_string()),
-        ("byte order", if little { "little-endian" } else { "big-endian" }.to_string()),
+        (
+            "architecture width",
+            if is_64 { "64-bit" } else { "32-bit" }.to_string(),
+        ),
+        (
+            "byte order",
+            if little {
+                "little-endian"
+            } else {
+                "big-endian"
+            }
+            .to_string(),
+        ),
     ];
 
     if bytes.len() < header_size {
@@ -58,7 +73,15 @@ fn universal(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport>
         "Mach-O Universal Binary"
     };
     let mut fields = vec![
-        ("byte order", if little { "little-endian" } else { "big-endian" }.to_string()),
+        (
+            "byte order",
+            if little {
+                "little-endian"
+            } else {
+                "big-endian"
+            }
+            .to_string(),
+        ),
         (
             "architecture table entry size",
             if is_64 { "32 bytes" } else { "20 bytes" }.to_string(),
@@ -69,7 +92,10 @@ fn universal(bytes: &[u8], little: bool, is_64: bool) -> Option<StructureReport>
         ),
     ];
     if bytes.len() < 8 {
-        fields.push(("validation", "truncated universal-binary header".to_string()));
+        fields.push((
+            "validation",
+            "truncated universal-binary header".to_string(),
+        ));
     } else {
         let architecture_count = read_u32(bytes, 4, little)?;
         fields.push(("architecture count", architecture_count.to_string()));
@@ -89,9 +115,10 @@ mod tests {
         header[12..16].copy_from_slice(&2_u32.to_le_bytes());
         let report = inspect(&header).unwrap();
         assert_eq!(report.format, "Mach-O 64-bit");
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "CPU type" && value == "0x01000007"
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "CPU type" && value == "0x01000007" }));
     }
 
     #[test]
@@ -100,33 +127,37 @@ mod tests {
         header[..4].copy_from_slice(&[0xFE, 0xED, 0xFA, 0xCE]);
         let report = inspect(&header).unwrap();
         assert_eq!(report.format, "Mach-O 32-bit");
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "byte order" && value == "big-endian"
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "byte order" && value == "big-endian" }));
     }
 
     #[test]
     fn reports_truncated_mach_o_candidates() {
         let report = inspect(&[0xCF, 0xFA, 0xED, 0xFE]).unwrap();
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("truncated")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("truncated") }));
     }
 
     #[test]
     fn reports_truncated_universal_binary_headers() {
         let report = inspect(&[0xCA, 0xFE, 0xBA, 0xBE]).unwrap();
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("truncated")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("truncated") }));
     }
 
     #[test]
     fn recognizes_universal_binary_headers() {
         let report = inspect(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]).unwrap();
         assert_eq!(report.format, "Mach-O Universal Binary");
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "architecture count" && value == "2"
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "architecture count" && value == "2" }));
     }
 }
