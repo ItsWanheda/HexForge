@@ -22,10 +22,10 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if segment_size == 0 || segment_size > MAX_SEGMENT_SIZE {
-        return Err(format!("segment size must be between 1 and {MAX_SEGMENT_SIZE} bytes").into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("segment size must be between 1 and {MAX_SEGMENT_SIZE} bytes")).into());
     }
     if max_segments > MAX_RETAINED_SEGMENTS {
-        return Err(format!("maximum segments cannot exceed {MAX_RETAINED_SEGMENTS}").into());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("maximum segments cannot exceed {MAX_RETAINED_SEGMENTS}")).into());
     }
 
     let mut file = open_read(path)?;
