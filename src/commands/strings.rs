@@ -298,7 +298,7 @@ fn extract_utf16<R: Read>(
                     u16::from_be_bytes([first, *byte])
                 };
                 let is_control =
-                    unit == 0 || char::from_u32(u32::from(unit)).is_some_and(char::is_control);
+                    unit == 0 || char::from_u32(u32::from(unit)).is_some_and(|character| character.is_control());
                 if !is_control {
                     if current.is_empty() {
                         start = first_offset;
