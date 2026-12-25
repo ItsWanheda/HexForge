@@ -10,7 +10,7 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !(1..=120).contains(&width) {
-        return Err("histogram width must be between 1 and 120".into());
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "histogram width must be between 1 and 120").into());
     }
 
     let report = analyze_file(path)?;
