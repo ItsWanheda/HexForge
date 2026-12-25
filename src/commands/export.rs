@@ -1,6 +1,6 @@
 use super::analysis::analyze_file;
 use crate::cli::{AnalysisType, ExportFormat};
-use crate::output::{analysis_json, analysis_text};
+use crate::output::{analysis_json, analysis_text, JsonValue};
 use std::error::Error;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -11,6 +11,7 @@ pub fn run(
     selection: AnalysisType,
     format: ExportFormat,
     output_path: &Path,
+    json_status: bool,
 ) -> Result<(), Box<dyn Error>> {
     let report = analyze_file(file_path)?;
     let content = match format {
@@ -21,15 +22,41 @@ pub fn run(
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(output_path)?;
+        .open(output_path)
+        .map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("cannot create export '{}': {error}", output_path.display()),
+            )
+        })?;
     output.write_all(content.as_bytes())?;
 
-    println!(
-        "Exported {} analysis to {}",
-        format_label(format),
-        output_path.display()
-    );
-    println!("Existing destination files are never overwritten.");
+    if json_status {
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("export")),
+                ("exported", JsonValue::Bool(true)),
+                (
+                    "format",
+                    JsonValue::string(match format {
+                        ExportFormat::Json => "json",
+                        ExportFormat::Text => "text",
+                    }),
+                ),
+                ("output", JsonValue::string(output_path.display().to_string())),
+            ])
+            .to_json()
+        );
+    } else {
+        println!(
+            "Exported {} analysis to {}",
+            format_label(format),
+            output_path.display()
+        );
+        println!("Existing destination files are never overwritten.");
+    }
 
     Ok(())
 }
