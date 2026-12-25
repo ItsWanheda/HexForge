@@ -4,12 +4,14 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 
 ## Project structure
 
-- src/main.rs: application entry point and top-level error handling.
+- src/main.rs: application entry point, process exit-code mapping, and top-level error handling.
+- src/lib.rs: public library surface shared by the CLI and fuzz targets.
+- src/io_utils.rs: read-only file opening, interrupted-read retry, and short-read filling.
 - src/cli.rs: Clap command definitions, enums, and numeric argument parsing.
 - src/binary.rs: reusable pattern parsing and bounded-memory byte search.
 - src/commands/: focused command implementations for inspection, searching, statistics, strings, null regions, repeated patterns, histograms, offset maps, checksums, structure inspection, comparison, and export.
-- src/formats/: lightweight format-specific header readers for ELF, PE, PNG, and ZIP, plus PDF header recognition.
-- src/output.rs: JSON and text rendering for aggregate file-level reports.
+- src/formats/: lightweight format-specific header readers for ELF, PE, Mach-O, PNG, and ZIP, plus PDF header recognition.
+- src/output.rs: versioned JSON serialization and text rendering for aggregate file-level reports.
 - tests/: command integration tests and binary-analysis regression tests.
 
 ## Read-only input model
@@ -49,6 +51,8 @@ Structural inspection is intentionally shallow:
 - ZIP: selected leading record fields.
 - PDF: header version marker.
 
+Mach-O support recognizes thin 32-bit and 64-bit headers and universal/fat header variants. It reports basic header fields and does not parse embedded architecture slices.
+
 These readers do not fully parse file formats. They do not validate every offset, table, CRC, section, object, archive entry, decompression stream, or content payload. Truncated headers are reported as candidates with validation notes where possible.
 
 ## Histograms and offset maps
@@ -68,16 +72,22 @@ The endian command reads 2, 4, or 8 bytes at the requested offset and interprets
 ## Resource boundaries
 
 - Inspection uses a row-sized buffer.
-- Search uses a fixed read buffer plus pattern overlap; patterns are capped at 1 MiB.
-- Comparison uses two fixed read buffers and a bounded list of differences.
+- Search uses a fixed read buffer plus pattern overlap; patterns are capped at 1 MiB and retained match offsets are capped at 1,000,000.
+- Comparison uses two fixed read buffers and a bounded list of at most 1,000,000 differences.
 - Signature and structure inspection read short headers, with PE seeking to its declared header offset.
 - Entropy and byte statistics use a 256-entry counter table and a fixed read buffer.
-- String extraction uses a fixed read buffer, bounded retained strings, and a per-string byte cap.
+- String extraction uses a fixed read buffer, a 64 MiB total retained-output budget across all selected encodings, bounded retained strings, and a per-string byte cap.
 - Null analysis retains only the configured number of region records.
 - Repeat detection retains at most 100,000 unique candidate patterns and a small offset sample per pattern.
 - Histogram uses the 256 frequency bins.
 - Offset mapping uses one configured segment buffer and a bounded list of displayed rows.
 - Checksums use a fixed buffer and constant-size digest state.
+
+## JSON output and process status
+
+Supported commands accept the global `--json` option and emit one schema-versioned JSON object to standard output. The JSON serializer escapes quotes, backslashes, and control characters and maps non-finite floating-point values to JSON null. Inspect JSON rows are written incrementally through a buffered writer; other reports retain only the data already bounded by their command limits.
+
+Exit status 0 denotes success, 1 denotes runtime/I/O failure, 2 denotes CLI or invalid-option input, and 3 denotes a non-empty comparison when `--fail-on-diff` is enabled.
 
 ## Current limitations
 
