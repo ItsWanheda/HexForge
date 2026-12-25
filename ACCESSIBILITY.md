@@ -58,4 +58,4 @@ Please open an issue in the [HexForge repository](https://github.com/ItsWanheda/
 
 ## Future accessibility goals
 
-Potential improvements include a one-byte-per-line mode, configurable output columns, stable machine-readable schemas for advanced commands, and manual checks with commonly used screen readers and terminal combinations. These are future considerations, not current features.
+Potential improvements include a one-byte-per-line mode, configurable output columns, a formally published JSON schema specification, and manual checks with commonly used screen readers and terminal combinations. These are future considerations, not current features.
