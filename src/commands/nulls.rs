@@ -123,7 +123,7 @@ fn record_region(
 ) {
     if let Some(start) = start {
         if length >= min_run {
-            *total_regions = total_regions.saturating_add(1);
+            *total_regions = (*total_regions).saturating_add(1);
             if regions.len() < max_regions {
                 regions.push(NullRegion { start, length });
             }
