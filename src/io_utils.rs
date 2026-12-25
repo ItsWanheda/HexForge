@@ -75,6 +75,27 @@ mod tests {
         assert_eq!(&buffer[..1], b"e");
     }
 
+    struct ShortReader {
+        inner: Cursor<Vec<u8>>,
+    }
+
+    impl Read for ShortReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = buffer.len().min(2);
+            self.inner.read(&mut buffer[..count])
+        }
+    }
+
+    #[test]
+    fn fills_across_repeated_short_reads() {
+        let mut reader = ShortReader {
+            inner: Cursor::new(b"abcdef".to_vec()),
+        };
+        let mut buffer = [0; 5];
+        assert_eq!(read_up_to(&mut reader, &mut buffer).unwrap(), 5);
+        assert_eq!(&buffer, b"abcde");
+    }
+
     #[test]
     fn handles_empty_buffers() {
         let mut reader = Cursor::new(b"data".to_vec());
