@@ -4,6 +4,15 @@ This page documents the HexForge v0.2.0 development command-line interface.
 
 ## General help
 
+The root-level `--json` flag is global and may be placed before or after a subcommand. It switches supported commands to a versioned JSON object on standard output. JSON schemas currently use `schema_version: "1"`.
+
+```bash
+hexforge stats firmware.bin --json
+hexforge --json checksum firmware.bin
+```
+
+All commands retain plain-text output by default.
+
 ~~~text
 hexforge --help
 hexforge <COMMAND> --help
@@ -49,10 +58,10 @@ hexforge search sample.bin --binary "01001000 10001011"
 ## compare
 
 ~~~text
-hexforge compare <ORIGINAL> <MODIFIED> [--max-diffs <N>]
+hexforge compare <ORIGINAL> <MODIFIED> [--max-diffs <N>] [--fail-on-diff]
 ~~~
 
-Compares byte positions in bounded chunks. Bytes beyond the shorter file are compared with EOF. The command counts all differences but retains only the requested number of detail rows.
+Compares byte positions in bounded chunks. Bytes beyond the shorter file are compared with EOF. The command counts all differences but retains only the requested number of detail rows. The retained difference count is capped at 1,000,000. With `--fail-on-diff`, the command returns exit code 3 when one or more byte positions differ.
 
 ## signatures
 
@@ -70,7 +79,7 @@ A signature match is a format hint, not proof of file validity or safety. The da
 hexforge structure <FILE>
 ~~~
 
-Inspects selected header fields for supported ELF, PE, PNG, ZIP, and PDF formats. ELF output includes class, byte order, type, machine, entry point, and header size when available. PE output includes the PE offset, machine, section count, optional-header size, and characteristics. PNG output includes basic IHDR dimensions and color fields. ZIP output describes a recognized leading record. PDF output reports the version string.
+Inspects selected header fields for supported ELF, PE, Mach-O, PNG, ZIP, and PDF formats. ELF output includes class, byte order, type, machine, entry point, and header size when available. PE output includes the PE offset, machine, section count, optional-header size, and characteristics. PNG output includes basic IHDR dimensions and color fields. ZIP output describes a recognized leading record. PDF output reports the version string.
 
 This is partial structural inspection. It does not parse every section, validate checksums or CRCs, decompress content, follow all offsets, or establish file safety. Unknown or truncated structures may produce only a format candidate and a validation note.
 
@@ -169,6 +178,11 @@ Writes the original file-level analysis report to a new JSON or plain-text file.
 ## Exit behavior and input handling
 
 - File-open, seek, read, and export errors are reported to standard error and return a non-zero exit status.
+- Exit code `0`: command completed and, by default, comparison found no failure condition.
+- Exit code `1`: I/O or runtime failure.
+- Exit code `2`: CLI syntax, argument validation, or invalid option value.
+- Exit code `3`: `compare --fail-on-diff` found at least one differing byte position.
+- JSON output is written to standard output; diagnostics are written to standard error.
 - Invalid numeric limits and unsupported ranges are rejected.
 - All source-file commands are read-only.
 - Export creates a separate file and refuses to overwrite an existing destination.
