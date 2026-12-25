@@ -1,7 +1,7 @@
 use crate::cli::{Endian, IntegerType};
+use crate::io_utils::{open_read, read_up_to};
+use crate::output::JsonValue;
 use std::error::Error;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub fn run(
@@ -9,21 +9,68 @@ pub fn run(
     offset: u64,
     integer_type: IntegerType,
     endian: Endian,
+    json: bool,
 ) -> Result<(), Box<dyn Error>> {
     let width = integer_type.byte_width();
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset))?;
+    let mut file = open_read(path)?;
+    file.seek(std::io::SeekFrom::Start(offset))?;
 
     let mut bytes = vec![0_u8; width];
-    file.read_exact(&mut bytes)?;
+    let count = read_up_to(&mut file, &mut bytes)?;
+    if count != width {
+        return Err(format!(
+            "not enough bytes at offset 0x{offset:X}: expected {width}, found {count}"
+        )
+        .into());
+    }
 
     let raw = decode_raw(&bytes, endian);
+    let signed = matches!(
+        integer_type,
+        IntegerType::I16 | IntegerType::I32 | IntegerType::I64
+    );
     let decimal = match integer_type {
         IntegerType::U16 | IntegerType::U32 | IntegerType::U64 => raw.to_string(),
         IntegerType::I16 => (raw as u16 as i16).to_string(),
         IntegerType::I32 => (raw as u32 as i32).to_string(),
         IntegerType::I64 => (raw as i64).to_string(),
     };
+
+    if json {
+        let value = if signed {
+            match integer_type {
+                IntegerType::I16 => JsonValue::I64((raw as u16 as i16) as i64),
+                IntegerType::I32 => JsonValue::I64((raw as u32 as i32) as i64),
+                IntegerType::I64 => JsonValue::I64(raw as i64),
+                _ => JsonValue::Null,
+            }
+        } else {
+            JsonValue::U64(raw)
+        };
+        println!(
+            "{}",
+            JsonValue::object([
+                ("schema_version", JsonValue::string("1")),
+                ("command", JsonValue::string("endian")),
+                ("file", JsonValue::string(path.display().to_string())),
+                ("offset", JsonValue::U64(offset)),
+                ("type", JsonValue::string(integer_type.label())),
+                ("endianness", JsonValue::string(endian.label())),
+                (
+                    "bytes_hex",
+                    JsonValue::string(
+                        bytes.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
+                    ),
+                ),
+                ("value", value),
+                ("raw_unsigned_value", JsonValue::U64(raw)),
+                ("hex", JsonValue::string(format!("0x{:0width$X}", raw, width = width * 2))),
+                ("binary", JsonValue::string(format!("{:0bit_width$b}", raw, bit_width = width * 8))),
+            ])
+            .to_json()
+        );
+        return Ok(());
+    }
 
     println!("HexForge - Endianness Interpreter");
     println!("File: {}", path.display());
