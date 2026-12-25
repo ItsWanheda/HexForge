@@ -173,7 +173,7 @@ Interprets exactly 2, 4, or 8 bytes at an offset as a signed or unsigned integer
 hexforge export <FILE> --output <DESTINATION> [--analysis <TYPE>] [--format <FORMAT>]
 ~~~
 
-Writes the original file-level analysis report to a new JSON or plain-text file. Existing destinations are rejected rather than overwritten. Analysis choices are all, stats, entropy, or signatures. The focused advanced commands currently emit bounded text reports; their outputs are not yet included in the aggregate export schema.
+Writes the original file-level analysis report to a new JSON or plain-text file. Existing destinations are rejected rather than overwritten. Analysis choices are all, stats, entropy, or signatures. Focused analysis commands can emit versioned JSON to standard output with `--json`; their command-specific reports are not included in the aggregate export-file schema.
 
 ## Exit behavior and input handling
 
