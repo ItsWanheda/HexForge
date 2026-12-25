@@ -126,11 +126,13 @@ pub fn detect_signatures(prefix: &[u8]) -> Vec<SignatureMatch> {
             &[b'P', b'K', 0x05, 0x06],
         ),
         ("GZIP", "GZIP compressed data", &[0x1F, 0x8B]),
-        (
-            "ELF",
-            "Executable and Linkable Format",
-            &[0x7F, b'E', b'L', b'F'],
-        ),
+                ("ELF", "Executable and Linkable Format", &[0x7F, b'E', b'L', b'F']),
+        ("Mach-O 32-bit little-endian", "Mach-O executable", &[0xCE, 0xFA, 0xED, 0xFE]),
+        ("Mach-O 32-bit big-endian", "Mach-O executable", &[0xFE, 0xED, 0xFA, 0xCE]),
+        ("Mach-O 64-bit little-endian", "Mach-O executable", &[0xCF, 0xFA, 0xED, 0xFE]),
+        ("Mach-O 64-bit big-endian", "Mach-O executable", &[0xFE, 0xED, 0xFA, 0xCF]),
+        ("Mach-O Universal", "Universal Mach-O binary", &[0xCA, 0xFE, 0xBA, 0xBE]),
+        ("Mach-O Universal 64-bit", "Universal Mach-O binary", &[0xCA, 0xFE, 0xBA, 0xBF]),
         ("MZ", "DOS/Windows executable candidate", b"MZ"),
         (
             "7-Zip",
