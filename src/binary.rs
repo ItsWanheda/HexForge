@@ -193,6 +193,12 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unbounded_retained_offset_requests() {
+        let error = search_bytes(&b"data"[..], b"a", usize::MAX).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
     fn finds_patterns_across_chunk_boundaries() {
         let mut data = vec![0x41; 64 * 1024 - 1];
         data.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
