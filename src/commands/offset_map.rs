@@ -1,6 +1,7 @@
 use crate::io_utils::{open_read, read_up_to};
 use crate::output::JsonValue;
 use std::error::Error;
+use std::io;
 use std::path::Path;
 
 const MAX_SEGMENT_SIZE: usize = 16 * 1024 * 1024;
