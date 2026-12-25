@@ -19,10 +19,10 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if min_run == 0 {
-        return Err("minimum null-run length must be greater than zero".into());
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "minimum null-run length must be greater than zero").into());
     }
     if max_regions > MAX_RETAINED_REGIONS {
-        return Err(format!("maximum regions cannot exceed {MAX_RETAINED_REGIONS}").into());
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("maximum regions cannot exceed {MAX_RETAINED_REGIONS}")).into());
     }
 
     let mut file = open_read(path)?;
