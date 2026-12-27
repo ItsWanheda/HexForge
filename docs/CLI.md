@@ -1,92 +1,105 @@
 # Command-line Reference
 
-This page documents the HexForge 0.1.x command-line interface.
+HexForge 0.2.0 provides a byte viewer, two search modes, file identification, file comparison, and an interactive terminal viewer.
 
 ## Synopsis
 
 ```text
 hexforge [OPTIONS] <FILE>
+hexforge diff <LEFT> <RIGHT> [--max-diffs <N>]
+hexforge tui <FILE>
 ```
 
-When running from the repository with Cargo, replace `hexforge` with `cargo run -- <FILE>`.
+Use `-` as the file argument to read standard input.
 
-## Arguments
-
-| Argument | Required | Description |
-| --- | --- | --- |
-| `<FILE>` | Yes | Path to the file to inspect. |
-
-HexForge currently reads a file path. Standard input and recursive directory scanning are not supported.
-
-## Options
+## Byte-viewer options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--offset <VALUE>` | `0` | Starting byte offset. Accepts decimal or `0x`-prefixed hexadecimal. |
-| `--length <VALUE>` | Remaining bytes | Maximum number of bytes to display. Accepts decimal or `0x`-prefixed hexadecimal. |
-| `--width <N>` | `16` | Number of bytes per row. Valid range: 1-64. |
-| `--format <FORMAT>` | `hex` | Output format: `hex`, `decimal`, `binary`, or `all`. |
-| `--help` | — | Display command help. |
-| `--version` | — | Display the application version. |
+| `--offset <VALUE>` | `0` | Starting byte offset; decimal or `0x` hexadecimal. |
+| `--length <VALUE>` | Remaining bytes | Maximum number of bytes to inspect. |
+| `--width <N>` | `16` | Bytes per row; valid range 1-64. |
+| `--format <FORMAT>` | `hex` | `hex`, `decimal`, `binary`, or `all`. |
+| `--offset-base <BASE>` | `hex` | Display offsets as `hex` or `dec`. Input offsets accept either base. |
+| `--color <WHEN>` | `auto` | `auto`, `always`, or `never`. |
+| `--group-size <N>` | `1` | Add a visual separator after each N bytes. |
+| `--identify` | Off | Identify a likely file type from leading signature bytes. |
+| `--interpret <TYPE>` | Off | Interpret fixed-size groups as `u16/u32/u64`, `i16/i32/i64`, `f32`, or `f64`. |
+| `--endian <ORDER>` | `little` | `little` or `big` byte order for interpretation. |
+| `--find <HEX>` | — | Find a hexadecimal byte pattern. |
+| `--find-text <TEXT>` | — | Find the exact UTF-8 byte sequence for text. |
+| `--ignore-case` | Off | ASCII case-insensitive matching; requires `--find-text`. |
 
-## Examples
-
-Default hexadecimal view:
-
-```bash
-hexforge sample.bin
-```
-
-Show decimal byte values:
-
-```bash
-hexforge sample.bin --format decimal
-```
-
-Show binary byte values:
+### Examples
 
 ```bash
-hexforge sample.bin --format binary
+hexforge file.bin
+hexforge file.bin --format all --width 8
+hexforge file.bin --offset 0x100 --length 256 --offset-base dec
+hexforge file.bin --group-size 2 --color always
+hexforge file.bin --interpret u32 --endian little
+hexforge file.bin --identify
 ```
 
-Show all supported representations:
+### Search
+
+Hexadecimal patterns contain complete byte pairs. Whitespace, `:`, `-`, and `_` are accepted separators.
 
 ```bash
-hexforge sample.bin --format all
+hexforge file.bin --find "DE AD BE EF"
+hexforge file.bin --find "0xDEADBEEF"
+hexforge file.bin --find-text "password"
+hexforge file.bin --find-text "PASSWORD" --ignore-case
 ```
 
-Inspect 128 bytes starting at hexadecimal offset `0x40`:
+Search is streaming and reports zero-based offsets. Overlapping matches and matches spanning internal read-buffer boundaries are included. Empty patterns are rejected.
+
+### Standard input
 
 ```bash
-hexforge sample.bin --offset 0x40 --length 0x80
+cat file.bin | hexforge -
+cat file.bin | hexforge - --offset 0x20 --length 64
+cat file.bin | hexforge - --find "50 4B 03 04"
+cat file.bin | hexforge - --identify
 ```
 
-Use eight bytes per row:
+An offset on standard input consumes and discards bytes before inspection. Standard input has no known total size, so the size header reports `stream (unknown)`.
 
-```bash
-hexforge sample.bin --width 8
+## Subcommands
+
+### `diff`
+
+```text
+hexforge diff <LEFT> <RIGHT> [--max-diffs <N>]
 ```
 
-Combine options:
+Compares files byte-by-byte and prints each differing offset with the left and right byte values. `EOF` indicates that one file is shorter. The default maximum is 100 differences; set `--max-diffs 0` to print all differences.
 
-```bash
-hexforge firmware.bin --offset 0x100 --length 256 --width 8 --format all
+### `tui`
+
+```text
+hexforge tui <FILE>
 ```
 
-## Output semantics
+Opens an interactive, read-only terminal viewer. The viewer reads visible pages from the file rather than loading the entire file into memory.
 
-- **Offset:** The position of the first byte in the row, displayed in hexadecimal.
-- **Hex:** Each byte is displayed as two hexadecimal digits, from `00` to `FF`.
-- **Decimal:** Each byte is displayed as an unsigned decimal value, from `0` to `255`.
-- **Binary:** Each byte is displayed as exactly eight bits.
-- **ASCII:** Printable ASCII bytes (`0x20` through `0x7E`) are shown as characters. Other byte values are represented by a period (`.`).
+| Key | Action |
+| --- | --- |
+| Arrow keys | Move by one byte (left/right) or one row (up/down). |
+| Page Up / Page Down | Move by one visible page. |
+| Home / End | Jump to the beginning / final page. |
+| `g` | Enter a decimal or `0x` hexadecimal offset. |
+| `/` | Search for a hexadecimal byte pattern. |
+| `n` | Find the next occurrence of the last pattern. |
+| `q` or Esc | Exit. |
 
-The decimal and binary columns describe individual bytes. They do not interpret multi-byte integers, signed values, floating-point values, or endianness.
+## Output and bounds
 
-## Bounds and errors
-
-- An offset equal to the file size is valid and produces no byte rows.
-- An offset greater than the file size is rejected.
-- A requested length that extends beyond the end of the file is limited to the available bytes.
-- A width outside the range 1-64 is rejected.
-- File access and read failures are reported to standard error, and the process exits unsuccessfully.
+- Offsets are zero-based byte positions.
+- File ranges that extend past EOF are clipped to available bytes.
+- Width must be 1-64. Group size must be 1 through the smaller of the selected width and 16.
+- Multi-byte interpretation requires a complete group. A final incomplete group is marked `<partial>`.
+- `--ignore-case` only folds ASCII bytes; it is not Unicode case folding.
+- `--color auto` checks whether stdout is a terminal. Use `never` for machine-readable capture.
+- Identification is based on leading magic bytes and is not validation or a safety assessment.
+- The TUI requires a seekable file and an interactive terminal.
