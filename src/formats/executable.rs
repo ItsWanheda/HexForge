@@ -4505,6 +4505,146 @@ mod tests {
     }
 
     #[test]
+    fn parses_remaining_pe_directories_and_rich_header_metadata() {
+        let mut bytes = vec![0_u8; 0x1100];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        bytes[0x86..0x88].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+
+        // PE32+ optional header and all 16 data-directory slots.
+        let optional = 0x98;
+        bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
+        bytes[optional + 24..optional + 32]
+            .copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 108..optional + 112].copy_from_slice(&16_u32.to_le_bytes());
+        let directories = optional + 112;
+        for (index, rva, size) in [
+            (3_usize, 0x1100_u32, 12_u32),
+            (4, 0x1000, 8), // Security directory uses a file offset, not an RVA.
+            (11, 0x1200, 24),
+            (13, 0x1300, 64),
+            (14, 0x1400, 72),
+        ] {
+            let at = directories + index * 8;
+            bytes[at..at + 4].copy_from_slice(&rva.to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&size.to_le_bytes());
+        }
+
+        // A single section backs RVAs 0x1000..0x1E00 at raw offset 0x200.
+        let section = optional + 240;
+        bytes[section..section + 8].copy_from_slice(b".rdata\0\0");
+        bytes[section + 8..section + 12].copy_from_slice(&0xE00_u32.to_le_bytes());
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[section + 16..section + 20].copy_from_slice(&0xE00_u32.to_le_bytes());
+        bytes[section + 20..section + 24].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section + 36..section + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+
+        // DanS + XOR-encoded padding, one product/build pair, Rich marker and key.
+        let rich_key = 0x12345678_u32;
+        bytes[0x44..0x48]
+            .copy_from_slice(&(0x536E6144_u32 ^ rich_key).to_le_bytes());
+        for at in [0x48_usize, 0x4C, 0x50] {
+            bytes[at..at + 4].copy_from_slice(&rich_key.to_le_bytes());
+        }
+        bytes[0x54..0x58]
+            .copy_from_slice(&(0x00010002_u32 ^ rich_key).to_le_bytes());
+        bytes[0x58..0x5C].copy_from_slice(&(3_u32 ^ rich_key).to_le_bytes());
+        bytes[0x5C..0x60].copy_from_slice(b"Rich");
+        bytes[0x60..0x64].copy_from_slice(&rich_key.to_le_bytes());
+
+        // IMAGE_RUNTIME_FUNCTION_ENTRY at RVA 0x1100.
+        bytes[0x300..0x304].copy_from_slice(&0x1500_u32.to_le_bytes());
+        bytes[0x304..0x308].copy_from_slice(&0x1510_u32.to_le_bytes());
+        bytes[0x308..0x30C].copy_from_slice(&0x1600_u32.to_le_bytes());
+
+        // Bound-import descriptor, null terminator, then its module-name string.
+        bytes[0x400..0x404].copy_from_slice(&0x11111111_u32.to_le_bytes());
+        bytes[0x404..0x406].copy_from_slice(&16_u16.to_le_bytes());
+        bytes[0x410..0x419].copy_from_slice(b"bound.dll\0");
+
+        // Delay-import descriptor with RVA-based name and INT/IAT references.
+        bytes[0x500..0x504].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x504..0x508].copy_from_slice(&0x1340_u32.to_le_bytes());
+        bytes[0x50C..0x510].copy_from_slice(&0x1360_u32.to_le_bytes());
+        bytes[0x510..0x514].copy_from_slice(&0x1350_u32.to_le_bytes());
+        bytes[0x540..0x549].copy_from_slice(b"delay.dll\0");
+        bytes[0x550..0x558].copy_from_slice(&0x1380_u64.to_le_bytes());
+        bytes[0x580..0x582].copy_from_slice(&7_u16.to_le_bytes());
+        bytes[0x582..0x58C].copy_from_slice(b"DelayFunc\0");
+
+        // CLR header, with all advertised data ranges backed by the section.
+        bytes[0x600..0x604].copy_from_slice(&72_u32.to_le_bytes());
+        bytes[0x604..0x606].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[0x606..0x608].copy_from_slice(&5_u16.to_le_bytes());
+        bytes[0x608..0x60C].copy_from_slice(&0x1700_u32.to_le_bytes());
+        bytes[0x60C..0x610].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[0x610..0x614].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x618..0x61C].copy_from_slice(&0x1710_u32.to_le_bytes());
+        bytes[0x61C..0x620].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[0x620..0x624].copy_from_slice(&0x1720_u32.to_le_bytes());
+        bytes[0x624..0x628].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[0x640..0x644].copy_from_slice(&0x1730_u32.to_le_bytes());
+        bytes[0x644..0x648].copy_from_slice(&8_u32.to_le_bytes());
+
+        // Metadata and the three other CLR payload ranges.
+        bytes[0x900..0x910].fill(0x41);
+        bytes[0x910..0x918].fill(0x42);
+        bytes[0x920..0x928].fill(0x43);
+        bytes[0x930..0x938].fill(0x44);
+
+        // A certificate record is outside the section data; overlay starts after it.
+        bytes[0x1000..0x1004].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[0x1004..0x1006].copy_from_slice(&0x0200_u16.to_le_bytes());
+        bytes[0x1006..0x1008].copy_from_slice(&2_u16.to_le_bytes());
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+
+        let value = |field: &str| {
+            report
+                .fields
+                .iter()
+                .find(|(name, _)| *name == field)
+                .map(|(_, value)| value.as_str())
+                .unwrap_or_default()
+        };
+        assert!(value("exception and unwind data").contains("0x1500..0x1510"));
+        assert!(value("bound imports").contains("bound.dll"));
+        assert!(
+            value("delay imports").contains("delay.dll")
+                && value("delay imports").contains("DelayFunc")
+        );
+        assert!(
+            value("CLR metadata").contains("runtime 2.5")
+                && value("CLR metadata").contains("metadata RVA 0x1700")
+        );
+        assert!(
+            value("Rich header").contains("Rich header XOR key")
+                && value("Rich header").contains("product 1 | build 2 | count 3")
+        );
+        assert_eq!(value("overlay"), "offset 0x1008 | 248 bytes");
+        assert!(
+            !value("validation").contains("cannot be mapped")
+                && !value("validation").contains("not file-backed")
+                && !value("validation").contains("outside file bounds"),
+            "unexpected PE validation errors: {}",
+            value("validation")
+        );
+
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn parses_elf64_extended_numbering_from_section_header_zero() {
         let mut bytes = vec![0_u8; 0x200];
         bytes[..4].copy_from_slice(b"\x7FELF");
