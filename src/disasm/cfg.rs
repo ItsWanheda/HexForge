@@ -686,4 +686,69 @@ mod tests {
         assert!(report.instruction_count() <= 4);
         assert!(report.block_count() <= 1);
     }
+
+    #[test]
+    fn keeps_symbol_function_boundaries_separate_during_fallthrough() {
+        let image = ExecutableImage {
+            path: "symbol-boundaries.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: Some(0x1000),
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x1000,
+                bytes: vec![0x90, 0x55, 0xC3],
+            }],
+            symbols: vec![FunctionSymbol {
+                address: 0x1001,
+                name: "worker".to_string(),
+                size: Some(2),
+            }],
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert_eq!(report.functions.len(), 2);
+        let entry = report.functions.iter().find(|f| f.address == 0x1000).unwrap();
+        let worker = report.functions.iter().find(|f| f.address == 0x1001).unwrap();
+        assert_eq!(entry.instruction_count(), 1);
+        assert_eq!(worker.instruction_count(), 2);
+    }
+
+    #[test]
+    fn recognizes_direct_jumps_to_known_functions_as_tail_calls() {
+        let image = ExecutableImage {
+            path: "tail-call.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: Some(0x1000),
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x1000,
+                bytes: vec![
+                    0xE9, 0x03, 0x00, 0x00, 0x00, // jmp 0x1008
+                    0xC3, 0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3,
+                ],
+            }],
+            symbols: vec![FunctionSymbol {
+                address: 0x1008,
+                name: "worker".to_string(),
+                size: Some(5),
+            }],
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert!(report.cross_references.iter().any(|xref| {
+            xref.kind == XrefKind::TailCall && xref.from == 0x1000 && xref.to == 0x1008
+        }));
+        assert!(report.call_graph_dot().contains("f1000 -> f1008"));
+        let entry = report.functions.iter().find(|f| f.address == 0x1000).unwrap();
+        assert_eq!(entry.instruction_count(), 1);
+    }
+
 }
