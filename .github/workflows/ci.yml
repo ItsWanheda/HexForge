@@ -65,20 +65,45 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build native ELF or Mach-O fixture
-        if: runner.os != 'Windows'
+      - name: Build native ELF executable fixture
+        if: runner.os == 'Linux'
+        run: cc -g -O0 -fno-omit-frame-pointer -Wl,--build-id=sha1 tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-fixture"
+
+      - name: Build native ELF shared-library fixture
+        if: runner.os == 'Linux'
+        run: cc -g -O0 -fno-omit-frame-pointer -fPIC -shared -DHEXFORGE_LIBRARY_ONLY -Wl,--build-id=sha1 tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-library.so"
+
+      - name: Build native Mach-O executable fixture
+        if: runner.os == 'macOS'
         run: cc -g -O0 -fno-omit-frame-pointer tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-fixture"
 
-      - name: Build native PE fixture
+      - name: Build native Mach-O shared-library fixture
+        if: runner.os == 'macOS'
+        run: cc -g -O0 -fno-omit-frame-pointer -dynamiclib -DHEXFORGE_LIBRARY_ONLY tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-library.dylib"
+
+      - name: Build universal x86-64 and arm64 Mach-O fixture
+        if: runner.os == 'macOS'
+        run: cc -arch x86_64 -arch arm64 -g -O0 -fno-omit-frame-pointer -dynamiclib -DHEXFORGE_LIBRARY_ONLY tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-universal-fixture.dylib"
+
+      - name: Build native PE executable fixture
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Push-Location $env:RUNNER_TEMP
-          cl /nologo /Zi /Od /D_CRT_SECURE_NO_WARNINGS /Fe:hexforge-native-fixture.exe "$env:GITHUB_WORKSPACE\tests\fixtures\native\format_smoke.c"
+          cl /nologo /Z7 /Od /D_CRT_SECURE_NO_WARNINGS /Fe:hexforge-native-fixture.exe "$env:GITHUB_WORKSPACE\tests\fixtures\native\format_smoke.c"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Validate native executable fixture with HexForge
+      - name: Build native PE shared-library fixture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location $env:RUNNER_TEMP
+          cl /nologo /LD /Z7 /Od /D_CRT_SECURE_NO_WARNINGS /DHEXFORGE_LIBRARY_ONLY /Fe:hexforge-native-library.dll "$env:GITHUB_WORKSPACE\tests\fixtures\native\format_smoke.c"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Validate independently compiled executable, library, and universal slices
         run: python tests/validate_native_fixture.py
 
   msrv:

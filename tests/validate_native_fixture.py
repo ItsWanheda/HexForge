@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parse the current runner's compiler-produced executable without executing it."""
+"""Validate compiler-produced PE, ELF, and Mach-O files without executing them."""
 
 from __future__ import annotations
 
@@ -11,134 +11,151 @@ import tempfile
 from pathlib import Path
 
 
-def main() -> int:
-    repository = Path(__file__).resolve().parents[1]
-    executable_name = "hexforge.exe" if os.name == "nt" else "hexforge"
-    hexforge = repository / "target" / "release" / executable_name
-    fixture_name = (
-        "hexforge-native-fixture.exe" if os.name == "nt" else "hexforge-native-fixture"
-    )
-    temporary_root = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()))
-    fixture = temporary_root / fixture_name
-
-    expected_format = "PE" if os.name == "nt" else "Mach-O" if sys.platform == "darwin" else "ELF"
-
-    if not hexforge.is_file():
-        print(f"HexForge release binary not found: {hexforge}", file=sys.stderr)
-        return 2
-    if not fixture.is_file():
-        print(f"native compiler fixture not found: {fixture}", file=sys.stderr)
-        return 2
-
+def run_json(hexforge: Path, arguments: list[str], description: str) -> dict:
     result = subprocess.run(
-        [str(hexforge), "structure", str(fixture), "--json"],
+        [str(hexforge), *arguments, "--json"],
         check=False,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
-        print(result.stderr, file=sys.stderr)
-        return result.returncode
-
+        print(f"{description} failed: {result.stderr}", file=sys.stderr)
+        raise RuntimeError(f"{description} returned {result.returncode}")
     try:
-        report = json.loads(result.stdout)
+        return json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        print(f"HexForge returned invalid JSON: {error}", file=sys.stderr)
+        print(f"{description} returned invalid JSON: {error}", file=sys.stderr)
         print(result.stdout, file=sys.stderr)
-        return 1
+        raise RuntimeError(f"{description} emitted invalid JSON") from error
 
+
+def validate_structure(hexforge: Path, fixture: Path, expected_format: str) -> dict:
+    report = run_json(hexforge, ["structure", str(fixture)], f"structure {fixture.name}")
     formats = [entry.get("format", "") for entry in report.get("structures", [])]
     if report.get("recognized") is not True:
-        print(f"HexForge did not recognize the compiler-generated file: {fixture}", file=sys.stderr)
-        return 1
+        raise RuntimeError(f"HexForge did not recognize compiler output {fixture}")
     if not any(value == expected_format or value.startswith(expected_format) for value in formats):
-        print(
-            f"expected {expected_format} parser, received {formats!r}",
-            file=sys.stderr,
+        raise RuntimeError(
+            f"{fixture.name}: expected {expected_format}, parser results were {formats!r}"
         )
-        return 1
+    print(f"Validated {expected_format} structure: {fixture.name}")
+    return report
 
-    disassembly = subprocess.run(
-        [str(hexforge), "disasm", str(fixture), "--json"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if disassembly.returncode != 0:
-        print(disassembly.stderr, file=sys.stderr)
-        return disassembly.returncode
-    try:
-        analysis = json.loads(disassembly.stdout)
-    except json.JSONDecodeError as error:
-        print(f"HexForge returned invalid disassembly JSON: {error}", file=sys.stderr)
-        print(disassembly.stdout, file=sys.stderr)
-        return 1
-    if analysis.get("format") != expected_format:
-        print(
-            f"disassembler expected {expected_format}, received {analysis.get('format')!r}",
-            file=sys.stderr,
-        )
-        return 1
-    if analysis.get("function_count", 0) < 1 or analysis.get("instruction_count", 0) < 1:
-        print(
-            "native executable produced no discovered functions or decoded instructions",
-            file=sys.stderr,
-        )
-        print(json.dumps(analysis, indent=2), file=sys.stderr)
-        return 1
 
-    comparison = subprocess.run(
-        [
-            str(hexforge),
-            "compare",
-            str(fixture),
-            str(fixture),
-            "--disasm",
-            "--json",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
+def validate_disassembly(
+    hexforge: Path,
+    fixture: Path,
+    expected_format: str,
+    slice_index: int | None = None,
+) -> dict:
+    arguments = ["disasm", str(fixture)]
+    if slice_index is not None:
+        arguments.extend(["--slice-index", str(slice_index)])
+    report = run_json(hexforge, arguments, f"disasm {fixture.name}")
+    if report.get("format") != expected_format:
+        raise RuntimeError(
+            f"{fixture.name}: expected disassembly format {expected_format}, "
+            f"received {report.get('format')!r}"
+        )
+    if report.get("function_count", 0) < 1 or report.get("instruction_count", 0) < 1:
+        raise RuntimeError(
+            f"{fixture.name}: compiler output yielded no functions/instructions\n"
+            f"{json.dumps(report, indent=2)}"
+        )
+    architecture = report.get("architecture", "unknown")
+    if slice_index is None:
+        print(
+            f"Validated disassembly: {fixture.name} | {architecture} | "
+            f"{report['function_count']} functions | {report['instruction_count']} instructions"
+        )
+    else:
+        print(
+            f"Validated Mach-O slice {slice_index}: {fixture.name} | {architecture} | "
+            f"{report['function_count']} functions | {report['instruction_count']} instructions"
+        )
+    return report
+
+
+def validate_self_comparison(hexforge: Path, fixture: Path) -> None:
+    report = run_json(
+        hexforge,
+        ["compare", str(fixture), str(fixture), "--disasm"],
+        f"disassembly self-comparison {fixture.name}",
     )
-    if comparison.returncode != 0:
-        print(comparison.stderr, file=sys.stderr)
-        return comparison.returncode
-    try:
-        comparison_report = json.loads(comparison.stdout)
-    except json.JSONDecodeError as error:
-        print(f"HexForge returned invalid disassembly-comparison JSON: {error}", file=sys.stderr)
-        print(comparison.stdout, file=sys.stderr)
-        return 1
     change_count = sum(
-        comparison_report.get(field, 0)
+        report.get(field, 0)
         for field in ("added_functions", "removed_functions", "changed_functions")
     )
-    original_function_count = comparison_report.get("original_function_count")
-    modified_function_count = comparison_report.get("modified_function_count")
+    original_count = report.get("original_function_count")
+    modified_count = report.get("modified_function_count")
     if (
-        comparison_report.get("command") != "compare"
-        or comparison_report.get("mode") != "disassembly"
+        report.get("command") != "compare"
+        or report.get("mode") != "disassembly"
         or change_count != 0
-        or original_function_count != modified_function_count
-        or comparison_report.get("unchanged_functions") != original_function_count
-        or not isinstance(comparison_report.get("analysis_incomplete"), bool)
+        or original_count != modified_count
+        or report.get("unchanged_functions") != original_count
+        or not isinstance(report.get("analysis_incomplete"), bool)
     ):
-        print(
-            "identical native executable inputs produced an inconsistent structural report",
-            file=sys.stderr,
+        raise RuntimeError(
+            f"identical native executable inputs produced an inconsistent structural report\n"
+            f"{json.dumps(report, indent=2)}"
         )
-        print(json.dumps(comparison_report, indent=2), file=sys.stderr)
-        return 1
-
-    print(f"Validated {expected_format} fixture: {fixture.name}")
-    print(f"Detected structures: {', '.join(formats)}")
     print(
-        f"Disassembly: {analysis['architecture']} | "
-        f"{analysis['function_count']} functions | "
-        f"{analysis['block_count']} blocks | "
-        f"{analysis['instruction_count']} instructions"
+        f"Validated identical structural comparison: {fixture.name} | "
+        f"{original_count} functions | incomplete={report['analysis_incomplete']}"
     )
-    return 0
+
+
+def main() -> int:
+    repository = Path(__file__).resolve().parents[1]
+    executable_name = "hexforge.exe" if os.name == "nt" else "hexforge"
+    hexforge = repository / "target" / "release" / executable_name
+    temporary_root = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()))
+    expected_format = "PE" if os.name == "nt" else "Mach-O" if sys.platform == "darwin" else "ELF"
+
+    if not hexforge.is_file():
+        print(f"HexForge release binary not found: {hexforge}", file=sys.stderr)
+        return 2
+
+    native_executable = (
+        "hexforge-native-fixture.exe" if os.name == "nt" else "hexforge-native-fixture"
+    )
+    executable = temporary_root / native_executable
+    if not executable.is_file():
+        print(f"native compiler fixture not found: {executable}", file=sys.stderr)
+        return 2
+
+    try:
+        validate_structure(hexforge, executable, expected_format)
+        validate_disassembly(hexforge, executable, expected_format)
+        validate_self_comparison(hexforge, executable)
+
+        library_extension = ".dll" if os.name == "nt" else ".dylib" if sys.platform == "darwin" else ".so"
+        library = temporary_root / f"hexforge-native-library{library_extension}"
+        if not library.is_file():
+            raise RuntimeError(f"native shared-library fixture not found: {library}")
+        validate_structure(hexforge, library, expected_format)
+
+        if sys.platform == "darwin":
+            universal = temporary_root / "hexforge-universal-fixture.dylib"
+            if not universal.is_file():
+                raise RuntimeError(f"universal Mach-O fixture not found: {universal}")
+            validate_structure(hexforge, universal, "Mach-O")
+            architectures = []
+            for index in (0, 1):
+                report = validate_disassembly(hexforge, universal, "Mach-O", index)
+                architectures.append(report["architecture"])
+            expected_architectures = {"x86-64", "AArch64"}
+            if set(architectures) != expected_architectures:
+                raise RuntimeError(
+                    f"universal Mach-O did not expose both x86-64 and AArch64 slices: {architectures!r}"
+                )
+
+        print(f"Native fixture validation completed for {expected_format}.")
+        return 0
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
