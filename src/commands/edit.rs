@@ -789,10 +789,8 @@ mod tests {
 
     fn write_fixture(bytes: &[u8], name: &str) -> PathBuf {
         let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hexforge-{name}-{}-{id}.bin",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("hexforge-{name}-{}-{id}.bin", std::process::id()));
         fs::write(&path, bytes).unwrap();
         path
     }
@@ -874,13 +872,9 @@ mod tests {
         assert_eq!(timestamp_offset, 0x88);
         assert_eq!(timestamp, 123456_u32.to_le_bytes());
 
-        let (subsystem_offset, subsystem) = resolve_spoof_field(
-            &mut file,
-            bytes.len() as u64,
-            SpoofField::PeSubsystem,
-            "3",
-        )
-        .unwrap();
+        let (subsystem_offset, subsystem) =
+            resolve_spoof_field(&mut file, bytes.len() as u64, SpoofField::PeSubsystem, "3")
+                .unwrap();
         assert_eq!(subsystem_offset, 0x98 + 68);
         assert_eq!(subsystem, 3_u16.to_le_bytes());
 
@@ -906,13 +900,8 @@ mod tests {
         let path = write_fixture(&bytes, "spoof-elf");
         let mut file = fs::File::open(&path).unwrap();
 
-        let (osabi_offset, osabi) = resolve_spoof_field(
-            &mut file,
-            bytes.len() as u64,
-            SpoofField::ElfOsAbi,
-            "3",
-        )
-        .unwrap();
+        let (osabi_offset, osabi) =
+            resolve_spoof_field(&mut file, bytes.len() as u64, SpoofField::ElfOsAbi, "3").unwrap();
         assert_eq!(osabi_offset, 7);
         assert_eq!(osabi, vec![3]);
 
@@ -951,8 +940,8 @@ mod tests {
         assert_eq!(
             uuid,
             vec![
-                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB,
-                0xCC, 0xDD, 0xEE, 0xFF
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
+                0xEE, 0xFF
             ]
         );
         fs::remove_file(path).unwrap();
