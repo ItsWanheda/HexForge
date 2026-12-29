@@ -619,6 +619,8 @@ fn invalid(message: impl Into<String>) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::{build_qemu_args, detect_elf_target};
+    #[cfg(target_os = "linux")]
+    use super::build_sandbox_args;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -734,6 +736,41 @@ mod tests {
             args,
             vec!["-L", "/opt/guest sysroot", "-strace", "/tmp/sample file"]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sandbox_arguments_disable_network_and_mount_host_inputs_read_only() {
+        let args = build_sandbox_args(
+            Path::new("/tmp/sample.elf"),
+            Path::new("/opt/guest-root"),
+            Path::new("/usr/bin/qemu-x86_64"),
+            Path::new("/usr/bin/prlimit"),
+            10,
+        )
+        .unwrap();
+        let args = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.contains(&"--unshare-all".to_string()));
+        assert!(!args.iter().any(|arg| arg == "--share-net"));
+        assert!(args.windows(3).any(|window| {
+            window == ["--ro-bind", "/tmp/sample.elf", "/sample"]
+        }));
+        assert!(args.windows(3).any(|window| {
+            window == ["--ro-bind", "/opt/guest-root", "/sysroot"]
+        }));
+        assert!(args.windows(3).any(|window| {
+            window == ["--ro-bind", "/usr", "/usr"]
+        }));
+        assert!(args.windows(3).any(|window| {
+            window == ["--size", "16777216", "--tmpfs"]
+        }));
+        assert!(args.contains(&"--as=536870912".to_string()));
+        assert!(args.contains(&"--fsize=16777216".to_string()));
+        assert!(args.contains(&"--nofile=64".to_string()));
+        assert!(args.contains(&"/usr/bin/qemu-x86_64".to_string()));
     }
 
     #[test]
