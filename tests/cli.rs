@@ -258,3 +258,44 @@ fn emits_graphviz_cfg_for_raw_input() {
     assert!(dot.contains("cluster_2000"));
     fs::remove_file(path).expect("remove raw fixture");
 }
+
+#[test]
+fn emits_assembly_and_call_graph_exports() {
+    let path = fixture(&[
+        0xE8, 0x03, 0x00, 0x00, 0x00,
+        0xC3,
+        0x90, 0x90,
+        0x55, 0x48, 0x89, 0xE5, 0xC3,
+    ]);
+    let assembly = run(&[
+        "disasm",
+        path_arg(&path),
+        "--arch",
+        "x86-64",
+        "--base-address",
+        "0x1000",
+        "--asm",
+    ]);
+    assert!(assembly.status.success(), "{}", String::from_utf8_lossy(&assembly.stderr));
+    let assembly_text = String::from_utf8_lossy(&assembly.stdout);
+    assert!(assembly_text.contains(".intel_syntax noprefix"));
+    assert!(assembly_text.contains(".globl entry"));
+    assert!(assembly_text.contains("call"));
+
+    let call_graph = run(&[
+        "disasm",
+        path_arg(&path),
+        "--arch",
+        "x86-64",
+        "--base-address",
+        "0x1000",
+        "--call-graph-dot",
+    ]);
+    assert!(call_graph.status.success(), "{}", String::from_utf8_lossy(&call_graph.stderr));
+    let dot = String::from_utf8_lossy(&call_graph.stdout);
+    assert!(dot.contains("digraph HexForgeCallGraph"));
+    assert!(dot.contains("f1000 -> f1008"));
+
+    fs::remove_file(path).expect("remove raw fixture");
+}
+
