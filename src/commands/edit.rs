@@ -12,7 +12,6 @@ struct EditPlan {
     mode: &'static str,
     start_byte: u64,
     replacement: Vec<u8>,
-    original: Vec<u8>,
     changed_bytes: usize,
     changed_bits: u64,
     payload_length: usize,
@@ -90,7 +89,7 @@ pub fn run(
                 )));
             }
         }
-        make_plan("bytes", start, replacement, original)
+        make_plan("bytes", start, replacement.clone(), original, replacement.len())
     } else {
         if offset.is_some() {
             return Err(invalid("--offset is only valid with --bytes; use --bit-offset"));
@@ -124,19 +123,8 @@ pub fn run(
         let first_bit_in_byte = (start_bit % 8) as usize;
         let affected_length = (first_bit_in_byte + bit_string.len()).div_ceil(8);
         let original = read_range(&mut input, start_byte, affected_length)?;
-        let mut replacement = original.clone();
-        for (index, bit) in bit_string.bytes().enumerate() {
-            let relative = first_bit_in_byte + index;
-            let byte_index = relative / 8;
-            let shift = 7 - (relative % 8);
-            let mask = 1_u8 << shift;
-            match bit {
-                b'0' => replacement[byte_index] &= !mask,
-                b'1' => replacement[byte_index] |= mask,
-                _ => unreachable!("parse_bits returns only binary digits"),
-            }
-        }
-        make_plan("bits", start_byte, replacement, original)
+        let replacement = apply_bit_sequence(&original, first_bit_in_byte, &bit_string);
+        make_plan("bits", start_byte, replacement, original, bit_string.len())
     };
 
     let before_hash = hash_file(input_path)?;
@@ -236,6 +224,7 @@ fn make_plan(
     start_byte: u64,
     replacement: Vec<u8>,
     original: Vec<u8>,
+    payload_length: usize,
 ) -> EditPlan {
     let mut changed_bytes = 0_usize;
     let mut changed_bits = 0_u64;
@@ -248,17 +237,27 @@ fn make_plan(
     EditPlan {
         mode,
         start_byte,
-        payload_length: if mode == "bits" {
-            // The replacement includes boundary bits; the caller sets the actual payload length below.
-            replacement.len() * 8
-        } else {
-            replacement.len()
-        },
+        payload_length,
         replacement,
-        original,
         changed_bytes,
         changed_bits,
     }
+}
+
+fn apply_bit_sequence(original: &[u8], first_bit_in_byte: usize, bits: &str) -> Vec<u8> {
+    let mut replacement = original.to_vec();
+    for (index, bit) in bits.bytes().enumerate() {
+        let relative = first_bit_in_byte + index;
+        let byte_index = relative / 8;
+        let shift = 7 - (relative % 8);
+        let mask = 1_u8 << shift;
+        match bit {
+            b'0' => replacement[byte_index] &= !mask,
+            b'1' => replacement[byte_index] |= mask,
+            _ => unreachable!("parse_bits returns only binary digits"),
+        }
+    }
+    replacement
 }
 
 fn parse_hex_bytes(input: &str) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -369,7 +368,7 @@ fn invalid(message: impl Into<String>) -> Box<dyn Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_bits, parse_hex_bytes};
+    use super::{apply_bit_sequence, parse_bits, parse_hex_bytes};
 
     #[test]
     fn parses_compact_and_separated_hex_bytes() {
@@ -379,5 +378,21 @@ mod tests {
     #[test]
     fn parses_msb_first_bit_payloads() {
         assert_eq!(parse_bits("1011_0010").unwrap(), "10110010");
+    }
+
+    #[test]
+    fn applies_unaligned_bit_edits_and_preserves_surrounding_bits() {
+        assert_eq!(
+            apply_bit_sequence(&[0b1010_1010, 0b0101_0101], 3, "11100"),
+            vec![0b1011_1100, 0b0101_0101]
+        );
+    }
+
+    #[test]
+    fn applies_bit_edits_from_high_bit_to_low_bit() {
+        assert_eq!(
+            apply_bit_sequence(&[0b0000_0000], 0, "10000001"),
+            vec![0b1000_0001]
+        );
     }
 }

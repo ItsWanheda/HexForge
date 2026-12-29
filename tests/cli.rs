@@ -310,3 +310,138 @@ fn emits_assembly_and_call_graph_exports() {
 
     fs::remove_file(path).expect("remove raw fixture");
 }
+
+
+#[test]
+fn edits_bytes_to_a_new_file_and_preserves_the_original() {
+    let input = fixture(&[0xAA, 0xBB, 0xCC, 0xDD]);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-edit-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let output_arg = output_path.to_str().unwrap();
+
+    let result = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "0x1",
+        "--bytes",
+        "90 C3",
+        "--expect",
+        "BB CC",
+        "--output",
+        output_arg,
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "edit");
+    assert_eq!(report["mode"], "bytes");
+    assert_eq!(report["changed_bytes"], 2);
+    assert_eq!(report["verified"], true);
+    assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0xBB, 0xCC, 0xDD]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAA, 0x90, 0xC3, 0xDD]);
+
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output_path).unwrap();
+}
+
+#[test]
+fn edits_bits_msb_first_and_refuses_to_overwrite_an_existing_destination() {
+    let input = fixture(&[0xAA, 0x55]);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-bit-edit-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let output_arg = output_path.to_str().unwrap();
+
+    let result = run(&[
+        "patch",
+        path_arg(&input),
+        "--bit-offset",
+        "3",
+        "--bits",
+        "11100",
+        "--output",
+        output_arg,
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0x55]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xBC, 0x55]);
+
+    let second = run(&[
+        "edit",
+        path_arg(&input),
+        "--bytes",
+        "00",
+        "--output",
+        output_arg,
+    ]);
+    assert!(!second.status.success());
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xBC, 0x55]);
+
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output_path).unwrap();
+}
+
+#[test]
+fn edit_expected_bytes_guard_and_dry_run_never_write_files() {
+    let input = fixture(&[0x10, 0x20, 0x30]);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-edit-guard-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let output_arg = output_path.to_str().unwrap();
+
+    let guarded = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "1",
+        "--bytes",
+        "FF",
+        "--expect",
+        "00",
+        "--output",
+        output_arg,
+    ]);
+    assert!(!guarded.status.success());
+    assert!(!output_path.exists());
+    assert_eq!(fs::read(&input).unwrap(), vec![0x10, 0x20, 0x30]);
+
+    let dry_run = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "1",
+        "--bytes",
+        "FF",
+        "--dry-run",
+        "--json",
+    ]);
+    assert!(
+        dry_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dry_run.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&dry_run.stdout).unwrap();
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["verified"], false);
+    assert_eq!(report["after_sha256"], serde_json::Value::Null);
+    assert!(!output_path.exists());
+    assert_eq!(fs::read(&input).unwrap(), vec![0x10, 0x20, 0x30]);
+
+    fs::remove_file(input).unwrap();
+}
