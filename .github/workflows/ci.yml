@@ -42,17 +42,8 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Apply canonical formatting (temporary source-export step)
-        run: cargo fmt --all
-      - name: Export formatter-normalized parser sources
-        uses: actions/upload-artifact@v4
-        with:
-          name: rustfmt-source
-          path: |
-            src/formats/executable.rs
-            src/formats/model.rs
-          if-no-files-found: error
-          retention-days: 1
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run unit and integration tests
         run: cargo test --locked --all-targets
