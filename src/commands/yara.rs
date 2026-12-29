@@ -9,17 +9,20 @@ use std::time::{Duration, Instant};
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RUNTIME: Duration = Duration::from_secs(30);
 
-pub fn run(
-    file: &Path,
-    rules: &Path,
-    engine: &str,
-    json: bool,
-) -> Result<(), Box<dyn Error>> {
+pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Box<dyn Error>> {
     if !file.is_file() {
-        return Err(invalid(format!("scan target is not a regular file: {}", file.display())).into());
+        return Err(invalid(format!(
+            "scan target is not a regular file: {}",
+            file.display()
+        ))
+        .into());
     }
     if !rules.is_file() {
-        return Err(invalid(format!("YARA rules file is not a regular file: {}", rules.display())).into());
+        return Err(invalid(format!(
+            "YARA rules file is not a regular file: {}",
+            rules.display()
+        ))
+        .into());
     }
     if engine.trim().is_empty() {
         return Err(invalid("YARA engine path cannot be empty").into());
@@ -40,7 +43,10 @@ pub fn run(
                 ),
             )
         })?;
-    let stdout = child.stdout.take().ok_or_else(|| invalid("YARA standard output was not piped"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| invalid("YARA standard output was not piped"))?;
     let mut reader = Some(thread::spawn(move || {
         let mut output = Vec::new();
         let result = stdout
@@ -61,13 +67,17 @@ pub fn run(
                     .map_err(|_| invalid("YARA output reader thread panicked"))?,
             );
         }
-        if captured.as_ref().is_some_and(|(_, _, too_large)| *too_large) {
+        if captured
+            .as_ref()
+            .is_some_and(|(_, _, too_large)| *too_large)
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(invalid(format!(
                 "YARA output exceeded the {} MiB output limit",
                 MAX_OUTPUT_BYTES / (1024 * 1024)
-            )).into());
+            ))
+            .into());
         }
         if let Some(status) = child.try_wait()? {
             if captured.is_none() {
@@ -89,7 +99,8 @@ pub fn run(
             return Err(invalid(format!(
                 "YARA scan exceeded the {} second runtime limit",
                 MAX_RUNTIME.as_secs()
-            )).into());
+            ))
+            .into());
         }
         thread::sleep(Duration::from_millis(20));
     };
@@ -101,7 +112,8 @@ pub fn run(
         return Err(invalid(format!(
             "YARA output exceeded the {} MiB output limit",
             MAX_OUTPUT_BYTES / (1024 * 1024)
-        )).into());
+        ))
+        .into());
     }
     let output_text = String::from_utf8_lossy(&output).into_owned();
     let matches = parse_match_lines(&output_text);
@@ -109,7 +121,8 @@ pub fn run(
     if !status.success() && status_code != 1 {
         return Err(invalid(format!(
             "YARA engine exited with status {status_code}; see engine diagnostics above"
-        )).into());
+        ))
+        .into());
     }
 
     if json {
@@ -123,7 +136,10 @@ pub fn run(
                 ("file", JsonValue::string(file.display().to_string())),
                 ("scan_completed", JsonValue::Bool(true)),
                 ("match_count", JsonValue::U64(matches.len() as u64)),
-                ("matches", JsonValue::array(matches.iter().cloned().map(JsonValue::string))),
+                (
+                    "matches",
+                    JsonValue::array(matches.iter().cloned().map(JsonValue::string))
+                ),
                 ("engine_exit_code", JsonValue::I64(status_code as i64)),
                 ("sample_executed", JsonValue::Bool(false)),
                 ("network_activity", JsonValue::Bool(false)),

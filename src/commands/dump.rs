@@ -41,15 +41,29 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 ("rva", JsonValue::U64(u64::from(*rva))),
             ])
         });
-        let threads = summary.thread_ids.iter().take(256).map(|id| JsonValue::U64(u64::from(*id)));
-        let modules = summary.module_names.iter().take(256).map(|name| JsonValue::string(name));
-        let exception = summary.exception.map(|(thread, code, address)| {
-            JsonValue::object([
-                ("thread_id", JsonValue::U64(u64::from(thread))),
-                ("exception_code", JsonValue::string(format!("0x{code:08X}"))),
-                ("exception_address", JsonValue::string(format!("0x{address:X}"))),
-            ])
-        }).unwrap_or(JsonValue::Null);
+        let threads = summary
+            .thread_ids
+            .iter()
+            .take(256)
+            .map(|id| JsonValue::U64(u64::from(*id)));
+        let modules = summary
+            .module_names
+            .iter()
+            .take(256)
+            .map(|name| JsonValue::string(name));
+        let exception = summary
+            .exception
+            .map(|(thread, code, address)| {
+                JsonValue::object([
+                    ("thread_id", JsonValue::U64(u64::from(thread))),
+                    ("exception_code", JsonValue::string(format!("0x{code:08X}"))),
+                    (
+                        "exception_address",
+                        JsonValue::string(format!("0x{address:X}")),
+                    ),
+                ])
+            })
+            .unwrap_or(JsonValue::Null);
         println!(
             "{}",
             JsonValue::object([
@@ -57,17 +71,38 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 ("command", JsonValue::string("dump")),
                 ("file", JsonValue::string(path.display().to_string())),
                 ("file_size_bytes", JsonValue::U64(bytes.len() as u64)),
-                ("architecture", summary.architecture.map(JsonValue::string).unwrap_or(JsonValue::Null)),
-                ("os_version", summary.os_version.map(JsonValue::string).unwrap_or(JsonValue::Null)),
+                (
+                    "architecture",
+                    summary
+                        .architecture
+                        .map(JsonValue::string)
+                        .unwrap_or(JsonValue::Null)
+                ),
+                (
+                    "os_version",
+                    summary
+                        .os_version
+                        .map(JsonValue::string)
+                        .unwrap_or(JsonValue::Null)
+                ),
                 ("stream_count", JsonValue::U64(summary.streams.len() as u64)),
                 ("streams", JsonValue::array(streams)),
-                ("thread_count", JsonValue::U64(summary.thread_ids.len() as u64)),
+                (
+                    "thread_count",
+                    JsonValue::U64(summary.thread_ids.len() as u64)
+                ),
                 ("threads_preview", JsonValue::array(threads)),
-                ("module_count", JsonValue::U64(summary.module_names.len() as u64)),
+                (
+                    "module_count",
+                    JsonValue::U64(summary.module_names.len() as u64)
+                ),
                 ("modules_preview", JsonValue::array(modules)),
                 ("memory_range_count", JsonValue::U64(summary.memory_ranges)),
                 ("exception", exception),
-                ("diagnostics", JsonValue::array(summary.diagnostics.into_iter().map(JsonValue::string))),
+                (
+                    "diagnostics",
+                    JsonValue::array(summary.diagnostics.into_iter().map(JsonValue::string))
+                ),
                 (
                     "execution",
                     JsonValue::object([
@@ -76,13 +111,17 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                         ("network_activity", JsonValue::Bool(false)),
                     ]),
                 ),
-            ]).to_json()
+            ])
+            .to_json()
         );
     } else {
         println!("HexForge - Windows Minidump Inspection");
         println!("File: {}", path.display());
         println!("Size: {} bytes", bytes.len());
-        println!("Architecture: {}", summary.architecture.unwrap_or("not recorded"));
+        println!(
+            "Architecture: {}",
+            summary.architecture.unwrap_or("not recorded")
+        );
         if let Some(version) = summary.os_version {
             println!("OS version: {version}");
         }
@@ -120,9 +159,13 @@ fn parse_minidump(bytes: &[u8]) -> Result<DumpSummary, Box<dyn Error>> {
     let stream_count = u32_at(bytes, 8)? as usize;
     let directory_rva = u32_at(bytes, 12)? as usize;
     if stream_count > MAX_STREAMS {
-        return Err(invalid(format!("minidump stream count exceeds limit {MAX_STREAMS}")));
+        return Err(invalid(format!(
+            "minidump stream count exceeds limit {MAX_STREAMS}"
+        )));
     }
-    let directory_size = stream_count.checked_mul(12).ok_or_else(|| invalid("stream directory size overflows"))?;
+    let directory_size = stream_count
+        .checked_mul(12)
+        .ok_or_else(|| invalid("stream directory size overflows"))?;
     let directory = range(bytes, directory_rva, directory_size, "stream directory")?;
     let mut summary = DumpSummary::default();
 
@@ -153,7 +196,9 @@ fn parse_system_info(
     summary: &mut DumpSummary,
 ) -> Result<(), Box<dyn Error>> {
     if size < 32 {
-        return Err(invalid("minidump system-info stream is shorter than 32 bytes"));
+        return Err(invalid(
+            "minidump system-info stream is shorter than 32 bytes",
+        ));
     }
     let stream = range(bytes, rva, size, "system-info stream")?;
     summary.architecture = Some(match u16_at(stream, 0)? {
@@ -187,10 +232,16 @@ fn parse_thread_list(
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
-        return Err(invalid(format!("minidump thread count exceeds limit {MAX_ITEMS}")));
+        return Err(invalid(format!(
+            "minidump thread count exceeds limit {MAX_ITEMS}"
+        )));
     }
     let required = 4_usize
-        .checked_add(count.checked_mul(48).ok_or_else(|| invalid("thread-list size overflows"))?)
+        .checked_add(
+            count
+                .checked_mul(48)
+                .ok_or_else(|| invalid("thread-list size overflows"))?,
+        )
         .ok_or_else(|| invalid("thread-list range overflows"))?;
     if required > stream.len() {
         return Err(invalid("minidump thread records exceed stream bounds"));
@@ -202,12 +253,22 @@ fn parse_thread_list(
         let stack_size = u32_at(stream, record + 32)?;
         let stack_rva = u32_at(stream, record + 36)?;
         if stack_size > 0 {
-            range(bytes, stack_rva as usize, stack_size as usize, "thread stack memory")?;
+            range(
+                bytes,
+                stack_rva as usize,
+                stack_size as usize,
+                "thread stack memory",
+            )?;
         }
         let context_size = u32_at(stream, record + 40)?;
         let context_rva = u32_at(stream, record + 44)?;
         if context_size > 0 {
-            range(bytes, context_rva as usize, context_size as usize, "thread context")?;
+            range(
+                bytes,
+                context_rva as usize,
+                context_size as usize,
+                "thread context",
+            )?;
         }
     }
     Ok(())
@@ -225,10 +286,16 @@ fn parse_module_list(
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
-        return Err(invalid(format!("minidump module count exceeds limit {MAX_ITEMS}")));
+        return Err(invalid(format!(
+            "minidump module count exceeds limit {MAX_ITEMS}"
+        )));
     }
     let required = 4_usize
-        .checked_add(count.checked_mul(108).ok_or_else(|| invalid("module-list size overflows"))?)
+        .checked_add(
+            count
+                .checked_mul(108)
+                .ok_or_else(|| invalid("module-list size overflows"))?,
+        )
         .ok_or_else(|| invalid("module-list range overflows"))?;
     if required > stream.len() {
         return Err(invalid("minidump module records exceed stream bounds"));
@@ -241,7 +308,9 @@ fn parse_module_list(
         }
         match minidump_string(bytes, name_rva) {
             Ok(name) => summary.module_names.push(name),
-            Err(error) => summary.diagnostics.push(format!("module {index} name: {error}")),
+            Err(error) => summary
+                .diagnostics
+                .push(format!("module {index} name: {error}")),
         }
     }
     Ok(())
@@ -259,10 +328,16 @@ fn parse_memory_list(
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
-        return Err(invalid(format!("minidump memory range count exceeds limit {MAX_ITEMS}")));
+        return Err(invalid(format!(
+            "minidump memory range count exceeds limit {MAX_ITEMS}"
+        )));
     }
     let required = 4_usize
-        .checked_add(count.checked_mul(16).ok_or_else(|| invalid("memory-list size overflows"))?)
+        .checked_add(
+            count
+                .checked_mul(16)
+                .ok_or_else(|| invalid("memory-list size overflows"))?,
+        )
         .ok_or_else(|| invalid("memory-list range overflows"))?;
     if required > stream.len() {
         return Err(invalid("minidump memory descriptors exceed stream bounds"));
@@ -291,15 +366,24 @@ fn parse_memory64_list(
     }
     let count = u64_at(stream, 0)?;
     let base_rva = u64_at(stream, 8)?;
-    let count = usize::try_from(count).map_err(|_| invalid("memory64 range count does not fit this platform"))?;
+    let count = usize::try_from(count)
+        .map_err(|_| invalid("memory64 range count does not fit this platform"))?;
     if count > MAX_ITEMS {
-        return Err(invalid(format!("minidump memory64 range count exceeds limit {MAX_ITEMS}")));
+        return Err(invalid(format!(
+            "minidump memory64 range count exceeds limit {MAX_ITEMS}"
+        )));
     }
     let required = 16_usize
-        .checked_add(count.checked_mul(16).ok_or_else(|| invalid("memory64 descriptor size overflows"))?)
+        .checked_add(
+            count
+                .checked_mul(16)
+                .ok_or_else(|| invalid("memory64 descriptor size overflows"))?,
+        )
         .ok_or_else(|| invalid("memory64 descriptor range overflows"))?;
     if required > stream.len() {
-        return Err(invalid("minidump memory64 descriptors exceed stream bounds"));
+        return Err(invalid(
+            "minidump memory64 descriptors exceed stream bounds",
+        ));
     }
     let mut payload_size = 0_u64;
     for index in 0..count {
@@ -308,8 +392,10 @@ fn parse_memory64_list(
             .checked_add(u64_at(stream, record + 8)?)
             .ok_or_else(|| invalid("memory64 payload size overflows"))?;
     }
-    let payload_start = usize::try_from(base_rva).map_err(|_| invalid("memory64 base RVA does not fit this platform"))?;
-    let payload_size = usize::try_from(payload_size).map_err(|_| invalid("memory64 payload does not fit this platform"))?;
+    let payload_start = usize::try_from(base_rva)
+        .map_err(|_| invalid("memory64 base RVA does not fit this platform"))?;
+    let payload_size = usize::try_from(payload_size)
+        .map_err(|_| invalid("memory64 payload does not fit this platform"))?;
     range(bytes, payload_start, payload_size, "memory64 payload")?;
     summary.memory_ranges = summary.memory_ranges.saturating_add(count as u64);
     Ok(())
@@ -322,7 +408,9 @@ fn parse_exception_stream(
     summary: &mut DumpSummary,
 ) -> Result<(), Box<dyn Error>> {
     if size < 168 {
-        summary.diagnostics.push("exception stream is shorter than the standard MINIDUMP_EXCEPTION_STREAM".to_string());
+        summary.diagnostics.push(
+            "exception stream is shorter than the standard MINIDUMP_EXCEPTION_STREAM".to_string(),
+        );
         return Ok(());
     }
     let stream = range(bytes, rva, size, "exception stream")?;
@@ -341,17 +429,29 @@ fn parse_exception_stream(
 fn minidump_string(bytes: &[u8], rva: usize) -> Result<String, Box<dyn Error>> {
     let byte_length = u32_at(bytes, rva)? as usize;
     if byte_length > MAX_NAME_BYTES || byte_length % 2 != 0 {
-        return Err(invalid("minidump UTF-16 string length is invalid or exceeds limit"));
+        return Err(invalid(
+            "minidump UTF-16 string length is invalid or exceeds limit",
+        ));
     }
-    let start = rva.checked_add(4).ok_or_else(|| invalid("minidump string offset overflows"))?;
+    let start = rva
+        .checked_add(4)
+        .ok_or_else(|| invalid("minidump string offset overflows"))?;
     let encoded = range(bytes, start, byte_length, "minidump string")?;
-    let units = encoded.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
-    Ok(char::decode_utf16(units).map(|result| result.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
+    let units = encoded
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    Ok(char::decode_utf16(units)
+        .map(|result| result.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect())
 }
 
 fn range(bytes: &[u8], offset: usize, length: usize, label: &str) -> Result<&[u8], Box<dyn Error>> {
-    let end = offset.checked_add(length).ok_or_else(|| invalid(format!("{label} range overflows")))?;
-    bytes.get(offset..end).ok_or_else(|| invalid(format!("{label} exceeds file bounds")).into())
+    let end = offset
+        .checked_add(length)
+        .ok_or_else(|| invalid(format!("{label} range overflows")))?;
+    bytes
+        .get(offset..end)
+        .ok_or_else(|| invalid(format!("{label} exceeds file bounds")).into())
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> Result<u16, Box<dyn Error>> {
@@ -366,7 +466,9 @@ fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, Box<dyn Error>> {
 
 fn u64_at(bytes: &[u8], offset: usize) -> Result<u64, Box<dyn Error>> {
     let value = range(bytes, offset, 8, "u64 field")?;
-    Ok(u64::from_le_bytes(value.try_into().expect("checked eight-byte range")))
+    Ok(u64::from_le_bytes(
+        value.try_into().expect("checked eight-byte range"),
+    ))
 }
 
 fn stream_name(kind: u32) -> &'static str {

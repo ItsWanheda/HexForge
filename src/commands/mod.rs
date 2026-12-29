@@ -1,9 +1,9 @@
 pub(crate) mod analysis;
 mod archive;
 mod checksum;
-mod dump;
 mod compare;
 mod disasm;
+mod dump;
 mod edit;
 mod endian;
 mod export;
@@ -15,10 +15,10 @@ mod patterns;
 mod search;
 mod similarity;
 mod strings;
-mod trace;
-mod yara;
 mod structure;
 mod surface;
+mod trace;
+mod yara;
 
 use crate::cli::{Commands, ExportFormat};
 use std::error::Error;
@@ -168,7 +168,11 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
         Commands::Archive { file } => archive::run(&file, json),
         Commands::Trace { file } => trace::run(&file, json),
         Commands::Dump { file } => dump::run(&file, json),
-        Commands::Yara { file, rules, engine } => yara::run(&file, &rules, &engine, json),
+        Commands::Yara {
+            file,
+            rules,
+            engine,
+        } => yara::run(&file, &rules, &engine, json),
         Commands::Disasm {
             file,
             arch,

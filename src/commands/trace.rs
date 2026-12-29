@@ -44,7 +44,9 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         Err(_) => parse_json_lines(&input)?,
     };
     if values.len() > MAX_EVENTS {
-        return Err(invalid(format!("trace exceeds the {MAX_EVENTS} event limit")));
+        return Err(invalid(format!(
+            "trace exceeds the {MAX_EVENTS} event limit"
+        )));
     }
 
     let mut events = Vec::with_capacity(values.len());
@@ -80,16 +82,19 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                     .find_map(|key| args.get(*key))
             })
             .map(value_to_string);
-        events.push((index, TraceEvent {
-            name,
-            category,
-            phase,
-            timestamp,
-            duration,
-            process,
-            thread,
-            address,
-        }));
+        events.push((
+            index,
+            TraceEvent {
+                name,
+                category,
+                phase,
+                timestamp,
+                duration,
+                process,
+                thread,
+                address,
+            },
+        ));
     }
 
     let mut categories = BTreeMap::<String, u64>::new();
@@ -119,24 +124,56 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
             first_timestamp = Some(first_timestamp.map_or(timestamp, |value| value.min(timestamp)));
             last_timestamp = Some(last_timestamp.map_or(timestamp, |value| value.max(timestamp)));
         }
-        if let Some(duration) = event.duration.filter(|duration| duration.is_finite() && *duration >= 0.0) {
+        if let Some(duration) = event
+            .duration
+            .filter(|duration| duration.is_finite() && *duration >= 0.0)
+        {
             total_duration += duration;
         }
     }
 
-    let preview = events.iter().take(MAX_PREVIEW_EVENTS).map(|(index, event)| {
-        JsonValue::object([
-            ("index", JsonValue::U64(*index as u64)),
-            ("name", JsonValue::string(&event.name)),
-            ("category", JsonValue::string(&event.category)),
-            ("phase", JsonValue::string(&event.phase)),
-            ("timestamp_us", event.timestamp.map(JsonValue::F64).unwrap_or(JsonValue::Null)),
-            ("duration_us", event.duration.map(JsonValue::F64).unwrap_or(JsonValue::Null)),
-            ("pid", event.process.map(JsonValue::I64).unwrap_or(JsonValue::Null)),
-            ("tid", event.thread.map(JsonValue::I64).unwrap_or(JsonValue::Null)),
-            ("address", event.address.clone().map(JsonValue::string).unwrap_or(JsonValue::Null)),
-        ])
-    }).collect::<Vec<_>>();
+    let preview = events
+        .iter()
+        .take(MAX_PREVIEW_EVENTS)
+        .map(|(index, event)| {
+            JsonValue::object([
+                ("index", JsonValue::U64(*index as u64)),
+                ("name", JsonValue::string(&event.name)),
+                ("category", JsonValue::string(&event.category)),
+                ("phase", JsonValue::string(&event.phase)),
+                (
+                    "timestamp_us",
+                    event
+                        .timestamp
+                        .map(JsonValue::F64)
+                        .unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "duration_us",
+                    event
+                        .duration
+                        .map(JsonValue::F64)
+                        .unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "pid",
+                    event.process.map(JsonValue::I64).unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "tid",
+                    event.thread.map(JsonValue::I64).unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "address",
+                    event
+                        .address
+                        .clone()
+                        .map(JsonValue::string)
+                        .unwrap_or(JsonValue::Null),
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
 
     if json {
         println!(
@@ -165,8 +202,16 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         println!("File: {}", path.display());
         println!("Events: {}", events.len());
         println!("Unique names: {}", names.len());
-        println!("Processes: {} | Threads: {} | Address values: {}", process_ids.len(), thread_pairs.len(), addresses.len());
-        println!("Timestamp range: {:?} .. {:?}", first_timestamp, last_timestamp);
+        println!(
+            "Processes: {} | Threads: {} | Address values: {}",
+            process_ids.len(),
+            thread_pairs.len(),
+            addresses.len()
+        );
+        println!(
+            "Timestamp range: {:?} .. {:?}",
+            first_timestamp, last_timestamp
+        );
         println!("Summed event durations: {:.3} us", total_duration);
         println!("Categories:");
         for (name, count) in categories {
@@ -180,10 +225,17 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         for (_, event) in events.iter().take(MAX_PREVIEW_EVENTS) {
             println!(
                 "  ts={:?} pid={:?} tid={:?} [{}] {} {}",
-                event.timestamp, event.process, event.thread, event.phase, event.category, event.name
+                event.timestamp,
+                event.process,
+                event.thread,
+                event.phase,
+                event.category,
+                event.name
             );
         }
-        println!("Trace data is user-supplied event evidence; it does not prove execution provenance.");
+        println!(
+            "Trace data is user-supplied event evidence; it does not prove execution provenance."
+        );
     }
     Ok(())
 }
@@ -195,26 +247,42 @@ fn parse_json_lines(input: &str) -> Result<Vec<Value>, Box<dyn Error>> {
             continue;
         }
         events.push(serde_json::from_str(line).map_err(|error| {
-            invalid(format!("trace JSONL line {} is invalid: {error}", line_number + 1))
+            invalid(format!(
+                "trace JSONL line {} is invalid: {error}",
+                line_number + 1
+            ))
         })?);
         if events.len() > MAX_EVENTS {
-            return Err(invalid(format!("trace exceeds the {MAX_EVENTS} event limit")));
+            return Err(invalid(format!(
+                "trace exceeds the {MAX_EVENTS} event limit"
+            )));
         }
     }
     Ok(events)
 }
 
 fn number_field(value: Option<&Value>) -> Option<f64> {
-    value.and_then(|value| value.as_f64().or_else(|| value.as_i64().map(|number| number as f64)))
+    value
+        .and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_i64().map(|number| number as f64))
+        })
         .filter(|number| number.is_finite())
 }
 
 fn value_to_string(value: &Value) -> String {
-    value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
+    value
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| value.to_string())
 }
 
 fn map_json(map: BTreeMap<String, u64>) -> JsonValue {
-    JsonValue::object(map.into_iter().map(|(key, value)| (key, JsonValue::U64(value))))
+    JsonValue::object(
+        map.into_iter()
+            .map(|(key, value)| (key, JsonValue::U64(value))),
+    )
 }
 
 fn invalid(message: impl Into<String>) -> std::io::Error {
@@ -228,7 +296,9 @@ mod tests {
 
     #[test]
     fn parses_trace_jsonl_events_and_numeric_timestamps() {
-        let events = parse_json_lines("{\"name\":\"open\",\"ts\":12}\n{\"name\":\"read\",\"ts\":17}\n").unwrap();
+        let events =
+            parse_json_lines("{\"name\":\"open\",\"ts\":12}\n{\"name\":\"read\",\"ts\":17}\n")
+                .unwrap();
         assert_eq!(events.len(), 2);
         assert_eq!(number_field(events[0].get("ts")), Some(12.0));
     }

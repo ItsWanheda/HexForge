@@ -89,7 +89,9 @@ pub fn run(original: &Path, modified: &Path, json: bool) -> Result<(), Box<dyn E
         if let Some(structure) = components.structure {
             println!("Structure feature Jaccard: {structure:.2}%");
         } else {
-            println!("Structure feature Jaccard: unavailable (no common supported structure reader)");
+            println!(
+                "Structure feature Jaccard: unavailable (no common supported structure reader)"
+            );
         }
         println!("Overall similarity: {:.2}%", components.overall);
         println!("Similarity is a triage metric, not proof of common authorship or behavior.");
@@ -102,7 +104,9 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
     let size = file.metadata()?.len();
     let stride = (size / MAX_SHINGLES as u64).max(1);
     let mut histogram = [0_u64; 256];
-    let capacity = usize::try_from(size).unwrap_or(MAX_SHINGLES).min(MAX_SHINGLES);
+    let capacity = usize::try_from(size)
+        .unwrap_or(MAX_SHINGLES)
+        .min(MAX_SHINGLES);
     let mut shingles = HashSet::with_capacity(capacity);
     let mut hash = Sha256::new();
     let mut buffer = vec![0_u8; CHUNK_SIZE];
@@ -152,10 +156,7 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
                         })
                         .filter(|token| token.len() >= 2)
                         .map(|token| {
-                            format!(
-                                "value:{format}:{field}:{}",
-                                token.to_ascii_lowercase()
-                            )
+                            format!("value:{format}:{field}:{}", token.to_ascii_lowercase())
                         })
                         .collect::<Vec<_>>();
                     std::iter::once(prefix).chain(value_features)
@@ -208,8 +209,16 @@ fn cosine_similarity(left: &[u64; 256], right: &[u64; 256]) -> f64 {
         .zip(right)
         .map(|(left, right)| *left as f64 * *right as f64)
         .sum::<f64>();
-    let left_norm = left.iter().map(|value| (*value as f64).powi(2)).sum::<f64>().sqrt();
-    let right_norm = right.iter().map(|value| (*value as f64).powi(2)).sum::<f64>().sqrt();
+    let left_norm = left
+        .iter()
+        .map(|value| (*value as f64).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let right_norm = right
+        .iter()
+        .map(|value| (*value as f64).powi(2))
+        .sum::<f64>()
+        .sqrt();
     if left_norm == 0.0 && right_norm == 0.0 {
         1.0
     } else if left_norm == 0.0 || right_norm == 0.0 {
@@ -225,7 +234,11 @@ fn jaccard<T: Eq + std::hash::Hash>(left: &HashSet<T>, right: &HashSet<T>) -> f6
     }
     let intersection = left.intersection(right).count() as f64;
     let union = left.union(right).count() as f64;
-    if union == 0.0 { 1.0 } else { intersection / union }
+    if union == 0.0 {
+        1.0
+    } else {
+        intersection / union
+    }
 }
 
 #[cfg(test)]

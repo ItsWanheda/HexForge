@@ -61,7 +61,10 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 ("crc_status", JsonValue::string(entry.crc_status)),
                 (
                     "detected_format",
-                    entry.detected_format.map(JsonValue::string).unwrap_or(JsonValue::Null),
+                    entry
+                        .detected_format
+                        .map(JsonValue::string)
+                        .unwrap_or(JsonValue::Null),
                 ),
                 ("nested_archive", JsonValue::Bool(entry.nested_archive)),
                 ("path_is_safe", JsonValue::Bool(entry.path_is_safe)),
@@ -75,16 +78,25 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 ("file", JsonValue::string(path.display().to_string())),
                 ("archive_count", JsonValue::U64(state.archive_count as u64)),
                 ("entry_count", JsonValue::U64(state.entries.len() as u64)),
-                ("declared_uncompressed_bytes", JsonValue::U64(state.total_declared_bytes)),
+                (
+                    "declared_uncompressed_bytes",
+                    JsonValue::U64(state.total_declared_bytes)
+                ),
                 ("entries", JsonValue::array(entries)),
-                ("diagnostics", JsonValue::array(state.diagnostics.iter().cloned().map(JsonValue::string))),
+                (
+                    "diagnostics",
+                    JsonValue::array(state.diagnostics.iter().cloned().map(JsonValue::string))
+                ),
                 (
                     "limits",
                     JsonValue::object([
                         ("max_depth", JsonValue::U64(MAX_DEPTH as u64)),
                         ("max_entries", JsonValue::U64(MAX_ENTRIES as u64)),
                         ("max_entry_bytes", JsonValue::U64(MAX_ENTRY_BYTES)),
-                        ("max_total_declared_bytes", JsonValue::U64(MAX_TOTAL_DECLARED_BYTES)),
+                        (
+                            "max_total_declared_bytes",
+                            JsonValue::U64(MAX_TOTAL_DECLARED_BYTES)
+                        ),
                     ]),
                 ),
                 (
@@ -103,7 +115,10 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         println!("File: {}", path.display());
         println!("Archives visited: {}", state.archive_count);
         println!("Entries inspected: {}", state.entries.len());
-        println!("Declared uncompressed bytes: {}", state.total_declared_bytes);
+        println!(
+            "Declared uncompressed bytes: {}",
+            state.total_declared_bytes
+        );
         for entry in &state.entries {
             println!(
                 "{}{} | {} | {} -> {} bytes | CRC {}",
@@ -118,7 +133,10 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 println!("{}detected: {format}", "  ".repeat(entry.depth + 1));
             }
             if !entry.path_is_safe {
-                println!("{}unsafe archive path (not extracted)", "  ".repeat(entry.depth + 1));
+                println!(
+                    "{}unsafe archive path (not extracted)",
+                    "  ".repeat(entry.depth + 1)
+                );
             }
         }
         for diagnostic in &state.diagnostics {
@@ -161,7 +179,9 @@ fn scan_zip(
             .get(cursor..cursor + 46)
             .ok_or_else(|| invalid("ZIP central-directory entry is truncated"))?;
         if header.get(..4) != Some(CENTRAL_SIGNATURE) {
-            return Err(invalid("ZIP central-directory entry has an invalid signature"));
+            return Err(invalid(
+                "ZIP central-directory entry has an invalid signature",
+            ));
         }
         let flags = u16_at(header, 8)?;
         let method = u16_at(header, 10)?;
@@ -180,7 +200,9 @@ fn scan_zip(
             || uncompressed_size == u32::MAX as u64
             || local_offset == u32::MAX as u64
         {
-            state.diagnostics.push("ZIP64 entry metadata encountered; entry content not followed".to_string());
+            state
+                .diagnostics
+                .push("ZIP64 entry metadata encountered; entry content not followed".to_string());
         }
         let record_size = 46_usize
             .checked_add(name_length)
@@ -243,7 +265,9 @@ fn scan_zip(
                     state.archive_count += 1;
                 }
             } else if flags & 1 != 0 {
-                state.diagnostics.push(format!("encrypted ZIP member not inspected: {full_path}"));
+                state
+                    .diagnostics
+                    .push(format!("encrypted ZIP member not inspected: {full_path}"));
             } else if method != 0 {
                 state.diagnostics.push(format!(
                     "compression method {} is not decompressed; metadata only: {full_path}",
@@ -262,7 +286,9 @@ fn scan_zip(
             .ok_or_else(|| invalid("ZIP central-directory cursor overflows"))?;
     }
     if cursor > central_end {
-        return Err(invalid("ZIP central-directory entries exceed declared directory size"));
+        return Err(invalid(
+            "ZIP central-directory entries exceed declared directory size",
+        ));
     }
     Ok(())
 }
@@ -292,13 +318,16 @@ fn locate_central_directory(bytes: &[u8]) -> Result<(usize, usize, usize), Box<d
     if disk != 0 || central_disk != 0 || entries_on_disk != entries_total {
         return Err(invalid("multi-disk ZIP archives are not supported"));
     }
-    if entries_total == u16::MAX
-        || central_size == u32::MAX
-        || central_offset == u32::MAX
-    {
-        return Err(invalid("ZIP64 archives are not supported by this bounded reader"));
+    if entries_total == u16::MAX || central_size == u32::MAX || central_offset == u32::MAX {
+        return Err(invalid(
+            "ZIP64 archives are not supported by this bounded reader",
+        ));
     }
-    Ok((central_offset as usize, central_size as usize, entries_total as usize))
+    Ok((
+        central_offset as usize,
+        central_size as usize,
+        entries_total as usize,
+    ))
 }
 
 fn stored_entry_payload<'a>(
@@ -337,11 +366,9 @@ fn stored_entry_payload<'a>(
     let payload_end = payload_start
         .checked_add(payload_size)
         .ok_or_else(|| invalid("ZIP local payload range overflows"))?;
-    Ok(Some(
-        bytes
-            .get(payload_start..payload_end)
-            .ok_or_else(|| invalid("ZIP local payload exceeds file bounds"))?,
-    ))
+    Ok(Some(bytes.get(payload_start..payload_end).ok_or_else(
+        || invalid("ZIP local payload exceeds file bounds"),
+    )?))
 }
 
 fn safe_archive_name(name: &str) -> bool {
@@ -472,7 +499,10 @@ mod tests {
         scan_zip(&zip, "", 0, &mut state).unwrap();
         assert_eq!(state.entries.len(), 1);
         assert_eq!(state.entries[0].crc_status, "verified");
-        assert_eq!(state.entries[0].detected_format, Some("PE/DOS executable candidate"));
+        assert_eq!(
+            state.entries[0].detected_format,
+            Some("PE/DOS executable candidate")
+        );
         assert!(!state.entries[0].path_is_safe);
     }
 
@@ -485,7 +515,10 @@ mod tests {
         assert_eq!(state.archive_count, 1);
         assert_eq!(state.entries.len(), 2);
         assert!(state.entries.iter().any(|entry| entry.depth == 1));
-        assert!(state.entries.iter().any(|entry| entry.detected_format == Some("ELF")));
+        assert!(state
+            .entries
+            .iter()
+            .any(|entry| entry.detected_format == Some("ELF")));
     }
 
     #[test]

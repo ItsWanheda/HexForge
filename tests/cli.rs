@@ -19,7 +19,6 @@ fn run(args: &[&str]) -> Output {
         .expect("run HexForge")
 }
 
-
 fn stored_zip_entry(name: &str, data: &[u8]) -> Vec<u8> {
     let name = name.as_bytes();
     let crc = crc32fast::hash(data);
@@ -299,7 +298,10 @@ fn recursively_inspects_zip_members_without_extracting_them() {
     assert_eq!(report["command"], "archive");
     assert_eq!(report["entry_count"], 1);
     assert_eq!(report["entries"][0]["crc_status"], "verified");
-    assert_eq!(report["entries"][0]["detected_format"], "PE/DOS executable candidate");
+    assert_eq!(
+        report["entries"][0]["detected_format"],
+        "PE/DOS executable candidate"
+    );
     assert_eq!(report["entries"][0]["path_is_safe"], false);
     assert_eq!(report["execution"]["files_extracted"], false);
     fs::remove_file(archive).unwrap();
