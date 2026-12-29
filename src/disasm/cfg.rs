@@ -426,6 +426,7 @@ fn build_function(
         known_function_starts,
         image_architecture,
     } = context;
+    let current_architecture = seed.architecture.unwrap_or(*image_architecture);
     let mut result = FunctionBuild::default();
     let declared_end = seed
         .declared_size
@@ -516,7 +517,6 @@ fn build_function(
         match instruction.flow {
             FlowKind::Call => {
                 if let Some(raw_target) = instruction.target {
-                    let current_architecture = seed.architecture.unwrap_or(image_architecture);
                     let symbol = symbols.iter().find(|symbol| {
                         symbol.address == raw_target
                             || symbol.address
@@ -605,7 +605,7 @@ fn build_function(
                 if let Some(raw_target) = instruction.target {
                     let target = normalize_code_target(
                         raw_target,
-                        seed.architecture.unwrap_or(image_architecture),
+                        current_architecture,
                     );
                     instruction.target = Some(target);
                     result.cross_references.push(CrossReference {
@@ -648,7 +648,7 @@ fn build_function(
                 if let Some(raw_target) = instruction.target {
                     let target = normalize_code_target(
                         raw_target,
-                        seed.architecture.unwrap_or(image_architecture),
+                        current_architecture,
                     );
                     instruction.target = Some(target);
                     let is_tail_call =
