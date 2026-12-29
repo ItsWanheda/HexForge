@@ -1464,10 +1464,53 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         u64::from(u32_at(&header, 32, little).unwrap_or(0))
     };
     let phentsize = usize::from(u16_at(&header, if is_64 { 54 } else { 42 }, little).unwrap_or(0));
-    let phnum = usize::from(u16_at(&header, if is_64 { 56 } else { 44 }, little).unwrap_or(0));
+    let raw_phnum = u16_at(&header, if is_64 { 56 } else { 44 }, little).unwrap_or(0);
+    let mut phnum = usize::from(raw_phnum);
     let shentsize = usize::from(u16_at(&header, if is_64 { 58 } else { 46 }, little).unwrap_or(0));
-    let shnum = usize::from(u16_at(&header, if is_64 { 60 } else { 48 }, little).unwrap_or(0));
-    let shstrndx = usize::from(u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0));
+    let raw_shnum = u16_at(&header, if is_64 { 60 } else { 48 }, little).unwrap_or(0);
+    let mut shnum = usize::from(raw_shnum);
+    let raw_shstrndx = u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0);
+    let mut shstrndx = usize::from(raw_shstrndx);
+    let mut extended_numbering_errors = Vec::new();
+    let needs_section_zero = raw_phnum == 0xFFFF
+        || (raw_shnum == 0 && shoff != 0)
+        || raw_shstrndx == 0xFFFF;
+    if needs_section_zero {
+        let minimum_section_size = if is_64 { 64 } else { 40 };
+        if shoff == 0 || shentsize < minimum_section_size {
+            extended_numbering_errors.push(
+                "ELF extended numbering requires a valid section header zero".to_string(),
+            );
+        } else if let Some(section_zero) = read_at(file, file_size, shoff, minimum_section_size)? {
+            if raw_shnum == 0 && shoff != 0 {
+                let extended_count = if is_64 {
+                    u64_at(&section_zero, 32, little).unwrap_or(0)
+                } else {
+                    u64::from(u32_at(&section_zero, 20, little).unwrap_or(0))
+                };
+                match usize::try_from(extended_count) {
+                    Ok(value) => shnum = value,
+                    Err(_) => extended_numbering_errors.push(
+                        "ELF extended section count does not fit this platform".to_string(),
+                    ),
+                }
+            }
+            if raw_phnum == 0xFFFF {
+                phnum = u32_at(&section_zero, if is_64 { 44 } else { 28 }, little)
+                    .unwrap_or(u32::MAX) as usize;
+            }
+            if raw_shstrndx == 0xFFFF {
+                shstrndx = u32_at(&section_zero, if is_64 { 40 } else { 24 }, little)
+                    .unwrap_or(u32::MAX) as usize;
+            }
+        } else {
+            extended_numbering_errors.push(
+                "ELF section header zero is outside file bounds".to_string(),
+            );
+        }
+    }
+    let declared_header_size =
+        usize::from(u16_at(&header, if is_64 { 52 } else { 40 }, little).unwrap_or(0));
 
     fields.push((
         "class",
@@ -1494,6 +1537,13 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         format!("{} ({})", hex(u64::from(machine)), elf_machine(machine)),
     ));
     fields.push(("entry point", hex(entry)));
+    fields.push(("ELF header size", format!("{declared_header_size} bytes")));
+    fields.push(("ELF ABI version", ident[7].to_string()));
+    if declared_header_size != header_size {
+        extended_numbering_errors.push(format!(
+            "ELF header declares size {declared_header_size}, expected {header_size}"
+        ));
+    }
     fields.push((
         "program headers",
         format!("{} entries at {}", phnum, hex(phoff)),
@@ -2064,7 +2114,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         },
     ));
 
-    let mut validation = Vec::new();
+    let mut validation = extended_numbering_errors;
     for segment in &segments {
         if segment
             .1
