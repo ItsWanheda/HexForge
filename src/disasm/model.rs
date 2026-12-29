@@ -222,6 +222,7 @@ pub struct Function {
     pub address: u64,
     pub name: String,
     pub source: String,
+    pub architecture: DisasmArchitecture,
     pub declared_size: Option<u64>,
     pub blocks: Vec<BasicBlock>,
 }
@@ -239,6 +240,7 @@ impl Function {
             ("address", JsonValue::U64(self.address)),
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
+            ("architecture", JsonValue::string(self.architecture.label())),
             (
                 "declared_size",
                 self.declared_size
@@ -299,6 +301,7 @@ pub struct FunctionSymbol {
     pub address: u64,
     pub name: String,
     pub size: Option<u64>,
+    pub architecture: Option<DisasmArchitecture>,
 }
 
 #[derive(Clone, Debug)]
@@ -308,6 +311,7 @@ pub struct ExecutableImage {
     pub architecture: DisasmArchitecture,
     pub endianness: Endianness,
     pub entrypoint: Option<u64>,
+    pub entrypoint_architecture: Option<DisasmArchitecture>,
     pub regions: Vec<CodeRegion>,
     pub symbols: Vec<FunctionSymbol>,
     pub warnings: Vec<String>,
