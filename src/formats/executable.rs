@@ -342,8 +342,6 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         },
     ));
 
-
-
     let advertised_directories =
         u32_at(&optional, directory_count_offset, true).unwrap_or(0) as usize;
     let available_directories = optional.len().saturating_sub(directory_offset) / 8;

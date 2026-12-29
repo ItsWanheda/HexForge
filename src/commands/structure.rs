@@ -16,7 +16,10 @@ fn diagnostic_json(format: &str, diagnostic: &Diagnostic) -> JsonValue {
     JsonValue::object([
         ("format", JsonValue::string(format)),
         ("code", JsonValue::string(diagnostic.code)),
-        ("severity", JsonValue::string(severity_label(diagnostic.severity))),
+        (
+            "severity",
+            JsonValue::string(severity_label(diagnostic.severity)),
+        ),
         (
             "file_offset",
             diagnostic
