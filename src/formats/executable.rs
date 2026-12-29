@@ -1296,7 +1296,7 @@ fn pe_tls_report<R: Read + Seek>(
                 break;
             }
             callbacks.push(hex(callback_va));
-            offset = match offset.checked_add(width as u64) {
+            offset = match offset.checked_add(width) {
                 Some(value) => value,
                 None => {
                     errors.push("TLS callback array offset overflow".to_string());
