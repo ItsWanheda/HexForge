@@ -1,8 +1,8 @@
 use crate::output::JsonValue;
 use std::error::Error;
-use std::io::{Read, Stdio};
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio as ProcessStdio};
+use std::process::{Command, Stdio, Stdio as ProcessStdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
