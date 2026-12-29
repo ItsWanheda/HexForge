@@ -10,6 +10,7 @@ use std::path::Path;
 const CHUNK_SIZE: usize = 64 * 1024;
 const SHINGLE_WIDTH: usize = 4;
 const MAX_SHINGLES: usize = 200_000;
+const MAX_STRUCTURE_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug)]
 struct Fingerprint {
@@ -140,9 +141,10 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
         }
     }
 
-    let structure = formats::inspect(path)?
-        .into_iter()
-        .flat_map(|report| {
+    let structure = if size <= MAX_STRUCTURE_INPUT_BYTES {
+        formats::inspect(path)?
+            .into_iter()
+            .flat_map(|report| {
             let format = report.format.to_ascii_lowercase();
             std::iter::once(format!("format:{format}")).chain(report.fields.into_iter().flat_map(
                 move |(name, value)| {
@@ -162,8 +164,11 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
                     std::iter::once(prefix).chain(value_features)
                 },
             ))
-        })
-        .collect();
+            })
+            .collect()
+    } else {
+        HashSet::new()
+    };
 
     Ok(Fingerprint {
         size,
