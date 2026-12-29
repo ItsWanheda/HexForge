@@ -6,6 +6,7 @@ mod disasm;
 mod debug;
 mod dump;
 mod edit;
+mod emulate;
 mod endian;
 mod export;
 mod histogram;
@@ -188,6 +189,12 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             timeout_seconds,
             json,
         ),
+        Commands::Emulate {
+            file,
+            sysroot,
+            execute,
+            timeout_seconds,
+        } => emulate::run(&file, sysroot.as_deref(), execute, timeout_seconds, json),
         Commands::Disasm {
             file,
             arch,
