@@ -1964,8 +1964,10 @@ mod tests {
         assert!(project
             .add_comment(Some(1), Some(2), "ambiguous location")
             .is_err());
-        let mut options = ProjectOptions::default();
-        options.max_instructions = 0;
+        let options = ProjectOptions {
+            max_instructions: 0,
+            ..ProjectOptions::default()
+        };
         assert!(project.set_options(options).is_err());
     }
 
