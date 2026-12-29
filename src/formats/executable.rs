@@ -4517,8 +4517,7 @@ mod tests {
         // PE32+ optional header and all 16 data-directory slots.
         let optional = 0x98;
         bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
-        bytes[optional + 24..optional + 32]
-            .copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 24..optional + 32].copy_from_slice(&0x140000000_u64.to_le_bytes());
         bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
         bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[optional + 56..optional + 60].copy_from_slice(&0x1000_u32.to_le_bytes());
@@ -4548,13 +4547,11 @@ mod tests {
 
         // DanS + XOR-encoded padding, one product/build pair, Rich marker and key.
         let rich_key = 0x12345678_u32;
-        bytes[0x44..0x48]
-            .copy_from_slice(&(0x536E6144_u32 ^ rich_key).to_le_bytes());
+        bytes[0x44..0x48].copy_from_slice(&(0x536E6144_u32 ^ rich_key).to_le_bytes());
         for at in [0x48_usize, 0x4C, 0x50] {
             bytes[at..at + 4].copy_from_slice(&rich_key.to_le_bytes());
         }
-        bytes[0x54..0x58]
-            .copy_from_slice(&(0x00010002_u32 ^ rich_key).to_le_bytes());
+        bytes[0x54..0x58].copy_from_slice(&(0x00010002_u32 ^ rich_key).to_le_bytes());
         bytes[0x58..0x5C].copy_from_slice(&(3_u32 ^ rich_key).to_le_bytes());
         bytes[0x5C..0x60].copy_from_slice(b"Rich");
         bytes[0x60..0x64].copy_from_slice(&rich_key.to_le_bytes());
