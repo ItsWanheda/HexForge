@@ -17,17 +17,28 @@ struct EditPlan {
     payload_length: usize,
 }
 
-pub fn run(
-    input_path: &Path,
-    offset: Option<u64>,
-    bytes: Option<&str>,
-    bits: Option<&str>,
-    bit_offset: Option<u64>,
-    expected: Option<&str>,
-    output_path: Option<&Path>,
-    dry_run: bool,
-    json: bool,
-) -> Result<(), Box<dyn Error>> {
+pub struct EditOptions<'a> {
+    pub offset: Option<u64>,
+    pub bytes: Option<&'a str>,
+    pub bits: Option<&'a str>,
+    pub bit_offset: Option<u64>,
+    pub expected: Option<&'a str>,
+    pub output_path: Option<&'a Path>,
+    pub dry_run: bool,
+    pub json: bool,
+}
+
+pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Error>> {
+    let EditOptions {
+        offset,
+        bytes,
+        bits,
+        bit_offset,
+        expected,
+        output_path,
+        dry_run,
+        json,
+    } = options;
     if dry_run && output_path.is_some() {
         return Err(invalid("--dry-run cannot be combined with --output"));
     }

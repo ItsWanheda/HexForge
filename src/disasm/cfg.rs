@@ -423,7 +423,7 @@ fn resolve_indirect_register_target(
     {
         "ctr".to_string()
     } else {
-        normalize_register_operand(instruction.operands.split(',').last()?)?
+        normalize_register_operand(instruction.operands.split(',').next_back()?)?
     };
 
     let mut contiguous = Vec::new();
