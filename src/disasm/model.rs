@@ -79,6 +79,7 @@ impl FlowKind {
 pub enum XrefKind {
     Call,
     TailCall,
+    Import,
     Branch,
     Data,
 }
@@ -88,6 +89,7 @@ impl XrefKind {
         match self {
             Self::Call => "call",
             Self::TailCall => "tail_call",
+            Self::Import => "import",
             Self::Branch => "branch",
             Self::Data => "data",
         }
@@ -265,6 +267,7 @@ pub struct CrossReference {
     pub from: u64,
     pub to: u64,
     pub kind: XrefKind,
+    pub target_name: Option<String>,
 }
 
 impl CrossReference {
@@ -273,8 +276,21 @@ impl CrossReference {
             ("from", JsonValue::U64(self.from)),
             ("to", JsonValue::U64(self.to)),
             ("kind", JsonValue::string(self.kind.label())),
+            (
+                "target_name",
+                self.target_name
+                    .as_ref()
+                    .map(|name| JsonValue::string(name.clone()))
+                    .unwrap_or(JsonValue::Null),
+            ),
         ])
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct DataSymbol {
+    pub address: u64,
+    pub name: String,
 }
 
 #[derive(Clone, Debug)]
@@ -314,6 +330,7 @@ pub struct ExecutableImage {
     pub entrypoint_architecture: Option<DisasmArchitecture>,
     pub regions: Vec<CodeRegion>,
     pub symbols: Vec<FunctionSymbol>,
+    pub data_symbols: Vec<DataSymbol>,
     pub warnings: Vec<String>,
 }
 
@@ -548,7 +565,7 @@ impl AnalysisReport {
         for xref in self
             .cross_references
             .iter()
-            .filter(|xref| matches!(xref.kind, XrefKind::Call | XrefKind::TailCall))
+            .filter(|xref| matches!(xref.kind, XrefKind::Call | XrefKind::TailCall | XrefKind::Import))
         {
             let source = self.functions.iter().find(|function| {
                 function.blocks.iter().any(|block| {
@@ -570,9 +587,17 @@ impl AnalysisReport {
         }
 
         for target in external_targets {
+            let name = self
+                .cross_references
+                .iter()
+                .find(|xref| xref.to == target)
+                .and_then(|xref| xref.target_name.as_deref())
+                .unwrap_or("external");
             output.push_str(&format!(
-                "  ext{:X} [shape=diamond,label=\"external\\n0x{:X}\"];\n",
-                target, target
+                "  ext{:X} [shape=diamond,label=\"{}\\n0x{:X}\"];\n",
+                target,
+                escape_dot(name),
+                target
             ));
         }
         for (source, target) in edges {
