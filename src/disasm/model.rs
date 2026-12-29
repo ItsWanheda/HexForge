@@ -1,5 +1,6 @@
 pub use crate::formats::model::Endianness;
 use crate::output::JsonValue;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisasmArchitecture {
@@ -498,10 +499,7 @@ fn assembly_label(name: &str, address: u64) -> String {
     let mut label = name
         .chars()
         .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | ' -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
-}
-) {
+            if character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '$') {
                 character
             } else {
                 '_'
