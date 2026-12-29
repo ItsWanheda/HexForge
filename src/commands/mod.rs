@@ -3,6 +3,7 @@ mod archive;
 mod checksum;
 mod compare;
 mod disasm;
+mod debug;
 mod dump;
 mod edit;
 mod endian;
@@ -173,6 +174,20 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             rules,
             engine,
         } => yara::run(&file, &rules, &engine, json),
+        Commands::Debug {
+            executable,
+            core,
+            engine,
+            engine_path,
+            timeout_seconds,
+        } => debug::run(
+            &executable,
+            &core,
+            engine,
+            engine_path.as_deref(),
+            timeout_seconds,
+            json,
+        ),
         Commands::Disasm {
             file,
             arch,
