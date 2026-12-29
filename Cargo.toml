@@ -24,3 +24,8 @@ strip = true
 
 [dev-dependencies]
 serde_json = "1"
+
+
+[[bench]]
+name = "binary_engine"
+harness = false
