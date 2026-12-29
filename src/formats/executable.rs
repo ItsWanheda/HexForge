@@ -14,6 +14,7 @@ const LIMITS: ResourceLimits = ResourceLimits {
 const MAX_TABLE_ENTRIES: usize = LIMITS.max_table_entries;
 const MAX_STRING_BYTES: usize = LIMITS.max_string_bytes;
 const MAX_TABLE_BYTES: usize = LIMITS.max_table_bytes;
+const MAX_DETAILED_TABLE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 struct PeSection {
@@ -356,7 +357,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
     }
     let mut notes = Vec::new();
     let mut note_errors = Vec::new();
-    for (offset, size) in note_ranges.into_iter().take(32) {
+    for (offset, size) in note_ranges.into_iter().take(8) {
         let (parsed, errors) = elf_note_report(file, file_size, offset, size, little)?;
         notes.extend(parsed);
         note_errors.extend(errors);
@@ -1688,9 +1689,15 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 file,
                 file_size,
                 section.offset,
-                usize::try_from(section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0),
+                usize::try_from(section.size.min(MAX_DETAILED_TABLE_BYTES as u64)).unwrap_or(0),
             )? {
                 for index in 0..count.min(64) {
+                    if symbol_preview.len() >= 256
+                        && dynamic_imports.len() >= 128
+                        && dynamic_exports.len() >= 128
+                    {
+                        break;
+                    }
                     let at = index as usize * entry_width;
                     if at + symbol_width > bytes.len() {
                         break;
@@ -1823,9 +1830,9 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 file,
                 file_size,
                 section.offset,
-                usize::try_from(section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0),
+                usize::try_from(section.size.min(MAX_DETAILED_TABLE_BYTES as u64)).unwrap_or(0),
             )? {
-                for at in (0..dynamic.len()).step_by(entry_width) {
+                for at in (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width) {
                     if at + entry_width > dynamic.len() {
                         break;
                     }
@@ -1842,7 +1849,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                     if tag == 0 {
                         break;
                     }
-                    if tag == 1 && value < strings.len() as u64 {
+                    if tag == 1 && value < strings.len() as u64 && needed.len() < 128 {
                         let tail = &strings[value as usize..];
                         let end = tail
                             .iter()
@@ -1864,7 +1871,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             let mut string_table_address = 0_u64;
             let mut string_table_size = 0_u64;
             let mut needed_offsets = Vec::new();
-            for at in (0..dynamic.len()).step_by(entry_width) {
+            for at in (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width) {
                 if at + entry_width > dynamic.len() {
                     break;
                 }
@@ -1880,7 +1887,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 };
                 match tag {
                     0 => break,
-                    1 => needed_offsets.push(value),
+                    1 if needed_offsets.len() < 128 => needed_offsets.push(value),
                     5 => string_table_address = value,
                     10 => string_table_size = value,
                     _ => {}
@@ -1902,7 +1909,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 continue;
             };
             for needed_offset in needed_offsets.into_iter().take(128) {
-                if needed_offset >= strings.len() as u64 {
+                if needed.len() >= 128 || needed_offset >= strings.len() as u64 {
                     continue;
                 }
                 let tail = &strings[needed_offset as usize..];
@@ -2698,6 +2705,10 @@ fn inspect_macho<R: Read + Seek>(
                             command_errors.push(format!("section {section_segment},{section_name} file range exceeds file bounds"));
                         }
                         section_count += 1;
+                        if section_count > MAX_TABLE_ENTRIES as u64 {
+                            command_errors.push("Mach-O total section count exceeds parser limit".to_string());
+                            break;
+                        }
                         relocation_count = relocation_count.saturating_add(u64::from(relocations));
                         if relocations > 0 {
                             if relocations as usize > MAX_TABLE_ENTRIES {
@@ -2706,8 +2717,11 @@ fn inspect_macho<R: Read + Seek>(
                                 file,
                                 file_size,
                                 u64::from(relocation_offset),
-                                (relocations as usize).saturating_mul(8),
+                                (relocations.min(256) as usize).saturating_mul(8),
                             )? {
+                                if relocations > 256 {
+                                    command_errors.push(format!("section {section_segment},{section_name} relocation preview capped at 256 entries"));
+                                }
                                 for relocation_index in 0..(relocations as usize).min(16) {
                                     let relocation_at = relocation_index * 8;
                                     if relocation_at + 8 > relocation_bytes.len() {
