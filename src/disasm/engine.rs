@@ -15,6 +15,15 @@ impl fmt::Display for DisassemblyError {
 
 impl std::error::Error for DisassemblyError {}
 
+pub trait DisassemblyBackend {
+    fn decode_one(
+        &self,
+        bytes: &[u8],
+        file_offset: u64,
+        address: u64,
+    ) -> Result<Option<DecodedInstruction>, DisassemblyError>;
+}
+
 pub struct Decoder {
     capstone: Capstone,
     architecture: DisasmArchitecture,
@@ -247,6 +256,17 @@ impl Decoder {
     }
 }
 
+impl DisassemblyBackend for Decoder {
+    fn decode_one(
+        &self,
+        bytes: &[u8],
+        file_offset: u64,
+        address: u64,
+    ) -> Result<Option<DecodedInstruction>, DisassemblyError> {
+        Decoder::decode_one(self, bytes, file_offset, address)
+    }
+}
+
 pub struct DecodedInstruction {
     pub instruction: Instruction,
     pub data_references: Vec<u64>,
@@ -300,13 +320,35 @@ fn classify_flow(
     if matches!(
         architecture,
         DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64
-    ) && name == "jalr"
-        && (operand_text.contains("zero") || operand_text.contains("x0"))
-        && (operand_text.contains("ra") || operand_text.contains("x1"))
-    {
-        return FlowKind::Return;
+    ) {
+        let destination = operand_text
+            .split(',')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if name == "jal" {
+            return if matches!(destination, "ra" | "x1") {
+                FlowKind::Call
+            } else {
+                FlowKind::Jump
+            };
+        }
+        if name == "jalr" {
+            if matches!(destination, "zero" | "x0")
+                && (operand_text.contains("ra") || operand_text.contains("x1"))
+            {
+                return FlowKind::Return;
+            }
+            return if matches!(destination, "ra" | "x1") {
+                FlowKind::Call
+            } else {
+                FlowKind::Jump
+            };
+        }
     }
-    if name == "pop" && operand_text.contains("pc") {
+    if name == "pop" && operand_text.contains("pc")
+        || name == "mov" && operand_text.contains("pc") && operand_text.contains("lr")
+    {
         return FlowKind::Return;
     }
 
