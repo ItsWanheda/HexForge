@@ -346,6 +346,29 @@ fn inspects_minidump_system_stream_without_launching_process() {
 }
 
 #[test]
+fn debug_rejects_missing_core_before_starting_optional_engine() {
+    let executable = fixture(b"ELF");
+    let missing_core = std::env::temp_dir().join(format!(
+        "hexforge-missing-core-{}-{}.dmp",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = run(&[
+        "debug",
+        path_arg(&executable),
+        "--core",
+        missing_core.to_str().unwrap(),
+        "--engine",
+        "gdb",
+        "--json",
+    ]);
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("cannot access core dump"));
+    fs::remove_file(executable).unwrap();
+}
+
+#[test]
 fn cli_usage_and_invalid_limits_return_exit_code_two() {
     let no_arguments = run(&[]);
     assert_eq!(no_arguments.status.code(), Some(2));
