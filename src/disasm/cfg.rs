@@ -1791,14 +1791,13 @@ mod tests {
 
     #[test]
     fn leaves_powerpc64_data_reference_unresolved_when_cfg_paths_disagree() {
-        use super::{propagate_register_constants, resolve_indirect_memory_data_reference_from_constants};
+        use super::{
+            propagate_register_constants, resolve_indirect_memory_data_reference_from_constants,
+        };
 
         let instructions = powerpc_diamond_data_reference_instructions(0x2234);
-        let (incoming, limited) = propagate_register_constants(
-            &instructions,
-            0x2000,
-            DisasmArchitecture::PowerPc64,
-        );
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x2000, DisasmArchitecture::PowerPc64);
         assert!(!limited);
         let constants = incoming.get(&0x2020).unwrap();
         assert!(!constants.contains_key("r3"));
