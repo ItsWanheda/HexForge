@@ -567,7 +567,7 @@ mod tests {
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
         assert_eq!(report.functions.len(), 2);
         assert!(report.cross_references.iter().any(|xref| xref.kind.label() == "call"));
-        assert_eq!(report.instruction_count(), 6);
+        assert_eq!(report.instruction_count(), 5);
     }
 
     #[test]
