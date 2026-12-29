@@ -275,6 +275,34 @@ impl Workbench {
         self.analyze_loaded_image(path.display().to_string(), image, request)
     }
 
+    /// Analyze the exact binary bound to a project, rejecting stale target contents
+    /// before running the pipeline. The report snapshot is attached in memory; persist
+    /// it with ProjectStore::save after any desired annotations are complete.
+    pub fn analyze_project(
+        &self,
+        project: &mut crate::api::project::Project,
+    ) -> Result<AnalysisResult, WorkbenchError> {
+        let verification = project
+            .verify_target()
+            .map_err(|error| WorkbenchError::Analysis(error.to_string()))?;
+        if !verification.matches {
+            return Err(WorkbenchError::Analysis(
+                "project target no longer matches its saved size and SHA-256; relink or explicitly accept the changed file before analysis".to_string(),
+            ));
+        }
+        let request = project
+            .analysis_request()
+            .map_err(|error| WorkbenchError::Analysis(error.to_string()))?;
+        let path = Path::new(&project.artifact().path);
+        let result = self.analyze_path(path, &request)?;
+        if let Some(report) = &result.disassembly {
+            project
+                .set_analysis_snapshot(report, result.completed_passes.clone())
+                .map_err(|error| WorkbenchError::Analysis(error.to_string()))?;
+        }
+        Ok(result)
+    }
+
     pub fn analyze_bytes(
         &self,
         source_name: &str,

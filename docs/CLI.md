@@ -288,6 +288,60 @@ hexforge debug <EXECUTABLE> --core <CORE_FILE> [--engine gdb|lldb] [--engine-pat
 
 Runs an optional GDB or LLDB installation in batch mode against an existing core file, using the supplied executable for symbols and address mapping. It requests thread lists, backtraces, and register state. The adapter passes an argument array (never a shell command), caps runtime at 60 seconds and stdout/stderr at 2 MiB each, and reports the external debugger's exit status and diagnostics. The target is not launched and no live PID is attached. GDB/LLDB support for core formats varies by platform and debugger build.
 
+## project
+
+Manage persistent local analysis sessions stored as versioned JSON `.hfp` project files.
+
+Create a project for a PE/ELF/Mach-O file:
+
+```bash
+hexforge project create --name "Firmware review" firmware.elf --output firmware.hfp
+hexforge project show firmware.hfp
+hexforge project verify firmware.hfp
+hexforge project analyze firmware.hfp
+```
+
+For raw code, save the architecture and address settings so later analysis uses the same configuration:
+
+```bash
+hexforge project create --name "Raw x64 sample" raw.bin --architecture x86-64 --base-address 0x401000 --entry 0x401000 --output raw.hfp
+hexforge project analyze raw.hfp
+```
+
+`project create` accepts `--architecture`, `--endianness`, `--base-address`, `--file-offset`, `--length`, `--slice-index`, repeatable `--entry`, and `--max-functions`, `--max-blocks`, and `--max-instructions` resource limits. A file path alone does not establish a raw binary's architecture; provide it when required.
+
+Inspect and manage annotations:
+
+```bash
+hexforge project label firmware.hfp --address 0x401000 --name application_entry
+hexforge project comment-add firmware.hfp --location 0x401020 --text "Review this indirect call"
+hexforge project comment-add firmware.hfp --location 0x240 --file-offset --text "Header note"
+hexforge project bookmark firmware.hfp --address 0x401020 --title "Dispatch"
+hexforge project prototype-set firmware.hfp --address 0x401000 --calling-convention sysv64 --return-type int --parameter count:u32
+hexforge project structure-set firmware.hfp structure.json
+hexforge project xref-add firmware.hfp --from 0x401000 --to 0x401020 --kind manual-call --note "Confirmed from trace"
+hexforge project show firmware.hfp --json
+```
+
+Removal and target maintenance:
+
+```bash
+hexforge project label firmware.hfp --address 0x401000 --remove
+hexforge project comment-remove firmware.hfp COMMENT_ID
+hexforge project bookmark firmware.hfp --address 0x401020 --remove
+hexforge project prototype-remove firmware.hfp --address 0x401000
+hexforge project structure-remove firmware.hfp STRUCTURE_NAME
+hexforge project xref-remove firmware.hfp --from 0x401000 --to 0x401020 --kind manual-call
+hexforge project relink firmware.hfp moved/firmware.elf
+hexforge project accept-target firmware.hfp rebuilt/firmware.elf
+```
+
+A relink is allowed only when the moved binary's length and SHA-256 exactly match the saved artifact. `accept-target` explicitly binds the project to changed bytes, saves the previous fingerprint in artifact history, and invalidates the old analysis snapshot. Existing annotations remain, but their addresses must be reviewed against the new file.
+
+`project verify` emits JSON with expected/observed sizes and hashes when `--json` is used. It returns exit code 3 when the target differs. `project analyze` verifies the target before analysis, then persists the versioned report snapshot and updated project revision.
+
+Project files have a 16 MiB size cap. Current schema version 1 supports migration from the documented schema-0 shape; unknown future versions, malformed JSON, invalid annotations and oversized data are rejected. Saves use a lock file, a same-directory temporary file, and atomic replacement. Stale in-memory revisions cannot overwrite a newer project file. New project paths and save-as destinations never overwrite existing files.
+
 ## Exit behavior and input handling
 
 - File-open, seek, read, and export errors are reported to standard error and return a non-zero exit status.

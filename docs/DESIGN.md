@@ -21,6 +21,16 @@ The `hexforge::api` module is the supported high-level library entry point. Its 
 
 The patch API accepts bounded same-length replacements, checks optional expected bytes, writes only to a new path, and verifies the resulting copy with SHA-256. It never writes to the source artifact. See [API.md](API.md) for usage and the E1 completion boundary.
 
+## Persistent project model
+
+The `api::project` module stores a complete local analysis session in a versioned JSON `.hfp` file. Project state is separate from target bytes and includes a SHA-256 artifact fingerprint, reproducible analysis options, a saved analysis-report snapshot, user annotations, artifact revision history, and verified patch provenance.
+
+Annotations are intentionally separated from parser-derived report records. Labels, comments, bookmarks, user prototypes, structure definitions, and manually-entered cross-references survive a new analysis pass. A snapshot is marked current only when its saved artifact hash matches the project's current fingerprint. Moved targets can be relinked only by exact hash/size; accepting changed content is explicit and invalidates the old snapshot while preserving annotations for review.
+
+Persistence is bounded to 16 MiB, validates collection and string limits, migrates the documented schema-0 project shape to schema 1, rejects unknown future schema versions, and rejects malformed/corrupt files. Saves use a lock file, same-directory temporary writes, and atomic replacement. A SHA-256 revision token prevents a stale in-memory project from overwriting a newer on-disk revision. New destinations use create-new semantics.
+
+See [API.md](API.md) for the public contracts, project migration format, annotation operations, CLI workflows, and E2 boundary.
+
 ## Read-only input model
 
 Commands open source files for reading only. No analysis command executes or patches an inspected file. Export creates a separate output file with create-new semantics and refuses to overwrite an existing destination.

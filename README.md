@@ -50,7 +50,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Similarity | Explainable byte histogram, sampled shingle, hash, and parsed-structure scores |
 | Archive inspection | Bounded recursive ZIP inspection for stored/DEFLATE members, CRC checks, traversal detection, and embedded-format identification without extraction |
 | Runtime evidence | Chrome Trace Event JSON/JSONL timelines and offline Windows minidump stream, thread, module, memory, and exception summaries |
-| External analysis adapters | Optional YARA scanning, GDB/LLDB post-mortem core inspection, and plan-first QEMU user-mode ELF emulation with explicit bubblewrap/prlimit sandboxing |
+| External analysis adapters | Optional YARA scanning, GDB/LLDB post-mortem core inspection, and plan-first QEMU user-mode ELF emulation with explicit bubblewrap/prlimit sandboxing |\n| Persistent projects | Versioned `.hfp` sessions with target fingerprints, reusable analysis settings/snapshots, labels, comments, bookmarks, prototypes, structures, manual cross-references, patch provenance and optimistic concurrent-save detection |
 
 ### Design principles
 
@@ -138,6 +138,26 @@ By default, `compare` reports byte-level differences. The `--disasm` mode compar
 
 `surface`, `attack-surface`, `intrusion`, and `intrusion-audit` perform the same offline static assessment. They group imported APIs into capability categories and report writable-executable regions when parser permission metadata is available. These are evidence-backed triage leads, not proof of runtime behavior or maliciousness. They do not execute the sample, connect to a target, or perform active exploitation.
 
+
+### Persistent analysis projects
+
+Create a project for an executable and retain its target fingerprint:
+
+```bash
+hexforge project create --name "Firmware review" firmware.elf --output firmware.hfp
+hexforge project show firmware.hfp
+hexforge project verify firmware.hfp
+hexforge project analyze firmware.hfp
+```
+
+For raw code, store the architecture and base address with the project:
+
+```bash
+hexforge project create --name "Raw x64 sample" raw.bin --architecture x86-64 --base-address 0x401000 --entry 0x401000 --output raw.hfp
+hexforge project analyze raw.hfp
+```
+
+Projects support labels, comments, bookmarks, function prototypes, user structures, and manual cross-references. A moved target can be relinked only if its size and SHA-256 still match; a changed binary requires explicit acceptance, which invalidates the old analysis snapshot and retains the prior artifact fingerprint.
 
 ### Inspect file types and structures
 
@@ -229,9 +249,9 @@ src/
 ├── io_utils.rs             # source-file opening and resilient bounded reads
 ├── binary.rs               # pattern parsing and streaming search
 ├── output.rs               # versioned JSON and text serialization
-├── formats/model.rs        # checked address mapping, ranges, and parser limits
+├── api/project.rs         # persistent project schema, annotations, and revision-safe storage\n├── formats/model.rs        # checked address mapping, ranges, and parser limits
 ├── formats/executable.rs   # bounded PE, ELF, and Mach-O table analysis
-├── commands/               # focused command implementations
+├── commands/project.rs     # project/session lifecycle and annotation CLI\n├── commands/               # focused command implementations
 └── formats/                # bounded PE/ELF/Mach-O plus common file-format readers
 
 tests/                      # CLI and regression integration tests

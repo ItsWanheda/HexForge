@@ -59,6 +59,12 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Display a stored workbench project or update its persistent annotations.
+    Project {
+        #[command(subcommand)]
+        action: ProjectCommands,
+    },
+
     /// Display a file as hexadecimal, decimal, binary, and ASCII bytes.
     Inspect {
         /// File to inspect.
@@ -411,6 +417,202 @@ pub enum Commands {
     Structure {
         /// File to inspect.
         file: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectCommands {
+    /// Create a project bound to a binary's size and SHA-256 fingerprint.
+    Create {
+        /// Human-readable project name.
+        #[arg(long)]
+        name: String,
+        /// Binary artifact to analyze.
+        file: PathBuf,
+        /// Optional instruction-set architecture for raw code files (for example x86-64 or AArch64).
+        #[arg(long)]
+        architecture: Option<String>,
+        /// Optional base virtual address for raw code files.
+        #[arg(long, value_parser = parse_number)]
+        base_address: Option<u64>,
+        /// File offset from which analysis begins, if a range is selected.
+        #[arg(long, value_parser = parse_number)]
+        file_offset: Option<u64>,
+        /// Maximum input range in bytes.
+        #[arg(long, value_parser = parse_number)]
+        length: Option<u64>,
+        /// Byte order override for raw input or an executable.
+        #[arg(long)]
+        endianness: Option<String>,
+        /// Universal Mach-O slice index.
+        #[arg(long, default_value_t = 0)]
+        slice_index: usize,
+        /// Maximum functions to discover.
+        #[arg(long, default_value_t = 512)]
+        max_functions: usize,
+        /// Maximum basic blocks to retain.
+        #[arg(long, default_value_t = 8192)]
+        max_blocks: usize,
+        /// Maximum instructions to decode.
+        #[arg(long, default_value_t = 250000)]
+        max_instructions: usize,
+        /// Additional analysis entry point (repeatable).
+        #[arg(long = "entry", value_parser = parse_number, action = clap::ArgAction::Append)]
+        entries: Vec<u64>,
+        /// New project file path. Existing files are never overwritten.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Relink the target to a moved copy with the exact same fingerprint.
+    Relink {
+        /// Project file.
+        project: PathBuf,
+        /// Moved binary to relink.
+        file: PathBuf,
+    },
+    /// Explicitly accept a changed binary as the new project target.
+    AcceptTarget {
+        /// Project file.
+        project: PathBuf,
+        /// New binary target.
+        file: PathBuf,
+    },
+    /// Add or replace a user-supplied function prototype.
+    PrototypeSet {
+        /// Project file.
+        project: PathBuf,
+        /// Function virtual address.
+        #[arg(long, value_parser = parse_number)]
+        address: u64,
+        /// Calling convention, for example sysv64 or cdecl.
+        #[arg(long)]
+        calling_convention: String,
+        /// Return type text.
+        #[arg(long)]
+        return_type: String,
+        /// Parameter definition in name:type form; repeat as needed.
+        #[arg(long = "parameter", action = clap::ArgAction::Append)]
+        parameters: Vec<String>,
+    },
+    /// Remove a function prototype.
+    PrototypeRemove {
+        /// Project file.
+        project: PathBuf,
+        /// Function virtual address.
+        #[arg(long, value_parser = parse_number)]
+        address: u64,
+    },
+    /// Add or replace a user-defined structure from a JSON definition file.
+    StructureSet {
+        /// Project file.
+        project: PathBuf,
+        /// JSON file containing name, size_bytes, and fields.
+        definition: PathBuf,
+    },
+    /// Remove a user-defined structure by name.
+    StructureRemove {
+        /// Project file.
+        project: PathBuf,
+        /// Structure name.
+        name: String,
+    },
+    /// Add a manual cross-reference, kept separate from parser-derived references.
+    XrefAdd {
+        /// Project file.
+        project: PathBuf,
+        /// Source virtual address.
+        #[arg(long, value_parser = parse_number)]
+        from: u64,
+        /// Target virtual address.
+        #[arg(long, value_parser = parse_number)]
+        to: u64,
+        /// Relationship kind, e.g. call, data, or manually-confirmed.
+        #[arg(long)]
+        kind: String,
+        /// Evidence or explanation.
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Remove a manual cross-reference.
+    XrefRemove {
+        /// Project file.
+        project: PathBuf,
+        /// Source virtual address.
+        #[arg(long, value_parser = parse_number)]
+        from: u64,
+        /// Target virtual address.
+        #[arg(long, value_parser = parse_number)]
+        to: u64,
+        /// Relationship kind.
+        #[arg(long)]
+        kind: String,
+    },
+    /// Show project metadata, annotations, and saved analysis status.
+    Show {
+        /// Project file.
+        project: PathBuf,
+    },
+    /// Verify that the current target still matches the project fingerprint.
+    Verify {
+        /// Project file.
+        project: PathBuf,
+    },
+    /// Analyze the exact project target and persist the report snapshot.
+    Analyze {
+        /// Project file.
+        project: PathBuf,
+    },
+    /// Add/update or remove a function label.
+    Label {
+        /// Project file.
+        project: PathBuf,
+        /// Virtual address.
+        #[arg(long, value_parser = parse_number)]
+        address: u64,
+        /// Label text; required unless --remove is used.
+        #[arg(long, required_unless_present = "remove", conflicts_with = "remove")]
+        name: Option<String>,
+        /// Remove the label at this address.
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Add a comment at a virtual address or file offset.
+    CommentAdd {
+        /// Project file.
+        project: PathBuf,
+        /// Address or file offset.
+        #[arg(long, value_parser = parse_number)]
+        location: u64,
+        /// Store the location as a file offset instead of a virtual address.
+        #[arg(long)]
+        file_offset: bool,
+        /// Comment text.
+        #[arg(long)]
+        text: String,
+    },
+    /// Remove a comment by its ID.
+    CommentRemove {
+        /// Project file.
+        project: PathBuf,
+        /// Comment ID printed by project show --json.
+        id: String,
+    },
+    /// Add/update or remove a bookmark.
+    Bookmark {
+        /// Project file.
+        project: PathBuf,
+        /// Virtual address.
+        #[arg(long, value_parser = parse_number)]
+        address: u64,
+        /// Bookmark title; required unless --remove is used.
+        #[arg(long, required_unless_present = "remove", conflicts_with = "remove")]
+        title: Option<String>,
+        /// Optional bookmark note.
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Remove the bookmark at this address.
+        #[arg(long)]
+        remove: bool,
     },
 }
 

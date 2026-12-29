@@ -14,6 +14,7 @@ mod inspect;
 mod nulls;
 mod offset_map;
 mod patterns;
+mod project;
 mod search;
 mod similarity;
 mod strings;
@@ -62,6 +63,7 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             width,
             format,
         } => inspect::run(&file, offset, length, width, format, json),
+        Commands::Project { action } => project::run(action, json),
         Commands::Search(args) => search::run(args, json),
         Commands::Edit {
             file,

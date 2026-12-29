@@ -101,12 +101,81 @@ Patch guarantees and boundaries:
 
 Use `PatchOperation::replace` for an unguarded replacement or `replace_guarded` to bind a patch to expected source bytes. Expected-byte guards are recommended for reproducible patch workflows.
 
+## Persistent projects and annotations (E2)
+
+A project is a versioned `.hfp` document managed by `ProjectStore`. It is not just a saved report: it binds annotations and analysis settings to a target artifact fingerprint and records the history needed to resume a review.
+
+Create and analyze a project:
+
+```rust
+use hexforge::api::{
+    FunctionLabel, Project, ProjectOptions, ProjectStore, Workbench,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let binary = std::path::Path::new("sample.exe");
+    let project_path = std::path::Path::new("sample.hfp");
+    let mut project = Project::create_for_file(
+        "sample review",
+        binary,
+        ProjectOptions::default(),
+    )?;
+
+    project.upsert_label(FunctionLabel {
+        address: 0x401000,
+        name: "application_entry".to_string(),
+    })?;
+
+    Workbench::default().analyze_project(&mut project)?;
+    ProjectStore::create(project_path, &mut project)?;
+
+    // Later sessions load the document and its saved annotations/report.
+    let mut reopened = ProjectStore::load(project_path)?;
+    assert!(reopened.analysis_is_current());
+    reopened.set_name("sample review - annotated")?;
+    ProjectStore::save(project_path, &mut reopened)?;
+    Ok(())
+}
+```
+
+Project contents include:
+- Project ID, name, created/updated timestamps, and monotonically increasing revision.
+- Target path, byte length, and SHA-256 fingerprint.
+- Disassembly options, selected ranges/slices, entry points, and bounded analysis limits.
+- User labels, address/file-offset comments, bookmarks, function prototypes, structure layouts, and manual cross-references.
+- Saved JSON analysis snapshot with its captured artifact hash and completed analysis-pass IDs.
+- Prior artifact fingerprints after an explicit target update.
+- Patch history with source/output SHA-256, output path, changed-byte count, guarded source bytes, and replacement bytes.
+
+Parser-derived functions and cross-references are stored in the analysis snapshot. User annotations are stored separately, so a new analysis does not silently replace human labels, comments, prototypes, structures, or manual xrefs.
+
+### Target identity and stale analysis
+
+The path is a locator, not an identity. `Project::verify_target` recalculates the current file length and SHA-256. `Workbench::analyze_project` refuses to analyze a target that no longer matches the saved fingerprint.
+
+For a moved but byte-identical file, call `Project::relink_target`. It requires an exact size and hash match. For an intentionally updated binary, call `Project::accept_changed_target`; the previous fingerprint is added to artifact history and the previous analysis snapshot is invalidated. User annotations remain available but should be reviewed because their addresses may no longer correspond to the new binary.
+
+### Save, conflict, and migration behavior
+
+- Current project schema version: `1`. Files larger than 16 MiB are rejected before parsing; serialized projects are subject to the same cap.
+- Schema version `0` is migrated in memory to version 1. Its supported legacy shape has `name` and an `artifact` object containing `path`, `size_bytes`, and `sha256`. Saving the loaded project writes version 1.
+- Unknown future schema versions, malformed JSON, invalid fingerprints, overlapping structure fields, invalid annotation locations, and resource-limit violations are rejected.
+- New project paths use create-new semantics and never overwrite existing files.
+- Updates use a sibling lock file, a same-directory temporary file, and atomic replacement. A loaded project carries the digest of the bytes it was loaded from; a save is rejected when another writer changed the file. Reload and merge the other writer's changes before retrying.
+- Save-as requires a new destination. Existing project paths are not overwritten accidentally by copying another in-memory project over them.
+
+`ProjectOptions` can be converted from/to `AnalysisRequest`, which keeps the project settings aligned with the same workbench pipeline. `Project::record_patch` accepts a `PatchReport` and its `PatchSet` only when the source fingerprint and actual output file match the report; it records patch provenance but never embeds or modifies the target binary.
+
+## E2 completion boundary
+
+E2 provides persistent project files, versioned schema migration, target fingerprints/relink/update handling, reproducible analysis settings and snapshots, annotation collections and CRUD operations, patch provenance, conflict-safe persistence, CLI workflows, and corruption/concurrency/resource-limit tests. Decompiler IR and pseudocode (E3), interactive TUI (E4), and advanced integrations (E5) remain separate phases.
+
 ## Resource and safety model
 
 The built-in image loader retains the existing executable-image input cap and parser bounds. Disassembly limits are controlled with `AnalysisLimits`. Custom loaders and passes are responsible for equivalent resource bounds when processing untrusted input.
 
 The API does not execute loaded samples, open remote connections, upload artifacts, or change source files. Runtime execution remains an explicit separate QEMU sandbox workflow in the CLI.
 
-## E1 completion boundary
+## E1 and E2 completion boundary
 
-E1 establishes the public loader, architecture, disassembly, analysis-pass, model, report, and patching contracts. It does not include project/session persistence (E2), decompiler IR and pseudocode (E3), interactive TUI (E4), or the advanced analysis and integration suite (E5). Those phases remain separate and will not be marked complete by the existence of these interfaces.
+E1 establishes the public loader, architecture, disassembly, analysis-pass, model, report, and patching contracts. E2 adds persistent projects, annotations, snapshots, artifact identity and patch provenance as described above. Neither phase includes decompiler IR and pseudocode (E3), interactive TUI (E4), or the advanced analysis and integration suite (E5).
