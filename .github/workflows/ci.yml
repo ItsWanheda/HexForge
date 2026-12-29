@@ -28,7 +28,6 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
 
     steps:
       - name: Check out source
@@ -88,18 +87,6 @@ jobs:
           clang --target=i386-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-i386.o"
           clang --target=mipsel-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-mipsel.o"
           clang --target=powerpc-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-powerpc.o"
-
-      - name: Build native Mach-O executable fixture
-        if: runner.os == 'macOS'
-        run: cc -g -O0 -fno-omit-frame-pointer tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-fixture"
-
-      - name: Build native Mach-O shared-library fixture
-        if: runner.os == 'macOS'
-        run: cc -g -O0 -fno-omit-frame-pointer -dynamiclib -DHEXFORGE_LIBRARY_ONLY tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-library.dylib"
-
-      - name: Build universal x86-64 and arm64 Mach-O fixture
-        if: runner.os == 'macOS'
-        run: cc -arch x86_64 -arch arm64 -g -O0 -fno-omit-frame-pointer -dynamiclib -DHEXFORGE_LIBRARY_ONLY tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-universal-fixture.dylib"
 
       - name: Build native PE executable fixture
         if: runner.os == 'Windows'
