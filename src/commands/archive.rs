@@ -369,8 +369,11 @@ fn archive_entry_payload<'a>(
     }
     let offset = usize::try_from(local_offset)
         .map_err(|_| invalid("ZIP local-header offset does not fit this platform"))?;
+    let local_header_end = offset
+        .checked_add(30)
+        .ok_or_else(|| invalid("ZIP local-header range overflows"))?;
     let local = bytes
-        .get(offset..offset + 30)
+        .get(offset..local_header_end)
         .ok_or_else(|| invalid("ZIP local file header exceeds file bounds"))?;
     if local.get(..4) != Some(LOCAL_SIGNATURE) {
         return Err(invalid("ZIP local file header has an invalid signature"));
@@ -512,6 +515,9 @@ mod tests {
     use super::scan_zip;
     use super::ScanState;
     use crc32fast::hash;
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
 
     fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
         let name_bytes = name.as_bytes();
@@ -564,6 +570,60 @@ mod tests {
         bytes
     }
 
+    fn deflated_zip(name: &str, data: &[u8]) -> Vec<u8> {
+        let name_bytes = name.as_bytes();
+        let crc = hash(data);
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(data).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut bytes = Vec::new();
+
+        bytes.extend_from_slice(b"PK\\x03\\x04");
+        bytes.extend_from_slice(&20_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&crc.to_le_bytes());
+        bytes.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(name_bytes);
+        bytes.extend_from_slice(&compressed);
+        let central_offset = bytes.len() as u32;
+
+        bytes.extend_from_slice(b"PK\\x01\\x02");
+        bytes.extend_from_slice(&20_u16.to_le_bytes());
+        bytes.extend_from_slice(&20_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&crc.to_le_bytes());
+        bytes.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(name_bytes);
+        let central_size = bytes.len() as u32 - central_offset;
+
+        bytes.extend_from_slice(b"PK\\x05\\x06");
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&central_size.to_le_bytes());
+        bytes.extend_from_slice(&central_offset.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes
+    }
+
     #[test]
     fn verifies_stored_entry_crc_and_detects_embedded_executable() {
         let payload = b"MZfixture";
@@ -592,6 +652,20 @@ mod tests {
             .entries
             .iter()
             .any(|entry| entry.detected_format == Some("ELF")));
+    }
+
+    #[test]
+    fn recursively_inspects_deflated_nested_archives_after_crc_validation() {
+        let inner = stored_zip("nested.bin", b"\\x7FELFsample");
+        let outer = deflated_zip("inner.zip", &inner);
+        let mut state = ScanState::default();
+        scan_zip(&outer, "", 0, &mut state).unwrap();
+        assert_eq!(state.entries.len(), 2);
+        assert!(state.entries.iter().any(|entry| entry.depth == 1));
+        assert!(state.entries.iter().any(|entry| {
+            entry.path == "inner.zip" && entry.crc_status == "verified" && entry.nested_archive
+        }));
+        assert!(state.entries.iter().any(|entry| entry.detected_format == Some("ELF")));
     }
 
     #[test]
