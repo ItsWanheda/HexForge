@@ -27,7 +27,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Err(invalid(format!(
             "trace exceeds the {} MiB input limit",
             MAX_TRACE_BYTES / (1024 * 1024)
-        )));
+        )).into());
     }
     let input = fs::read_to_string(path)?;
     let root = serde_json::from_str::<Value>(&input);
@@ -40,13 +40,13 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 vec![Value::Object(object)]
             }
         }
-        Ok(_) => return Err(invalid("trace JSON root must be an object or event array")),
+        Ok(_) => return Err(invalid("trace JSON root must be an object or event array").into()),
         Err(_) => parse_json_lines(&input)?,
     };
     if values.len() > MAX_EVENTS {
         return Err(invalid(format!(
             "trace exceeds the {MAX_EVENTS} event limit"
-        )));
+        )).into());
     }
 
     let mut events = Vec::with_capacity(values.len());
@@ -255,7 +255,7 @@ fn parse_json_lines(input: &str) -> Result<Vec<Value>, Box<dyn Error>> {
         if events.len() > MAX_EVENTS {
             return Err(invalid(format!(
                 "trace exceeds the {MAX_EVENTS} event limit"
-            )));
+            )).into());
         }
     }
     Ok(events)
