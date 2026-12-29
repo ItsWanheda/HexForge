@@ -1,0 +1,32 @@
+name: Temporary Rust format export
+
+on:
+  push:
+    branches:
+      - feat/hexforge-reverse-engineering-platform
+    paths:
+      - "src/**/*.rs"
+      - ".github/workflows/formatter-export.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Apply canonical Rust formatting
+        run: cargo fmt --all
+      - name: Export formatted Rust sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-source
+          path: |
+            src/formats/executable.rs
+            src/formats/model.rs
+          if-no-files-found: error
+          retention-days: 1
