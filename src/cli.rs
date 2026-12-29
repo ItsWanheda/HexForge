@@ -218,7 +218,7 @@ pub enum Commands {
         file: PathBuf,
     },
 
-    /// Inspect basic structural fields in supported ELF, PE, PNG, ZIP, and PDF files.
+    /// Analyze PE, ELF, Mach-O, PNG, ZIP, and PDF structure, including executable tables.
     Structure {
         /// File to inspect.
         file: PathBuf,
