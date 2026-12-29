@@ -691,6 +691,7 @@ mod tests {
             architecture: DisasmArchitecture::X86_64,
             endianness: Endianness::Little,
             entrypoint: Some(0x1000),
+            entrypoint_architecture: None,
             regions: vec![CodeRegion {
                 name: "raw".to_string(),
                 file_offset: 0,
@@ -719,6 +720,7 @@ mod tests {
             architecture: DisasmArchitecture::X86_64,
             endianness: Endianness::Little,
             entrypoint: Some(0x1000),
+            entrypoint_architecture: None,
             regions: vec![CodeRegion {
                 name: "text".to_string(),
                 file_offset: 0,
@@ -750,6 +752,7 @@ mod tests {
             architecture: DisasmArchitecture::X86_64,
             endianness: Endianness::Little,
             entrypoint: Some(0x1000),
+            entrypoint_architecture: None,
             regions: vec![CodeRegion {
                 name: "text".to_string(),
                 file_offset: 0,
@@ -775,6 +778,37 @@ mod tests {
         assert!(report.call_graph_dot().contains("f1000 -> f1008"));
         let entry = report.functions.iter().find(|f| f.address == 0x1000).unwrap();
         assert_eq!(entry.instruction_count(), 1);
+    }
+
+
+    #[test]
+    fn decodes_thumb_symbol_with_a_per_function_instruction_set() {
+        let image = ExecutableImage {
+            path: "mixed-arm-thumb.raw".to_string(),
+            format: "ELF".to_string(),
+            architecture: DisasmArchitecture::Arm,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            entrypoint_architecture: None,
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x2000,
+                bytes: vec![0x70, 0x47],
+            }],
+            symbols: vec![FunctionSymbol {
+                address: 0x2000,
+                name: "thumb_worker".to_string(),
+                size: Some(2),
+                architecture: Some(DisasmArchitecture::Thumb),
+            }],
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert_eq!(report.functions.len(), 1);
+        assert_eq!(report.functions[0].architecture, DisasmArchitecture::Thumb);
+        assert_eq!(report.functions[0].blocks[0].instructions[0].flow, FlowKind::Return);
     }
 
 }
