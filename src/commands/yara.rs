@@ -67,7 +67,7 @@ pub fn run(
             return Err(invalid(format!(
                 "YARA output exceeded the {} MiB output limit",
                 MAX_OUTPUT_BYTES / (1024 * 1024)
-            )));
+            )).into());
         }
         if let Some(status) = child.try_wait()? {
             if captured.is_none() {
@@ -89,7 +89,7 @@ pub fn run(
             return Err(invalid(format!(
                 "YARA scan exceeded the {} second runtime limit",
                 MAX_RUNTIME.as_secs()
-            )));
+            )).into());
         }
         thread::sleep(Duration::from_millis(20));
     };
@@ -101,7 +101,7 @@ pub fn run(
         return Err(invalid(format!(
             "YARA output exceeded the {} MiB output limit",
             MAX_OUTPUT_BYTES / (1024 * 1024)
-        )));
+        )).into());
     }
     let output_text = String::from_utf8_lossy(&output).into_owned();
     let matches = parse_match_lines(&output_text);
@@ -109,7 +109,7 @@ pub fn run(
     if !status.success() && status_code != 1 {
         return Err(invalid(format!(
             "YARA engine exited with status {status_code}; see engine diagnostics above"
-        )));
+        )).into());
     }
 
     if json {
