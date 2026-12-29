@@ -103,20 +103,20 @@ pub enum Commands {
         /// Input file to edit.
         file: PathBuf,
         /// Byte offset for byte, integer, text, or fill edits (decimal or 0x-prefixed hexadecimal).
-        #[arg(long, value_parser = parse_number, conflicts_with = "bit_offset")]
+        #[arg(long, value_parser = parse_number, conflicts_with_all = ["bit_offset", "field"])]
         offset: Option<u64>,
         /// Hexadecimal bytes to write, e.g. "90 90 C3" or "9090C3".
         #[arg(
             long,
-            conflicts_with_all = ["bits", "integer", "text", "fill_byte"],
-            required_unless_present_any = ["bits", "integer", "text", "fill_byte"]
+            conflicts_with_all = ["bits", "integer", "text", "fill_byte", "field"],
+            required_unless_present_any = ["bits", "integer", "text", "fill_byte", "field"]
         )]
         bytes: Option<String>,
         /// MSB-first bit sequence to write, e.g. "10110010".
-        #[arg(long, conflicts_with_all = ["bytes", "integer", "text", "fill_byte"])]
+        #[arg(long, conflicts_with_all = ["bytes", "integer", "text", "fill_byte", "field"])]
         bits: Option<String>,
         /// Integer value to encode using --type and --endian (decimal or 0x-prefixed hexadecimal).
-        #[arg(long, conflicts_with_all = ["bytes", "bits", "text", "fill_byte"])]
+        #[arg(long, conflicts_with_all = ["bytes", "bits", "text", "fill_byte", "field"])]
         integer: Option<String>,
         /// Integer width and signedness for --integer.
         #[arg(long = "type", value_enum, default_value = "u32", requires = "integer")]
@@ -125,17 +125,23 @@ pub enum Commands {
         #[arg(long, value_enum, default_value = "little", requires = "integer")]
         endian: Endian,
         /// UTF-8 or UTF-16 text to encode without an automatic terminator.
-        #[arg(long, conflicts_with_all = ["bytes", "bits", "integer", "fill_byte"])]
+        #[arg(long, conflicts_with_all = ["bytes", "bits", "integer", "fill_byte", "field"])]
         text: Option<String>,
         /// Encoding used by --text.
         #[arg(long, value_enum, default_value = "utf8", requires = "text")]
         text_encoding: EditTextEncoding,
         /// Repeat this byte value for --fill-count bytes.
-        #[arg(long, value_parser = parse_number, conflicts_with_all = ["bytes", "bits", "integer", "text"])]
+        #[arg(long, value_parser = parse_number, conflicts_with_all = ["bytes", "bits", "integer", "text", "field"])]
         fill_byte: Option<u64>,
         /// Number of bytes to fill.
         #[arg(long, value_parser = parse_number, requires = "fill_byte")]
         fill_count: Option<u64>,
+        /// Format-aware metadata field to spoof in a copied file.
+        #[arg(long, value_enum, conflicts_with_all = ["bytes", "bits", "integer", "text", "fill_byte"], requires = "value")]
+        field: Option<SpoofField>,
+        /// Replacement value for --field (integer, or 32 hexadecimal digits for macho.uuid).
+        #[arg(long, requires = "field")]
+        value: Option<String>,
         /// Starting bit offset for --bits mode (bit zero is the high bit of byte zero).
         #[arg(long, value_parser = parse_number, requires = "bits")]
         bit_offset: Option<u64>,
@@ -411,6 +417,22 @@ impl Endian {
             Self::Big => "big",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum SpoofField {
+    #[value(name = "pe.timestamp")]
+    PeTimestamp,
+    #[value(name = "pe.subsystem")]
+    PeSubsystem,
+    #[value(name = "pe.dll-characteristics")]
+    PeDllCharacteristics,
+    #[value(name = "elf.osabi")]
+    ElfOsAbi,
+    #[value(name = "elf.abi-version")]
+    ElfAbiVersion,
+    #[value(name = "macho.uuid")]
+    MachoUuid,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
