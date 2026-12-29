@@ -78,6 +78,7 @@ impl FlowKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum XrefKind {
     Call,
+    TailCall,
     Branch,
     Data,
 }
@@ -86,6 +87,7 @@ impl XrefKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Call => "call",
+            Self::TailCall => "tail_call",
             Self::Branch => "branch",
             Self::Data => "data",
         }
@@ -542,7 +544,7 @@ impl AnalysisReport {
         for xref in self
             .cross_references
             .iter()
-            .filter(|xref| xref.kind == XrefKind::Call)
+            .filter(|xref| matches!(xref.kind, XrefKind::Call | XrefKind::TailCall))
         {
             let source = self.functions.iter().find(|function| {
                 function.blocks.iter().any(|block| {
