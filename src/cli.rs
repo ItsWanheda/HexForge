@@ -284,6 +284,44 @@ pub enum Commands {
         file: PathBuf,
     },
 
+    /// Compare byte distributions, sampled shingles, and parsed structure features.
+    Similarity {
+        /// Original file.
+        original: PathBuf,
+        /// File to compare with the original.
+        modified: PathBuf,
+    },
+
+    /// Recursively inspect ZIP members without extracting or executing them.
+    Archive {
+        /// ZIP archive to inspect.
+        file: PathBuf,
+    },
+
+    /// Summarize a user-supplied Chrome Trace Event JSON or JSONL file.
+    Trace {
+        /// Trace file.
+        file: PathBuf,
+    },
+
+    /// Inspect a Windows minidump without launching the crashed process.
+    Dump {
+        /// Minidump file.
+        file: PathBuf,
+    },
+
+    /// Scan a file with an optional external YARA CLI installation.
+    Yara {
+        /// File to scan.
+        file: PathBuf,
+        /// YARA rules file.
+        #[arg(long)]
+        rules: PathBuf,
+        /// YARA executable or explicit path (default: yara).
+        #[arg(long, default_value = "yara")]
+        engine: String,
+    },
+
     /// Analyze executable code with recursive disassembly, function discovery, CFGs, and cross-references.
     Disasm {
         /// Executable or raw binary file to analyze.
