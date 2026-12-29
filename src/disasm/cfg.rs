@@ -622,7 +622,14 @@ fn update_register_constants(
             }
         }
         DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => match mnemonic.as_str() {
-            "lui" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
+            "lui" => immediate.map(|number| {
+                let value = ((number as u16 as u32) << 16) as u64;
+                if architecture == DisasmArchitecture::Mips64 {
+                    (value as u32 as i32 as i64) as u64
+                } else {
+                    value
+                }
+            }),
             "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
@@ -644,7 +651,14 @@ fn update_register_constants(
             _ => None,
         },
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => match mnemonic.as_str() {
-            "lis" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
+            "lis" => immediate.map(|number| {
+                let value = ((number as u16 as u32) << 16) as u64;
+                if architecture == DisasmArchitecture::PowerPc64 {
+                    (value as u32 as i32 as i64) as u64
+                } else {
+                    value
+                }
+            }),
             "addis" => {
                 let base = source_constant.or_else(|| {
                     source_register
@@ -755,7 +769,7 @@ fn update_register_constants(
                 "orr" => source_constant
                     .zip(shifted_immediate)
                     .map(|(base, value)| base | value),
-                "adr" | "adrp" => shifted_immediate,
+                "adr" | "adrp" => second_immediate.and_then(|number| u64::try_from(number).ok()),
                 _ => None,
             }
         }
