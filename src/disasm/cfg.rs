@@ -469,7 +469,11 @@ fn resolve_indirect_memory_data_reference(
     }
 
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    let operands = instruction.operands.split(',').map(str::trim).collect::<Vec<_>>();
+    let operands = instruction
+        .operands
+        .split(',')
+        .map(str::trim)
+        .collect::<Vec<_>>();
     let memory_operand = operands.last().copied()?;
 
     if let Some(memory) = memory_operand.strip_suffix(')') {
@@ -663,9 +667,7 @@ fn update_register_constants(
                 .get(&destination)
                 .copied()
                 .zip(immediate)
-                .map(|(base, number)| {
-                    (base & !0xFFFF_0000) | (((number as u64) & 0xFFFF) << 16)
-                }),
+                .map(|(base, number)| (base & !0xFFFF_0000) | (((number as u64) & 0xFFFF) << 16)),
             "add" | "adds" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| add_signed_cfg(base, number)),
@@ -678,12 +680,20 @@ fn update_register_constants(
                 .and_then(|value| parse_signed_immediate_cfg(value));
             let shift = operands
                 .get(2)
-                .and_then(|value| value.to_ascii_lowercase().strip_prefix("lsl").map(str::trim).map(str::to_string))
+                .and_then(|value| {
+                    value
+                        .to_ascii_lowercase()
+                        .strip_prefix("lsl")
+                        .map(str::trim)
+                        .map(str::to_string)
+                })
                 .and_then(|value| parse_signed_immediate_cfg(&value))
                 .and_then(|value| u32::try_from(value).ok())
                 .unwrap_or(0);
             let shifted_immediate = second_immediate.and_then(|number| {
-                u64::try_from(number).ok().and_then(|value| value.checked_shl(shift))
+                u64::try_from(number)
+                    .ok()
+                    .and_then(|value| value.checked_shl(shift))
             });
             match mnemonic.as_str() {
                 "mov" => shifted_immediate.or(source_constant),
@@ -704,7 +714,9 @@ fn update_register_constants(
                 "sub" | "subs" => source_constant
                     .zip(shifted_immediate)
                     .and_then(|(base, value)| base.checked_sub(value)),
-                "orr" => source_constant.zip(shifted_immediate).map(|(base, value)| base | value),
+                "orr" => source_constant
+                    .zip(shifted_immediate)
+                    .map(|(base, value)| base | value),
                 "adr" | "adrp" => shifted_immediate,
                 _ => None,
             }
