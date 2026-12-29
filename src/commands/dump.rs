@@ -27,7 +27,8 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Err(invalid(format!(
             "minidump exceeds the {} MiB inspection limit",
             MAX_DUMP_BYTES / (1024 * 1024)
-        )).into());
+        ))
+        .into());
     }
     let bytes = fs::read(path)?;
     let summary = parse_minidump(&bytes)?;
@@ -159,9 +160,7 @@ fn parse_minidump(bytes: &[u8]) -> Result<DumpSummary, Box<dyn Error>> {
     let stream_count = u32_at(bytes, 8)? as usize;
     let directory_rva = u32_at(bytes, 12)? as usize;
     if stream_count > MAX_STREAMS {
-        return Err(invalid(format!(
-            "minidump stream count exceeds limit {MAX_STREAMS}"
-        )).into());
+        return Err(invalid(format!("minidump stream count exceeds limit {MAX_STREAMS}")).into());
     }
     let directory_size = stream_count
         .checked_mul(12)
@@ -196,9 +195,7 @@ fn parse_system_info(
     summary: &mut DumpSummary,
 ) -> Result<(), Box<dyn Error>> {
     if size < 32 {
-        return Err(invalid(
-            "minidump system-info stream is shorter than 32 bytes",
-        ).into());
+        return Err(invalid("minidump system-info stream is shorter than 32 bytes").into());
     }
     let stream = range(bytes, rva, size, "system-info stream")?;
     summary.architecture = Some(match u16_at(stream, 0)? {
@@ -232,9 +229,7 @@ fn parse_thread_list(
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
-        return Err(invalid(format!(
-            "minidump thread count exceeds limit {MAX_ITEMS}"
-        )).into());
+        return Err(invalid(format!("minidump thread count exceeds limit {MAX_ITEMS}")).into());
     }
     let required = 4_usize
         .checked_add(
@@ -286,9 +281,7 @@ fn parse_module_list(
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
-        return Err(invalid(format!(
-            "minidump module count exceeds limit {MAX_ITEMS}"
-        )).into());
+        return Err(invalid(format!("minidump module count exceeds limit {MAX_ITEMS}")).into());
     }
     let required = 4_usize
         .checked_add(
@@ -330,7 +323,8 @@ fn parse_memory_list(
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump memory range count exceeds limit {MAX_ITEMS}"
-        )).into());
+        ))
+        .into());
     }
     let required = 4_usize
         .checked_add(
@@ -371,7 +365,8 @@ fn parse_memory64_list(
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump memory64 range count exceeds limit {MAX_ITEMS}"
-        )).into());
+        ))
+        .into());
     }
     let required = 16_usize
         .checked_add(
@@ -381,9 +376,7 @@ fn parse_memory64_list(
         )
         .ok_or_else(|| invalid("memory64 descriptor range overflows"))?;
     if required > stream.len() {
-        return Err(invalid(
-            "minidump memory64 descriptors exceed stream bounds",
-        ).into());
+        return Err(invalid("minidump memory64 descriptors exceed stream bounds").into());
     }
     let mut payload_size = 0_u64;
     for index in 0..count {
@@ -429,9 +422,7 @@ fn parse_exception_stream(
 fn minidump_string(bytes: &[u8], rva: usize) -> Result<String, Box<dyn Error>> {
     let byte_length = u32_at(bytes, rva)? as usize;
     if byte_length > MAX_NAME_BYTES || byte_length % 2 != 0 {
-        return Err(invalid(
-            "minidump UTF-16 string length is invalid or exceeds limit",
-        ).into());
+        return Err(invalid("minidump UTF-16 string length is invalid or exceeds limit").into());
     }
     let start = rva
         .checked_add(4)
@@ -445,7 +436,12 @@ fn minidump_string(bytes: &[u8], rva: usize) -> Result<String, Box<dyn Error>> {
         .collect())
 }
 
-fn range<'a>(bytes: &'a [u8], offset: usize, length: usize, label: &str) -> Result<&'a [u8], Box<dyn Error>> {
+fn range<'a>(
+    bytes: &'a [u8],
+    offset: usize,
+    length: usize,
+    label: &str,
+) -> Result<&'a [u8], Box<dyn Error>> {
     let end = offset
         .checked_add(length)
         .ok_or_else(|| invalid(format!("{label} range overflows")))?;

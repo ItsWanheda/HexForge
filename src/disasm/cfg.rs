@@ -727,15 +727,14 @@ fn update_register_constants(
             _ => None,
         },
         DisasmArchitecture::Aarch64 => {
-            let immediate_index = if matches!(
-                mnemonic.as_str(),
-                "add" | "adds" | "sub" | "subs" | "orr"
-            ) && operands.len() >= 3
-            {
-                2
-            } else {
-                1
-            };
+            let immediate_index =
+                if matches!(mnemonic.as_str(), "add" | "adds" | "sub" | "subs" | "orr")
+                    && operands.len() >= 3
+                {
+                    2
+                } else {
+                    1
+                };
             let second_immediate = operands
                 .get(immediate_index)
                 .and_then(|value| parse_signed_immediate_cfg(value));

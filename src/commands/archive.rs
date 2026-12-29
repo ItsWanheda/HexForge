@@ -44,7 +44,8 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Err(invalid(format!(
             "archive exceeds the {} MiB inspection limit",
             MAX_ARCHIVE_BYTES / (1024 * 1024)
-        )).into());
+        ))
+        .into());
     }
     let bytes = fs::read(path)?;
     let mut state = ScanState::default();
@@ -161,8 +162,7 @@ fn scan_zip(
         ));
         return Ok(());
     }
-    let (central_offset, central_size, entry_count, eocd_offset) =
-        locate_central_directory(bytes)?;
+    let (central_offset, central_size, entry_count, eocd_offset) = locate_central_directory(bytes)?;
     if entry_count > MAX_ENTRIES.saturating_sub(state.entries.len()) {
         state.diagnostics.push(format!(
             "entry limit {MAX_ENTRIES} reached at {prefix}; remaining entries skipped"
@@ -175,7 +175,8 @@ fn scan_zip(
     if central_end > bytes.len() || central_end > eocd_offset {
         return Err(invalid(
             "ZIP central directory exceeds file bounds or overlaps the end record",
-        ).into());
+        )
+        .into());
     }
 
     let mut cursor = central_offset;
@@ -184,9 +185,7 @@ fn scan_zip(
             .get(cursor..cursor + 46)
             .ok_or_else(|| invalid("ZIP central-directory entry is truncated"))?;
         if header.get(..4) != Some(CENTRAL_SIGNATURE) {
-            return Err(invalid(
-                "ZIP central-directory entry has an invalid signature",
-            ).into());
+            return Err(invalid("ZIP central-directory entry has an invalid signature").into());
         }
         let flags = u16_at(header, 8)?;
         let method = u16_at(header, 10)?;
@@ -296,16 +295,12 @@ fn scan_zip(
             .ok_or_else(|| invalid("ZIP central-directory cursor overflows"))?;
     }
     if cursor > central_end {
-        return Err(invalid(
-            "ZIP central-directory entries exceed declared directory size",
-        ).into());
+        return Err(invalid("ZIP central-directory entries exceed declared directory size").into());
     }
     Ok(())
 }
 
-fn locate_central_directory(
-    bytes: &[u8],
-) -> Result<(usize, usize, usize, usize), Box<dyn Error>> {
+fn locate_central_directory(bytes: &[u8]) -> Result<(usize, usize, usize, usize), Box<dyn Error>> {
     if bytes.len() < 22 {
         return Err(invalid("truncated ZIP end-of-central-directory record").into());
     }
@@ -331,9 +326,7 @@ fn locate_central_directory(
         return Err(invalid("multi-disk ZIP archives are not supported").into());
     }
     if entries_total == u16::MAX || central_size == u32::MAX || central_offset == u32::MAX {
-        return Err(invalid(
-            "ZIP64 archives are not supported by this bounded reader",
-        ).into());
+        return Err(invalid("ZIP64 archives are not supported by this bounded reader").into());
     }
     let central_offset = central_offset as usize;
     let central_size = central_size as usize;
@@ -343,12 +336,7 @@ fn locate_central_directory(
     if central_end > eocd {
         return Err(invalid("ZIP central directory overlaps its end record").into());
     }
-    Ok((
-        central_offset,
-        central_size,
-        entries_total as usize,
-        eocd,
-    ))
+    Ok((central_offset, central_size, entries_total as usize, eocd))
 }
 
 fn archive_entry_payload<'a>(
@@ -395,9 +383,9 @@ fn archive_entry_payload<'a>(
         .get(local_name_start..local_name_end)
         .ok_or_else(|| invalid("ZIP local filename exceeds file bounds"))?;
     if local_name != central_name {
-        return Err(invalid(
-            "ZIP local filename does not match its central-directory entry",
-        ).into());
+        return Err(
+            invalid("ZIP local filename does not match its central-directory entry").into(),
+        );
     }
     let payload_start = local_name_end
         .checked_add(extra_length)
@@ -417,7 +405,10 @@ fn archive_entry_payload<'a>(
     match central_method {
         0 => {
             if compressed_size != uncompressed_size {
-                return Err(invalid("stored ZIP member has inconsistent compressed and uncompressed sizes").into());
+                return Err(invalid(
+                    "stored ZIP member has inconsistent compressed and uncompressed sizes",
+                )
+                .into());
             }
             Ok(Some(Cow::Borrowed(compressed)))
         }
@@ -439,7 +430,8 @@ fn archive_entry_payload<'a>(
                 return Err(invalid(format!(
                     "DEFLATE size mismatch: declared {uncompressed_size}, decoded {}",
                     output.len()
-                )).into());
+                ))
+                .into());
             }
             Ok(Some(Cow::Owned(output)))
         }
@@ -664,7 +656,10 @@ mod tests {
         assert!(state.entries.iter().any(|entry| {
             entry.path == "inner.zip" && entry.crc_status == "verified" && entry.nested_archive
         }));
-        assert!(state.entries.iter().any(|entry| entry.detected_format == Some("ELF")));
+        assert!(state
+            .entries
+            .iter()
+            .any(|entry| entry.detected_format == Some("ELF")));
     }
 
     fn first_central_entry(bytes: &[u8]) -> usize {
@@ -683,8 +678,7 @@ mod tests {
                 .try_into()
                 .unwrap(),
         );
-        size_mismatch[central + 24..central + 28]
-            .copy_from_slice(&(declared + 1).to_le_bytes());
+        size_mismatch[central + 24..central + 28].copy_from_slice(&(declared + 1).to_le_bytes());
         let mut state = ScanState::default();
         assert!(scan_zip(&size_mismatch, "", 0, &mut state).is_err());
 
@@ -705,7 +699,10 @@ mod tests {
         assert_eq!(state.entries.len(), 1);
         assert_eq!(state.entries[0].crc_status, "mismatch");
         assert!(!state.entries[0].nested_archive);
-        assert!(state.diagnostics.iter().any(|message| message.contains("CRC32 mismatch")));
+        assert!(state
+            .diagnostics
+            .iter()
+            .any(|message| message.contains("CRC32 mismatch")));
     }
 
     #[test]
@@ -718,7 +715,10 @@ mod tests {
         scan_zip(&zip, "", 0, &mut state).unwrap();
         assert_eq!(state.entries.len(), 1);
         assert_eq!(state.entries[0].crc_status, "not_checked");
-        assert!(state.diagnostics.iter().any(|message| message.contains("content inspection limit")));
+        assert!(state
+            .diagnostics
+            .iter()
+            .any(|message| message.contains("content inspection limit")));
     }
 
     #[test]
