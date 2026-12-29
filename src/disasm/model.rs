@@ -199,6 +199,23 @@ pub struct BasicBlock {
 }
 
 impl BasicBlock {
+    pub fn edge_kind(&self, successor: u64) -> &'static str {
+        match self.instructions.last().map(|instruction| instruction.flow) {
+            Some(FlowKind::ConditionalJump) => {
+                if self.instructions.last().and_then(|instruction| instruction.target)
+                    == Some(successor)
+                {
+                    "conditional_taken"
+                } else {
+                    "conditional_fallthrough"
+                }
+            }
+            Some(FlowKind::Jump) => "branch",
+            Some(FlowKind::Normal | FlowKind::Call) => "fallthrough",
+            Some(FlowKind::Return | FlowKind::Trap | FlowKind::Invalid) | None => "unknown",
+        }
+    }
+
     pub fn json(&self) -> JsonValue {
         JsonValue::object([
             ("start", JsonValue::U64(self.start)),
@@ -214,6 +231,15 @@ impl BasicBlock {
             (
                 "successors",
                 JsonValue::array(self.successors.iter().copied().map(JsonValue::U64)),
+            ),
+            (
+                "edges",
+                JsonValue::array(self.successors.iter().copied().map(|target| {
+                    JsonValue::object([
+                        ("to", JsonValue::U64(target)),
+                        ("kind", JsonValue::string(self.edge_kind(target))),
+                    ])
+                })),
             ),
         ])
     }
@@ -658,7 +684,12 @@ impl AnalysisReport {
         for function in &self.functions {
             for block in &function.blocks {
                 for successor in &block.successors {
-                    output.push_str(&format!("  n{:X} -> n{:X};\n", block.start, successor));
+                    output.push_str(&format!(
+                        "  n{:X} -> n{:X} [label=\\\"{}\\\"];\\n",
+                        block.start,
+                        successor,
+                        block.edge_kind(*successor)
+                    ));\n", block.start, successor));
                 }
             }
         }
@@ -708,6 +739,39 @@ mod tests {
             declared_size: None,
             blocks: Vec::new(),
         }
+    }
+
+    #[test]
+    fn classifies_cfg_successors_as_taken_fallthrough_and_branch_edges() {
+        use super::{BasicBlock, FlowKind, Instruction};
+
+        let branch = Instruction {
+            file_offset: 0,
+            address: 0x1000,
+            size: 4,
+            instruction_id: 0,
+            bytes: vec![0; 4],
+            mnemonic: "b.eq".to_string(),
+            operands: "0x2000".to_string(),
+            operand_details: Vec::new(),
+            registers_read: Vec::new(),
+            registers_written: Vec::new(),
+            groups: Vec::new(),
+            annotations: Vec::new(),
+            flow: FlowKind::ConditionalJump,
+            target: Some(0x2000),
+        };
+        let block = BasicBlock {
+            start: 0x1000,
+            end: 0x1004,
+            instructions: vec![branch],
+            successors: vec![0x1004, 0x2000],
+        };
+        assert_eq!(block.edge_kind(0x2000), "conditional_taken");
+        assert_eq!(block.edge_kind(0x1004), "conditional_fallthrough");
+        let json = block.json().to_json();
+        assert!(json.contains("conditional_taken"));
+        assert!(json.contains("conditional_fallthrough"));
     }
 
     #[test]
