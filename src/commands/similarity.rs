@@ -132,7 +132,7 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
             }
             if window_len == SHINGLE_WIDTH {
                 let start = offset + 1 - SHINGLE_WIDTH as u64;
-                if start % stride == 0 && shingles.len() < MAX_SHINGLES {
+                if start.is_multiple_of(stride) && shingles.len() < MAX_SHINGLES {
                     shingles.insert(stable_shingle_hash(window));
                 }
             }
