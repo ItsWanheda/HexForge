@@ -58,8 +58,43 @@ def main() -> int:
         )
         return 1
 
+    disassembly = subprocess.run(
+        [str(hexforge), "disasm", str(fixture), "--json"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if disassembly.returncode != 0:
+        print(disassembly.stderr, file=sys.stderr)
+        return disassembly.returncode
+    try:
+        analysis = json.loads(disassembly.stdout)
+    except json.JSONDecodeError as error:
+        print(f"HexForge returned invalid disassembly JSON: {error}", file=sys.stderr)
+        print(disassembly.stdout, file=sys.stderr)
+        return 1
+    if analysis.get("format") != expected_format:
+        print(
+            f"disassembler expected {expected_format}, received {analysis.get('format')!r}",
+            file=sys.stderr,
+        )
+        return 1
+    if analysis.get("function_count", 0) < 1 or analysis.get("instruction_count", 0) < 1:
+        print(
+            "native executable produced no discovered functions or decoded instructions",
+            file=sys.stderr,
+        )
+        print(json.dumps(analysis, indent=2), file=sys.stderr)
+        return 1
+
     print(f"Validated {expected_format} fixture: {fixture.name}")
     print(f"Detected structures: {', '.join(formats)}")
+    print(
+        f"Disassembly: {analysis['architecture']} | "
+        f"{analysis['function_count']} functions | "
+        f"{analysis['block_count']} blocks | "
+        f"{analysis['instruction_count']} instructions"
+    )
     return 0
 
 
