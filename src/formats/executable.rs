@@ -3300,7 +3300,6 @@ fn inspect_macho<R: Read + Seek>(
     })
 }
 
-
 struct BoundedSliceReader<'a, R> {
     source: &'a mut R,
     base: u64,
@@ -3325,7 +3324,9 @@ impl<R: Read + Seek> Read for BoundedSliceReader<'_, R> {
             return Ok(0);
         }
         let remaining = self.length - self.position;
-        let allowed = buffer.len().min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        let allowed = buffer
+            .len()
+            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
         let absolute = self
             .base
             .checked_add(self.position)
@@ -3455,7 +3456,9 @@ fn inspect_macho_fat<R: Read + Seek>(
             slice_ranges.push((offset, end.unwrap_or(offset), index));
         }
         if alignment >= 64 {
-            validation.push(format!("architecture slice {index} has invalid alignment exponent {alignment}"));
+            validation.push(format!(
+                "architecture slice {index} has invalid alignment exponent {alignment}"
+            ));
         } else {
             let alignment_bytes = 1_u64 << alignment;
             if offset % alignment_bytes != 0 {
@@ -3482,9 +3485,11 @@ fn inspect_macho_fat<R: Read + Seek>(
                 if let Some(slice_magic) = read_at(file, file_size, offset, 4)? {
                     if is_thin_macho_magic(&slice_magic) {
                         let prefix_length = usize::try_from(size.min(64)).unwrap_or(64);
-                        if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)? {
+                        if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)?
+                        {
                             let mut bounded = BoundedSliceReader::new(file, offset, size);
-                            if let Some(report) = inspect_macho(&mut bounded, &slice_prefix, size)? {
+                            if let Some(report) = inspect_macho(&mut bounded, &slice_prefix, size)?
+                            {
                                 let image_format = report.format;
                                 let mut summary = Vec::new();
                                 for (name, value) in report.fields {
@@ -3503,7 +3508,8 @@ fn inspect_macho_fat<R: Read + Seek>(
                                             | "validation"
                                     ) && !value.is_empty()
                                     {
-                                        let compact = value.lines().take(8).collect::<Vec<_>>().join("; ");
+                                        let compact =
+                                            value.lines().take(8).collect::<Vec<_>>().join("; ");
                                         if !compact.is_empty() {
                                             summary.push(format!("{name}: {compact}"));
                                         }
@@ -3519,10 +3525,14 @@ fn inspect_macho_fat<R: Read + Seek>(
                     }
                 }
             } else {
-                validation.push(format!("architecture slice {index} is too short to contain a Mach-O magic"));
+                validation.push(format!(
+                    "architecture slice {index} is too short to contain a Mach-O magic"
+                ));
             }
             if slice_end <= offset {
-                validation.push(format!("architecture slice {index} has an invalid empty range"));
+                validation.push(format!(
+                    "architecture slice {index} has an invalid empty range"
+                ));
             }
         }
     }
@@ -3532,8 +3542,7 @@ fn inspect_macho_fat<R: Read + Seek>(
         if pair[1].0 < pair[0].1 {
             validation.push(format!(
                 "architecture slices {} and {} overlap",
-                pair[0].2,
-                pair[1].2
+                pair[0].2, pair[1].2
             ));
         }
     }
@@ -3550,7 +3559,8 @@ fn inspect_macho_fat<R: Read + Seek>(
     fields.push((
         "validation",
         if validation.is_empty() {
-            "architecture table, alignment, slice ranges and thin images passed basic bounds checks".to_string()
+            "architecture table, alignment, slice ranges and thin images passed basic bounds checks"
+                .to_string()
         } else {
             validation.join("; ")
         },
@@ -3944,15 +3954,18 @@ mod tests {
         let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
 
         assert_eq!(report.format, "ELF");
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "program headers" && value.contains("1 entries")
-        }));
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "section headers" && value.contains("1 entries")
-        }));
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "ELF header size" && value == "64 bytes"
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "program headers" && value.contains("1 entries") }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "section headers" && value.contains("1 entries") }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "ELF header size" && value == "64 bytes" }));
         let validation = report
             .fields
             .iter()
@@ -4173,12 +4186,14 @@ mod tests {
         let size = bytes.len() as u64;
         let (path, mut file) = temporary_file(&bytes);
         let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "program headers" && value.starts_with("1 entries")
-        }));
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "section headers" && value.starts_with("2 entries")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "program headers" && value.starts_with("1 entries") }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "section headers" && value.starts_with("2 entries") }));
         assert!(!report.fields.iter().any(|(name, value)| {
             *name == "validation" && value.contains("extended numbering")
         }));
@@ -4198,8 +4213,7 @@ mod tests {
 
         let optional = 0x98;
         bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
-        bytes[optional + 24..optional + 32]
-            .copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 24..optional + 32].copy_from_slice(&0x140000000_u64.to_le_bytes());
         bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
         bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[optional + 56..optional + 60].copy_from_slice(&0x3000_u32.to_le_bytes());
@@ -4215,7 +4229,8 @@ mod tests {
         bytes[section_table + 12..section_table + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
         bytes[section_table + 16..section_table + 20].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[section_table + 20..section_table + 24].copy_from_slice(&0x200_u32.to_le_bytes());
-        bytes[section_table + 36..section_table + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+        bytes[section_table + 36..section_table + 40]
+            .copy_from_slice(&0x40000040_u32.to_le_bytes());
 
         let second_section = section_table + 40;
         bytes[second_section..second_section + 8].copy_from_slice(b".two\0\0\0\0");
@@ -4223,7 +4238,8 @@ mod tests {
         bytes[second_section + 12..second_section + 16].copy_from_slice(&0x1200_u32.to_le_bytes());
         bytes[second_section + 16..second_section + 20].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[second_section + 20..second_section + 24].copy_from_slice(&0x600_u32.to_le_bytes());
-        bytes[second_section + 36..second_section + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+        bytes[second_section + 36..second_section + 40]
+            .copy_from_slice(&0x40000040_u32.to_le_bytes());
 
         // First descriptor ends exactly at the first section's virtual boundary.
         bytes[0x3EC + 12..0x3EC + 16].copy_from_slice(&0x1230_u32.to_le_bytes());
@@ -4266,5 +4282,4 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
-
 }
