@@ -1473,11 +1473,29 @@ fn map_rva_string<R: Read + Seek>(
     address_map: &AddressMap,
     rva: u32,
 ) -> io::Result<Option<String>> {
-    let Some(offset) = address_map.rva_to_file_offset(RelativeVirtualAddress(u64::from(rva)), 1)
-    else {
-        return Ok(None);
-    };
-    read_c_string(file, file_size, offset.0)
+    let mut bytes = Vec::new();
+    for index in 0..MAX_STRING_BYTES {
+        let Some(current_rva) = u64::from(rva)
+            .checked_add(index as u64)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(offset) = address_map.rva_to_file_offset(
+            RelativeVirtualAddress(u64::from(current_rva)),
+            1,
+        ) else {
+            return Ok(None);
+        };
+        let Some(byte) = read_at(file, file_size, offset.0, 1)? else {
+            return Ok(None);
+        };
+        if byte[0] == 0 {
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        bytes.push(byte[0]);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn pe_pointer_to_rva(value: u32, rva_based: bool, image_base: u64) -> Option<u32> {
