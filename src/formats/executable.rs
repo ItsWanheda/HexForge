@@ -419,7 +419,7 @@ fn inspect_elf(file: &mut File, file_size: u64) -> io::Result<StructureReport> {
     let shnum = usize::from(u16_at(&header, if is_64 { 60 } else { 48 }, little).unwrap_or(0));
     let shstrndx = usize::from(u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0));
 
-    fields.push(("class", if is_64 { "ELF64".to_string() } else { "ELF32".to_string() }));
+    fields.push(("class", if is_64 { "64-bit (ELF64)".to_string() } else { "32-bit (ELF32)".to_string() }));
     fields.push(("byte order", if little { "little-endian".to_string() } else { "big-endian".to_string() }));
     fields.push(("type", format!("{} ({})", hex(u64::from(file_type)), elf_type(file_type))));
     fields.push(("machine", format!("{} ({})", hex(u64::from(machine)), elf_machine(machine))));
