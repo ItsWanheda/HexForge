@@ -7,7 +7,7 @@ pub mod png;
 pub mod zip;
 
 use crate::io_utils::{open_read, read_up_to};
-use model::{Diagnostic, DiagnosticSeverity};
+use self::model::{Diagnostic, DiagnosticSeverity};
 use std::io;
 use std::path::Path;
 
@@ -70,7 +70,7 @@ impl StructureReport {
                     code,
                     severity,
                     file_offset: None,
-                    message: message.clone(),
+                    message: message.to_string(),
                 })
             })
             .collect()
