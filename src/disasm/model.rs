@@ -261,10 +261,40 @@ pub struct Function {
 impl Function {
     pub fn discovery_confidence(&self) -> &'static str {
         match self.source.as_str() {
-            "entry-point" | "symbol" | "symbol-call" | "user-entry" => "high",
-            "direct-call" | "indirect-register-call" => "medium",
+            "entry-point"
+            | "symbol"
+            | "symbol-call"
+            | "symbol-indirect-call"
+            | "user-entry" => "high",
+            "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call" => "medium",
             "prologue-heuristic" => "low",
             _ => "unknown",
+        }
+    }
+
+    pub fn discovery_evidence(&self) -> Vec<&'static str> {
+        match self.source.as_str() {
+            "entry-point" => vec!["format-declared executable entry point"],
+            "symbol" => vec!["function symbol table entry"],
+            "symbol-call" | "symbol-indirect-call" => {
+                vec!["symbol-backed function target", "decoded call reference"]
+            }
+            "user-entry" => vec!["explicit user-supplied entry address"],
+            "direct-call" => vec!["decoded direct call target"],
+            "indirect-register-call" => {
+                vec!["indirect call target resolved from tracked register constants"]
+            }
+            "cfg-constant-indirect-call" => vec![
+                "indirect call target resolved by CFG register-constant propagation",
+                "all incoming paths agreed on the target register value",
+            ],
+            "prologue-heuristic" => vec![
+                "architecture-specific prologue signature matched",
+                "bounded sequential instruction decoding validated the candidate",
+                "no symbol or declared function size corroborates this boundary",
+                "low-confidence candidate may still be code or embedded data",
+            ],
+            _ => vec!["discovery source is not classified"],
         }
     }
 
@@ -281,6 +311,14 @@ impl Function {
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
             ("confidence", JsonValue::string(self.discovery_confidence())),
+            (
+                "boundary_evidence",
+                JsonValue::array(
+                    self.discovery_evidence()
+                        .into_iter()
+                        .map(JsonValue::string),
+                ),
+            ),
             ("architecture", JsonValue::string(self.architecture.label())),
             (
                 "declared_size",
