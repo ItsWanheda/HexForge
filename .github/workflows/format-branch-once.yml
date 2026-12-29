@@ -30,8 +30,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet; then
-            git add -u
-            git add -A .github/workflows/format-branch-once.yml
+            git add -A
             git commit -m "style: format Phase D workbench modules"
             git push origin HEAD:feat/hexforge-reverse-engineering-platform
           fi
