@@ -1,6 +1,5 @@
 use super::model::{AddressMap, AddressMapping, FileOffset, RelativeVirtualAddress, ResourceLimits};
 use super::StructureReport;
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 
 const LIMITS: ResourceLimits = ResourceLimits { max_table_entries: 4096, max_table_bytes: 16 * 1024 * 1024, max_string_bytes: 4096, max_macho_architectures: 128 };
@@ -29,7 +28,7 @@ struct ElfSection {
     entry_size: u64,
 }
 
-fn read_at(file: &mut File, file_size: u64, offset: u64, length: usize) -> io::Result<Option<Vec<u8>>> {
+fn read_at<R: Read + Seek>(file: &mut R, file_size: u64, offset: u64, length: usize) -> io::Result<Option<Vec<u8>>> {
     let Some(end) = offset.checked_add(length as u64) else {
         return Ok(None);
     };
@@ -66,7 +65,7 @@ fn fixed_name(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).trim().to_string()
 }
 
-fn read_c_string(file: &mut File, file_size: u64, offset: u64) -> io::Result<Option<String>> {
+fn read_c_string<R: Read + Seek>(file: &mut R, file_size: u64, offset: u64) -> io::Result<Option<String>> {
     if offset >= file_size {
         return Ok(None);
     }
@@ -82,7 +81,7 @@ fn hex(value: u64) -> String {
     format!("0x{value:X}")
 }
 
-pub fn inspect(file: &mut File, prefix: &[u8], file_size: u64) -> io::Result<Option<StructureReport>> {
+pub fn inspect<R: Read + Seek>(file: &mut R, prefix: &[u8], file_size: u64) -> io::Result<Option<StructureReport>> {
     if prefix.starts_with(b"MZ") {
         return inspect_pe(file, file_size).map(Some);
     }
@@ -103,7 +102,7 @@ pub fn inspect(file: &mut File, prefix: &[u8], file_size: u64) -> io::Result<Opt
     }
 }
 
-fn inspect_pe(file: &mut File, file_size: u64) -> io::Result<StructureReport> {
+fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<StructureReport> {
     let mut fields = Vec::new();
     let Some(dos) = read_at(file, file_size, 0, 64)? else {
         fields.push(("validation", "truncated DOS header".to_string()));
@@ -387,7 +386,7 @@ fn pe_subsystem(subsystem: u16) -> &'static str {
     }
 }
 
-fn inspect_elf(file: &mut File, file_size: u64) -> io::Result<StructureReport> {
+fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<StructureReport> {
     let mut fields = Vec::new();
     let Some(ident) = read_at(file, file_size, 0, 16)? else {
         return Ok(StructureReport { format: "ELF", fields: vec![("validation", "truncated ELF identification".to_string())] });
@@ -590,7 +589,7 @@ fn elf_section_type(value: u32) -> &'static str {
     match value { 0 => "NULL", 1 => "PROGBITS", 2 => "SYMTAB", 3 => "STRTAB", 4 => "RELA", 5 => "HASH", 6 => "DYNAMIC", 7 => "NOTE", 8 => "NOBITS", 9 => "REL", 11 => "DYNSYM", 14 => "INIT_ARRAY", 15 => "FINI_ARRAY", 16 => "PREINIT_ARRAY", 17 => "GROUP", 18 => "SYMTAB_SHNDX", _ => "OTHER" }
 }
 
-fn inspect_macho(file: &mut File, prefix: &[u8], file_size: u64) -> io::Result<StructureReport> {
+fn inspect_macho<R: Read + Seek>(file: &mut R, prefix: &[u8], file_size: u64) -> io::Result<StructureReport> {
     let magic: [u8; 4] = prefix[..4].try_into().unwrap_or([0; 4]);
     let fat = matches!(magic, [0xCA, 0xFE, 0xBA, 0xBE] | [0xBE, 0xBA, 0xFE, 0xCA] | [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]);
     if fat {
@@ -737,7 +736,7 @@ fn inspect_macho(file: &mut File, prefix: &[u8], file_size: u64) -> io::Result<S
     Ok(StructureReport { format: if is_64 { "Mach-O 64-bit" } else { "Mach-O 32-bit" }, fields })
 }
 
-fn inspect_macho_fat(file: &mut File, magic: [u8; 4], file_size: u64) -> io::Result<StructureReport> {
+fn inspect_macho_fat<R: Read + Seek>(file: &mut R, magic: [u8; 4], file_size: u64) -> io::Result<StructureReport> {
     let little = matches!(magic, [0xBE, 0xBA, 0xFE, 0xCA] | [0xBF, 0xBA, 0xFE, 0xCA]);
     let is_64 = matches!(magic, [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]);
     let mut fields = Vec::new();
