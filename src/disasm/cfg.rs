@@ -379,6 +379,7 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
     }
 
     let mut blocks = Vec::new();
+    let leader_set = leaders.clone();
     let mut assigned = HashSet::new();
     for leader in leaders {
         if assigned.contains(&leader) {
@@ -409,7 +410,7 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
             let Some(next) = instruction.next_address() else {
                 break;
             };
-            if leaders_contains_next(&instructions, next) {
+            if leader_set.contains(&next) {
                 break;
             }
             current = next;
@@ -471,21 +472,6 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
     }
     blocks.sort_by_key(|block| block.start);
     blocks
-}
-
-fn leaders_contains_next(
-    instructions: &BTreeMap<u64, super::model::Instruction>,
-    next: u64,
-) -> bool {
-    if !instructions.contains_key(&next) {
-        return false;
-    }
-    instructions.values().any(|instruction| {
-        matches!(
-            instruction.flow,
-            FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return | FlowKind::Trap
-        ) && instruction.next_address() == Some(next)
-    })
 }
 
 #[cfg(test)]
