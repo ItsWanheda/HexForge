@@ -104,9 +104,10 @@ hexforge search firmware.bin --binary "01001000 10001011"
 
 hexforge compare original.bin modified.bin --max-diffs 50
 hexforge compare original.bin modified.bin --fail-on-diff
+hexforge compare original.exe modified.exe --disasm --json
 ```
 
-`--fail-on-diff` returns exit code `3` when at least one byte position differs.
+By default, `compare` reports byte-level differences. The `--disasm` mode compares discovered functions, instruction fingerprints, and control-flow structure in PE, ELF, and Mach-O files. It pairs functions by address, then by a unique symbol name, and reports function additions/removals/changes plus analysis-limit diagnostics. `--fail-on-diff` returns exit code `3` when the selected comparison mode finds differences.
 
 ### Inspect file types and structures
 
