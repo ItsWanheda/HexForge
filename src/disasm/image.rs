@@ -1546,8 +1546,10 @@ mod tests {
             write_thin_x86_64_macho(&mut bytes, offset as usize, 3);
         }
 
-        let mut options = ImageOptions::default();
-        options.slice_index = 0;
+        let options = ImageOptions {
+            slice_index: 0,
+            ..ImageOptions::default()
+        };
         let error = load_image_from_bytes(
             Path::new("invalid-unselected-universal-macho"),
             &bytes,
