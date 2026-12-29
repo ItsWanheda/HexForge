@@ -613,7 +613,9 @@ mod tests {
     use super::build_sandbox_args;
     use super::{build_qemu_args, detect_elf_target};
     use std::fs;
-    use std::path::{Path, PathBuf};
+    #[cfg(target_os = "linux")]
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
