@@ -1757,7 +1757,9 @@ mod tests {
 
     #[test]
     fn drops_register_constants_across_calls_without_abi_clobber_model() {
-        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+        use super::{
+            propagate_register_constants, resolve_indirect_register_target_from_constants,
+        };
 
         let mut load = instruction(0x1800, FlowKind::Normal, None);
         load.size = 4;
@@ -1770,11 +1772,7 @@ mod tests {
         branch.size = 4;
         branch.mnemonic = "jr".to_string();
         branch.operands = "$t9".to_string();
-        let instructions = BTreeMap::from([
-            (0x1800, load),
-            (0x1804, call),
-            (0x1808, branch),
-        ]);
+        let instructions = BTreeMap::from([(0x1800, load), (0x1804, call), (0x1808, branch)]);
         let (incoming, limited) =
             propagate_register_constants(&instructions, 0x1800, DisasmArchitecture::Mips32);
         assert!(!limited);
