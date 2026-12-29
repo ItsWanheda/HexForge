@@ -1472,6 +1472,18 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let raw_shstrndx = u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0);
     let mut shstrndx = usize::from(raw_shstrndx);
     let mut extended_numbering_errors = Vec::new();
+    if ident[6] != 1 {
+        extended_numbering_errors.push(format!(
+            "invalid ELF identification version {}; expected 1",
+            ident[6]
+        ));
+    }
+    let elf_version = u32_at(&header, 20, little).unwrap_or(0);
+    if elf_version != 1 {
+        extended_numbering_errors.push(format!(
+            "invalid ELF header version {elf_version}; expected 1"
+        ));
+    }
     let needs_section_zero =
         raw_phnum == 0xFFFF || (raw_shnum == 0 && shoff != 0) || raw_shstrndx == 0xFFFF;
     if needs_section_zero {
@@ -1479,6 +1491,12 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         if shoff == 0 || shentsize < minimum_section_size {
             extended_numbering_errors
                 .push("ELF extended numbering requires a valid section header zero".to_string());
+            if raw_phnum == 0xFFFF {
+                phnum = 0;
+            }
+            if raw_shstrndx == 0xFFFF {
+                shstrndx = 0;
+            }
         } else if let Some(section_zero) = read_at(file, file_size, shoff, minimum_section_size)? {
             if raw_shnum == 0 && shoff != 0 {
                 let extended_count = if is_64 {
@@ -1503,6 +1521,12 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         } else {
             extended_numbering_errors
                 .push("ELF section header zero is outside file bounds".to_string());
+            if raw_phnum == 0xFFFF {
+                phnum = 0;
+            }
+            if raw_shstrndx == 0xFFFF {
+                shstrndx = 0;
+            }
         }
     }
     let declared_header_size =
@@ -1537,7 +1561,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     fields.push(("ELF ABI version", ident[7].to_string()));
     if declared_header_size != header_size {
         extended_numbering_errors.push(format!(
-            "ELF header declares size {declared_header_size}, expected {header_size}"
+            "invalid ELF header size {declared_header_size}; expected {header_size}"
         ));
     }
     fields.push((
@@ -1550,10 +1574,10 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     ));
 
     if phnum > MAX_TABLE_ENTRIES || shnum > MAX_TABLE_ENTRIES {
-        fields.push((
-            "validation",
-            format!("program or section header count exceeds parser limit {MAX_TABLE_ENTRIES}"),
+        extended_numbering_errors.push(format!(
+            "program or section header count exceeds parser limit {MAX_TABLE_ENTRIES}"
         ));
+        fields.push(("validation", extended_numbering_errors.join("; ")));
         return Ok(StructureReport {
             format: "ELF",
             fields,
@@ -1690,6 +1714,11 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         }
     }
 
+    if shstrndx != 0 && shstrndx >= sections.len() {
+        extended_numbering_errors.push(format!(
+            "ELF section-name string table index {shstrndx} is outside the section table"
+        ));
+    }
     let names = sections
         .get(shstrndx)
         .and_then(|section| {
