@@ -252,3 +252,4 @@ HexForge reads source files without modifying them. Export creates a separate fi
 ## License
 
 HexForge is licensed under the [MIT License](LICENSE).
+\nSee [Executable Format Analysis](docs/EXECUTABLE_ANALYSIS.md) for the per-format coverage, parser safety limits, and Phase B completion gates.\n
