@@ -44,7 +44,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Err(invalid(format!(
             "archive exceeds the {} MiB inspection limit",
             MAX_ARCHIVE_BYTES / (1024 * 1024)
-        )));
+        )).into());
     }
     let bytes = fs::read(path)?;
     let mut state = ScanState::default();
@@ -175,7 +175,7 @@ fn scan_zip(
     if central_end > bytes.len() || central_end > eocd_offset {
         return Err(invalid(
             "ZIP central directory exceeds file bounds or overlaps the end record",
-        ));
+        ).into());
     }
 
     let mut cursor = central_offset;
@@ -186,7 +186,7 @@ fn scan_zip(
         if header.get(..4) != Some(CENTRAL_SIGNATURE) {
             return Err(invalid(
                 "ZIP central-directory entry has an invalid signature",
-            ));
+            ).into());
         }
         let flags = u16_at(header, 8)?;
         let method = u16_at(header, 10)?;
@@ -199,7 +199,7 @@ fn scan_zip(
         let disk_number = u16_at(header, 34)?;
         let local_offset = u32_at(header, 42)? as u64;
         if disk_number != 0 {
-            return Err(invalid("multi-disk ZIP entries are not supported"));
+            return Err(invalid("multi-disk ZIP entries are not supported").into());
         }
         if compressed_size == u32::MAX as u64
             || uncompressed_size == u32::MAX as u64
@@ -298,7 +298,7 @@ fn scan_zip(
     if cursor > central_end {
         return Err(invalid(
             "ZIP central-directory entries exceed declared directory size",
-        ));
+        ).into());
     }
     Ok(())
 }
@@ -307,7 +307,7 @@ fn locate_central_directory(
     bytes: &[u8],
 ) -> Result<(usize, usize, usize, usize), Box<dyn Error>> {
     if bytes.len() < 22 {
-        return Err(invalid("truncated ZIP end-of-central-directory record"));
+        return Err(invalid("truncated ZIP end-of-central-directory record").into());
     }
     let search_start = bytes.len().saturating_sub(22 + u16::MAX as usize);
     let eocd = (search_start..=bytes.len() - 22)
@@ -325,15 +325,15 @@ fn locate_central_directory(
         .checked_add(22 + comment_length)
         .ok_or_else(|| invalid("ZIP end record range overflows"))?;
     if eocd_end > bytes.len() {
-        return Err(invalid("ZIP end-record comment exceeds file bounds"));
+        return Err(invalid("ZIP end-record comment exceeds file bounds").into());
     }
     if disk != 0 || central_disk != 0 || entries_on_disk != entries_total {
-        return Err(invalid("multi-disk ZIP archives are not supported"));
+        return Err(invalid("multi-disk ZIP archives are not supported").into());
     }
     if entries_total == u16::MAX || central_size == u32::MAX || central_offset == u32::MAX {
         return Err(invalid(
             "ZIP64 archives are not supported by this bounded reader",
-        ));
+        ).into());
     }
     let central_offset = central_offset as usize;
     let central_size = central_size as usize;
@@ -341,7 +341,7 @@ fn locate_central_directory(
         .checked_add(central_size)
         .ok_or_else(|| invalid("ZIP central-directory range overflows"))?;
     if central_end > eocd {
-        return Err(invalid("ZIP central directory overlaps its end record"));
+        return Err(invalid("ZIP central directory overlaps its end record").into());
     }
     Ok((
         central_offset,
@@ -376,7 +376,7 @@ fn archive_entry_payload<'a>(
         .get(offset..local_header_end)
         .ok_or_else(|| invalid("ZIP local file header exceeds file bounds"))?;
     if local.get(..4) != Some(LOCAL_SIGNATURE) {
-        return Err(invalid("ZIP local file header has an invalid signature"));
+        return Err(invalid("ZIP local file header has an invalid signature").into());
     }
     let local_flags = u16_at(local, 6)?;
     let local_method = u16_at(local, 8)?;
@@ -397,7 +397,7 @@ fn archive_entry_payload<'a>(
     if local_name != central_name {
         return Err(invalid(
             "ZIP local filename does not match its central-directory entry",
-        ));
+        ).into());
     }
     let payload_start = local_name_end
         .checked_add(extra_length)
@@ -408,7 +408,7 @@ fn archive_entry_payload<'a>(
         .checked_add(payload_size)
         .ok_or_else(|| invalid("ZIP local payload range overflows"))?;
     if payload_end > central_offset {
-        return Err(invalid("ZIP local payload overlaps the central directory"));
+        return Err(invalid("ZIP local payload overlaps the central directory").into());
     }
     let compressed = bytes
         .get(payload_start..payload_end)
@@ -417,7 +417,7 @@ fn archive_entry_payload<'a>(
     match central_method {
         0 => {
             if compressed_size != uncompressed_size {
-                return Err(invalid("stored ZIP member has inconsistent compressed and uncompressed sizes"));
+                return Err(invalid("stored ZIP member has inconsistent compressed and uncompressed sizes").into());
             }
             Ok(Some(Cow::Borrowed(compressed)))
         }
@@ -433,13 +433,13 @@ fn archive_entry_payload<'a>(
                 .take(MAX_ENTRY_BYTES + 1)
                 .read_to_end(&mut output)?;
             if output.len() as u64 > MAX_ENTRY_BYTES {
-                return Err(invalid("DEFLATE output exceeds per-entry inspection limit"));
+                return Err(invalid("DEFLATE output exceeds per-entry inspection limit").into());
             }
             if output.len() as u64 != uncompressed_size {
                 return Err(invalid(format!(
                     "DEFLATE size mismatch: declared {uncompressed_size}, decoded {}",
                     output.len()
-                )));
+                )).into());
             }
             Ok(Some(Cow::Owned(output)))
         }
