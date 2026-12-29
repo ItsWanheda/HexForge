@@ -38,7 +38,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Search | Hex, UTF-8/ASCII, byte-aligned binary patterns; overlapping and cross-buffer matches |
 | Comparison | Streaming byte comparison, size differences, bounded difference samples |
 | File recognition | Curated magic-byte signatures for common executable, archive, image, audio, document, and database formats |
-| Structure readers | PE headers, sections, data directories, imports and exports; ELF segments, sections, symbols, relocations and dependencies; Mach-O load commands, segments, sections, dylibs and symbols; PNG, ZIP and PDF headers |
+| Structure readers | PE headers, sections, imports/exports, resources, base relocations, certificates and debug/TLS/load-config metadata; ELF segments, sections, dynamic symbols, relocations, notes/build IDs and dependencies; Mach-O load commands, segments, sections, symbols, relocations, export tries, dylibs, code-signature metadata and universal slices; PNG, ZIP and PDF headers |
 | Statistical analysis | Shannon entropy, 256-bin byte frequencies, printable-byte and zero-byte counts |
 | String analysis | Printable ASCII, UTF-16LE, UTF-16BE, null-byte regions, repeated byte sequences |
 | Visualization | Text histogram and fixed-size offset map |
@@ -115,7 +115,7 @@ hexforge signatures unknown.bin
 hexforge structure firmware.bin
 ```
 
-The executable readers perform bounded static table analysis for PE, ELF, and Mach-O: PE imports/exports and RVA mapping; ELF program/section headers, symbol summaries, relocation counts and dynamic dependencies; Mach-O load commands, segment/section metadata, dylibs, symbols and universal slices. PNG, ZIP, and PDF retain their lightweight readers. These parsers do not decompress or execute content, validate every relocation/resource, verify digital signatures, or establish file safety.
+The executable readers perform bounded static table analysis for PE, ELF, and Mach-O. PE analysis includes RVA mapping, imports/exports, resource trees, base-relocation entries, WIN_CERTIFICATE metadata, CodeView/PDB references, TLS callbacks and selected load-configuration fields. ELF analysis includes program/section headers, dynamic imports/exports, relocation previews, PT_DYNAMIC dependencies, notes and GNU build IDs. Mach-O analysis includes load commands, sections, relocation previews, symbols/imports/exports, export-trie entries, dylibs, UUID/build-version metadata, code-signature blob metadata and universal slices. Signature metadata is inspected, not cryptographically verified. These parsers do not execute or decompress content and are not complete format validators or file-safety verdicts.
 
 ### Analyze and extract
 
