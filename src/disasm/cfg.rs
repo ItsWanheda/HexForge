@@ -568,6 +568,12 @@ mod tests {
         assert_eq!(report.functions.len(), 2);
         assert!(report.cross_references.iter().any(|xref| xref.kind.label() == "call"));
         assert_eq!(report.instruction_count(), 5);
+        let assembly = report.assembly();
+        assert!(assembly.contains(".globl entry"));
+        assert!(assembly.contains("call"));
+        let call_graph = report.call_graph_dot();
+        assert!(call_graph.contains("digraph HexForgeCallGraph"));
+        assert!(call_graph.contains("f1000 -> f1008"));
     }
 
     #[test]
