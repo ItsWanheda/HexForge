@@ -80,15 +80,18 @@ pub enum Commands {
     /// Search a file for a hexadecimal, ASCII, or byte-aligned binary pattern.
     Search(SearchArgs),
 
-    /// Compare two files byte by byte.
+    /// Compare files byte by byte or compare executable disassembly structure.
     Compare {
         /// Original file.
         original: PathBuf,
         /// File to compare against the original.
         modified: PathBuf,
-        /// Maximum number of individual differences to print.
+        /// Maximum number of difference rows to print.
         #[arg(long, default_value_t = 100)]
         max_diffs: usize,
+        /// Compare discovered functions, instructions, and control-flow graphs instead of bytes.
+        #[arg(long)]
+        disasm: bool,
         /// Return exit code 3 when any differences are found (useful in scripts).
         #[arg(long)]
         fail_on_diff: bool,
