@@ -250,6 +250,22 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
             fields,
         });
     }
+    if let Some(expected_64) = pe_machine_expected_class(machine) {
+        if expected_64 != is_64 {
+            fields.push((
+                "validation",
+                format!(
+                    "{} machine is inconsistent with {} optional-header class",
+                    pe_machine(machine),
+                    if is_64 { "PE32+" } else { "PE32" }
+                ),
+            ));
+            return Ok(StructureReport {
+                format: "PE",
+                fields,
+            });
+        }
+    }
 
     let directory_offset = if is_64 { 112 } else { 96 };
     let directory_count_offset = if is_64 { 108 } else { 92 };
@@ -1966,6 +1982,14 @@ fn pe_overlay_report(
     )
 }
 
+fn pe_machine_expected_class(machine: u16) -> Option<bool> {
+    match machine {
+        0x014C | 0x01C0 | 0x01C4 | 0x5032 => Some(false),
+        0x8664 | 0xAA64 | 0x0200 | 0x5064 => Some(true),
+        _ => None,
+    }
+}
+
 fn pe_machine(machine: u16) -> &'static str {
     match machine {
         0x014C => "x86",
@@ -2057,6 +2081,15 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let raw_shstrndx = u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0);
     let mut shstrndx = usize::from(raw_shstrndx);
     let mut extended_numbering_errors = Vec::new();
+    if let Some(expected_64) = elf_machine_expected_class(machine) {
+        if expected_64 != is_64 {
+            extended_numbering_errors.push(format!(
+                "{} machine is incompatible with ELFCLASS{}",
+                elf_machine(machine),
+                if is_64 { 64 } else { 32 }
+            ));
+        }
+    }
     if ident[6] != 1 {
         extended_numbering_errors.push(format!(
             "invalid ELF identification version {}; expected 1",
@@ -2930,6 +2963,17 @@ fn elf_type(value: u16) -> &'static str {
         _ => "unknown",
     }
 }
+fn elf_machine_expected_class(machine: u16) -> Option<bool> {
+    match machine {
+        3 | 40 | 20 => Some(false),
+        183 | 21 => Some(true),
+        // EM_X86_64 also identifies the x32 ABI (ELFCLASS32).
+        // MIPS and RISC-V have valid 32-bit and 64-bit ELF variants.
+        62 | 8 | 243 => None,
+        _ => None,
+    }
+}
+
 fn elf_machine(value: u16) -> &'static str {
     match value {
         3 => "x86",
@@ -4365,6 +4409,63 @@ mod tests {
             .fields
             .iter()
             .any(|(name, value)| *name == "segments" && value.contains("LOAD")));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reports_pe_machine_and_optional_header_class_mismatch() {
+        let mut bytes = vec![0_u8; 0x200];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        bytes[0x94..0x96].copy_from_slice(&224_u16.to_le_bytes());
+        bytes[0x98..0x9A].copy_from_slice(&0x10B_u16.to_le_bytes());
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert_eq!(report.format, "PE");
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("x86-64 machine is inconsistent with PE32")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reports_elf_machine_and_class_mismatch_but_preserves_x32() {
+        let mut mismatched = vec![0_u8; 64];
+        mismatched[..4].copy_from_slice(b"\x7FELF");
+        mismatched[4] = 1;
+        mismatched[5] = 1;
+        mismatched[6] = 1;
+        mismatched[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        mismatched[18..20].copy_from_slice(&183_u16.to_le_bytes());
+        mismatched[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        mismatched[40..42].copy_from_slice(&52_u16.to_le_bytes());
+
+        let prefix = mismatched[..64].to_vec();
+        let size = mismatched.len() as u64;
+        let (path, mut file) = temporary_file(&mismatched);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("AArch64 machine is incompatible with ELFCLASS32")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+
+        let mut x32 = mismatched;
+        x32[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        let prefix = x32[..64].to_vec();
+        let size = x32.len() as u64;
+        let (path, mut file) = temporary_file(&x32);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(!report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("ELFCLASS32")
+        }));
         drop(file);
         fs::remove_file(path).unwrap();
     }
