@@ -603,10 +603,7 @@ fn build_function(
             }
             FlowKind::ConditionalJump => {
                 if let Some(raw_target) = instruction.target {
-                    let target = normalize_code_target(
-                        raw_target,
-                        current_architecture,
-                    );
+                    let target = normalize_code_target(raw_target, current_architecture);
                     instruction.target = Some(target);
                     result.cross_references.push(CrossReference {
                         from: address,
@@ -646,10 +643,7 @@ fn build_function(
             }
             FlowKind::Jump => {
                 if let Some(raw_target) = instruction.target {
-                    let target = normalize_code_target(
-                        raw_target,
-                        current_architecture,
-                    );
+                    let target = normalize_code_target(raw_target, current_architecture);
                     instruction.target = Some(target);
                     let is_tail_call =
                         target != seed.address && known_function_starts.contains(&target);
