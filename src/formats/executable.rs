@@ -5025,8 +5025,7 @@ mod tests {
             }],
         );
         let mut reader = std::io::Cursor::new(bytes);
-        let (lines, errors) =
-            pe_bound_import_report(&mut reader, size, &map, 0x1000, 16).unwrap();
+        let (lines, errors) = pe_bound_import_report(&mut reader, size, &map, 0x1000, 16).unwrap();
         assert!(errors.is_empty());
         assert!(lines.iter().any(|line| line.contains("bound.dll")));
     }
@@ -5051,8 +5050,7 @@ mod tests {
         );
         let mut reader = std::io::Cursor::new(bytes);
         let (lines, errors) =
-            pe_delay_import_report(&mut reader, size, &map, 0x1000, 64, false, 0x400000)
-                .unwrap();
+            pe_delay_import_report(&mut reader, size, &map, 0x1000, 64, false, 0x400000).unwrap();
         assert!(errors.is_empty());
         assert!(lines.iter().any(|line| line.contains("delay.dll")));
     }
@@ -5078,11 +5076,12 @@ mod tests {
             }],
         );
         let mut reader = std::io::Cursor::new(bytes);
-        let (lines, errors) =
-            pe_clr_report(&mut reader, size, &map, 0x1000, 72).unwrap();
+        let (lines, errors) = pe_clr_report(&mut reader, size, &map, 0x1000, 72).unwrap();
         assert!(errors.is_empty());
         assert!(lines.iter().any(|line| line.contains("runtime 2.5")));
-        assert!(lines.iter().any(|line| line.contains("metadata RVA 0x1060")));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("metadata RVA 0x1060")));
     }
 
     #[test]
@@ -5101,7 +5100,9 @@ mod tests {
         let mut reader = std::io::Cursor::new(bytes);
         let (lines, errors) = pe_rich_header_report(&mut reader, size, 0x100).unwrap();
         assert!(errors.is_empty());
-        assert!(lines.iter().any(|line| line.contains("product 16 | build 2 | count 10")));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("product 16 | build 2 | count 10")));
     }
 
     #[test]
@@ -5127,5 +5128,4 @@ mod tests {
         assert!(errors.is_empty());
         assert!(lines.iter().any(|line| line.contains("0x1080..0x1090")));
     }
-
 }
