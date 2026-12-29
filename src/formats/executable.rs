@@ -4497,7 +4497,7 @@ mod tests {
         let mut excessive_sections = vec![0_u8; 0x100];
         excessive_sections[..2].copy_from_slice(b"MZ");
         excessive_sections[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
-        excessive_sections[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        excessive_sections[0x40..0x44].copy_from_slice(b"PE\0\0");
         excessive_sections[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
         excessive_sections[0x46..0x48].copy_from_slice(&4097_u16.to_le_bytes());
         let report = inspect_bytes(&excessive_sections);
@@ -4508,7 +4508,7 @@ mod tests {
         let mut truncated_optional = vec![0_u8; 0x80];
         truncated_optional[..2].copy_from_slice(b"MZ");
         truncated_optional[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
-        truncated_optional[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        truncated_optional[0x40..0x44].copy_from_slice(b"PE\0\0");
         truncated_optional[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
         truncated_optional[0x54..0x56].copy_from_slice(&224_u16.to_le_bytes());
         let report = inspect_bytes(&truncated_optional);
@@ -4519,7 +4519,7 @@ mod tests {
         let mut truncated_sections = vec![0_u8; 0x58 + 224 + 20];
         truncated_sections[..2].copy_from_slice(b"MZ");
         truncated_sections[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
-        truncated_sections[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        truncated_sections[0x40..0x44].copy_from_slice(b"PE\0\0");
         truncated_sections[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
         truncated_sections[0x46..0x48].copy_from_slice(&1_u16.to_le_bytes());
         truncated_sections[0x54..0x56].copy_from_slice(&224_u16.to_le_bytes());
