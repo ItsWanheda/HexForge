@@ -3962,38 +3962,36 @@ fn inspect_macho_fat<R: Read + Seek>(
                         {
                             let mut bounded = BoundedSliceReader::new(file, offset, size);
                             let report = inspect_macho(&mut bounded, &slice_prefix, size)?;
-                            {
-                                let image_format = report.format;
-                                let mut summary = Vec::new();
-                                for (name, value) in report.fields {
-                                    if matches!(
-                                        name,
-                                        "architecture width"
-                                            | "CPU"
-                                            | "file type"
-                                            | "segments and sections"
-                                            | "linked dylibs"
-                                            | "symbol table"
-                                            | "symbol imports"
-                                            | "symbol exports"
-                                            | "exports"
-                                            | "relocations"
-                                            | "validation"
-                                    ) && !value.is_empty()
-                                    {
-                                        let compact =
-                                            value.lines().take(8).collect::<Vec<_>>().join("; ");
-                                        if !compact.is_empty() {
-                                            summary.push(format!("{name}: {compact}"));
-                                        }
+                            let image_format = report.format;
+                            let mut summary = Vec::new();
+                            for (name, value) in report.fields {
+                                if matches!(
+                                    name,
+                                    "architecture width"
+                                        | "CPU"
+                                        | "file type"
+                                        | "segments and sections"
+                                        | "linked dylibs"
+                                        | "symbol table"
+                                        | "symbol imports"
+                                        | "symbol exports"
+                                        | "exports"
+                                        | "relocations"
+                                        | "validation"
+                                ) && !value.is_empty()
+                                {
+                                    let compact =
+                                        value.lines().take(8).collect::<Vec<_>>().join("; ");
+                                    if !compact.is_empty() {
+                                        summary.push(format!("{name}: {compact}"));
                                     }
                                 }
-                                slice_details.push(format!(
-                                    "slice {index} ({}; {image_format}): {}",
-                                    macho_cpu(cpu),
-                                    summary.join(" | ")
-                                ));
                             }
+                            slice_details.push(format!(
+                                "slice {index} ({}; {image_format}): {}",
+                                macho_cpu(cpu),
+                                summary.join(" | ")
+                            ));
                         }
                     }
                 }
