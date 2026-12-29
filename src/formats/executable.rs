@@ -474,7 +474,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                             }
                             import_total += 1;
                             import_budget = import_budget.saturating_sub(1);
-                            thunk_offset = match thunk_offset.checked_add(width as u64) {
+                            thunk_offset = match thunk_offset.checked_add(width) {
                                 Some(value) => value,
                                 None => break,
                             };
@@ -814,6 +814,166 @@ fn pe_resource_name<R: Read + Seek>(
     Ok(String::from_utf16_lossy(&units))
 }
 
+struct PeResourceWalker<'a, R> {
+    file: &'a mut R,
+    file_size: u64,
+    address_map: &'a AddressMap,
+    root_rva: u32,
+    resource_size: u32,
+    visited: HashSet<u32>,
+    total_entries: usize,
+    output: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl<R: Read + Seek> PeResourceWalker<'_, R> {
+    fn visit(
+        &mut self,
+        relative: u32,
+        depth: usize,
+        path: &mut Vec<String>,
+    ) -> io::Result<()> {
+        if depth > 3 || self.output.len() >= 128 {
+            return Ok(());
+        }
+        if !self.visited.insert(relative) {
+            self.errors.push(format!(
+                "resource directory cycle or duplicate at {}",
+                hex(u64::from(relative))
+            ));
+            return Ok(());
+        }
+        if u64::from(relative).saturating_add(16) > u64::from(self.resource_size) {
+            self.errors.push("resource directory header exceeds directory bounds".to_string());
+            return Ok(());
+        }
+        let Some(directory_rva) = self.root_rva.checked_add(relative) else {
+            self.errors.push("resource directory RVA overflow".to_string());
+            return Ok(());
+        };
+        let Some(header) = read_pe_rva(
+            self.file,
+            self.file_size,
+            self.address_map,
+            directory_rva,
+            16,
+        )? else {
+            self.errors.push("resource directory header cannot be mapped".to_string());
+            return Ok(());
+        };
+        let named = usize::from(u16_at(&header, 12, true).unwrap_or(0));
+        let ids = usize::from(u16_at(&header, 14, true).unwrap_or(0));
+        let count = named.saturating_add(ids);
+        let allowed = MAX_TABLE_ENTRIES
+            .saturating_sub(self.total_entries)
+            .min(count);
+        if allowed < count {
+            self.errors.push(
+                "resource directory traversal reached the 4096-entry limit".to_string(),
+            );
+        }
+
+        for index in 0..allowed {
+            let Some(entry_relative) = relative
+                .checked_add(16)
+                .and_then(|value| value.checked_add((index as u32).saturating_mul(8)))
+            else {
+                self.errors.push("resource entry offset overflow".to_string());
+                break;
+            };
+            if u64::from(entry_relative).saturating_add(8) > u64::from(self.resource_size) {
+                self.errors.push("resource entry exceeds directory bounds".to_string());
+                break;
+            }
+            let Some(entry_rva) = self.root_rva.checked_add(entry_relative) else {
+                self.errors.push("resource entry RVA overflow".to_string());
+                break;
+            };
+            let Some(entry) = read_pe_rva(
+                self.file,
+                self.file_size,
+                self.address_map,
+                entry_rva,
+                8,
+            )? else {
+                self.errors.push("resource entry cannot be mapped".to_string());
+                break;
+            };
+            let name_value = u32_at(&entry, 0, true).unwrap_or(0);
+            let target = u32_at(&entry, 4, true).unwrap_or(0);
+            let name = pe_resource_name(
+                self.file,
+                self.file_size,
+                self.address_map,
+                self.root_rva,
+                self.resource_size,
+                name_value,
+                depth == 0,
+            )?;
+            self.total_entries = self.total_entries.saturating_add(1);
+            path.push(name);
+
+            let target_relative = target & 0x7fff_ffff;
+            if target & 0x8000_0000 != 0 {
+                self.visit(target_relative, depth + 1, path)?;
+            } else if u64::from(target_relative).saturating_add(16)
+                > u64::from(self.resource_size)
+            {
+                self.errors.push(format!(
+                    "resource data entry for {} exceeds directory bounds",
+                    path.join("/")
+                ));
+            } else if let Some(data_entry_rva) = self.root_rva.checked_add(target_relative) {
+                if let Some(data_entry) = read_pe_rva(
+                    self.file,
+                    self.file_size,
+                    self.address_map,
+                    data_entry_rva,
+                    16,
+                )? {
+                    let data_rva = u32_at(&data_entry, 0, true).unwrap_or(0);
+                    let data_size = u32_at(&data_entry, 4, true).unwrap_or(0);
+                    let code_page = u32_at(&data_entry, 8, true).unwrap_or(0);
+                    let mapped = data_size == 0
+                        || self
+                            .address_map
+                            .rva_to_file_offset(
+                                RelativeVirtualAddress(u64::from(data_rva)),
+                                u64::from(data_size),
+                            )
+                            .is_some();
+                    self.output.push(format!(
+                        "{} -> RVA {} | {} bytes | code page {}{}",
+                        path.join("/"),
+                        hex(u64::from(data_rva)),
+                        data_size,
+                        code_page,
+                        if mapped {
+                            ""
+                        } else {
+                            " | data RVA is not file-backed"
+                        }
+                    ));
+                    if !mapped {
+                        self.errors.push(format!(
+                            "resource data RVA {} is not file-backed",
+                            hex(u64::from(data_rva))
+                        ));
+                    }
+                } else {
+                    self.errors.push("resource data entry cannot be mapped".to_string());
+                }
+            }
+
+            path.pop();
+            if self.output.len() >= 128 {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
 fn pe_resource_report<R: Read + Seek>(
     file: &mut R,
     file_size: u64,
@@ -821,175 +981,25 @@ fn pe_resource_report<R: Read + Seek>(
     root_rva: u32,
     resource_size: u32,
 ) -> io::Result<(Vec<String>, Vec<String>)> {
-    fn visit<R: Read + Seek>(
-        file: &mut R,
-        file_size: u64,
-        address_map: &AddressMap,
-        root_rva: u32,
-        resource_size: u32,
-        relative: u32,
-        depth: usize,
-        path: &mut Vec<String>,
-        visited: &mut HashSet<u32>,
-        total_entries: &mut usize,
-        output: &mut Vec<String>,
-        errors: &mut Vec<String>,
-    ) -> io::Result<()> {
-        if depth > 3 || output.len() >= 128 {
-            return Ok(());
-        }
-        if !visited.insert(relative) {
-            errors.push(format!(
-                "resource directory cycle or duplicate at {}",
-                hex(u64::from(relative))
-            ));
-            return Ok(());
-        }
-        if u64::from(relative).saturating_add(16) > u64::from(resource_size) {
-            errors.push("resource directory header exceeds directory bounds".to_string());
-            return Ok(());
-        }
-        let Some(directory_rva) = root_rva.checked_add(relative) else {
-            errors.push("resource directory RVA overflow".to_string());
-            return Ok(());
-        };
-        let Some(header) = read_pe_rva(file, file_size, address_map, directory_rva, 16)? else {
-            errors.push("resource directory header cannot be mapped".to_string());
-            return Ok(());
-        };
-        let named = usize::from(u16_at(&header, 12, true).unwrap_or(0));
-        let ids = usize::from(u16_at(&header, 14, true).unwrap_or(0));
-        let count = named.saturating_add(ids);
-        let allowed = MAX_TABLE_ENTRIES.saturating_sub(*total_entries).min(count);
-        if allowed < count {
-            errors.push("resource directory traversal reached the 4096-entry limit".to_string());
-        }
-        for index in 0..allowed {
-            let entry_relative = relative
-                .checked_add(16)
-                .and_then(|value| value.checked_add((index as u32).saturating_mul(8)));
-            let Some(entry_relative) = entry_relative else {
-                errors.push("resource entry offset overflow".to_string());
-                break;
-            };
-            if u64::from(entry_relative).saturating_add(8) > u64::from(resource_size) {
-                errors.push("resource entry exceeds directory bounds".to_string());
-                break;
-            }
-            let Some(entry_rva) = root_rva.checked_add(entry_relative) else {
-                errors.push("resource entry RVA overflow".to_string());
-                break;
-            };
-            let Some(entry) = read_pe_rva(file, file_size, address_map, entry_rva, 8)? else {
-                errors.push("resource entry cannot be mapped".to_string());
-                break;
-            };
-            let name_value = u32_at(&entry, 0, true).unwrap_or(0);
-            let target = u32_at(&entry, 4, true).unwrap_or(0);
-            let name = pe_resource_name(
-                file,
-                file_size,
-                address_map,
-                root_rva,
-                resource_size,
-                name_value,
-                depth == 0,
-            )?;
-            *total_entries = total_entries.saturating_add(1);
-            path.push(name);
-            let target_relative = target & 0x7FFF_FFFF;
-            if target & 0x8000_0000 != 0 {
-                visit(
-                    file,
-                    file_size,
-                    address_map,
-                    root_rva,
-                    resource_size,
-                    target_relative,
-                    depth + 1,
-                    path,
-                    visited,
-                    total_entries,
-                    output,
-                    errors,
-                )?;
-            } else {
-                if u64::from(target_relative).saturating_add(16) > u64::from(resource_size) {
-                    errors.push(format!(
-                        "resource data entry for {} exceeds directory bounds",
-                        path.join("/")
-                    ));
-                } else if let Some(data_entry_rva) = root_rva.checked_add(target_relative) {
-                    if let Some(data_entry) =
-                        read_pe_rva(file, file_size, address_map, data_entry_rva, 16)?
-                    {
-                        let data_rva = u32_at(&data_entry, 0, true).unwrap_or(0);
-                        let data_size = u32_at(&data_entry, 4, true).unwrap_or(0);
-                        let code_page = u32_at(&data_entry, 8, true).unwrap_or(0);
-                        let mapped = data_size == 0
-                            || address_map
-                                .rva_to_file_offset(
-                                    RelativeVirtualAddress(u64::from(data_rva)),
-                                    u64::from(data_size),
-                                )
-                                .is_some();
-                        output.push(format!(
-                            "{} -> RVA {} | {} bytes | code page {}{}",
-                            path.join("/"),
-                            hex(u64::from(data_rva)),
-                            data_size,
-                            code_page,
-                            if mapped {
-                                ""
-                            } else {
-                                " | data RVA is not file-backed"
-                            }
-                        ));
-                        if !mapped {
-                            errors.push(format!(
-                                "resource data RVA {} is not file-backed",
-                                hex(u64::from(data_rva))
-                            ));
-                        }
-                    } else {
-                        errors.push("resource data entry cannot be mapped".to_string());
-                    }
-                }
-            }
-            path.pop();
-            if output.len() >= 128 {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    let mut output = Vec::new();
-    let mut errors = Vec::new();
-    let mut visited = HashSet::new();
-    let mut path = Vec::new();
-    let mut total_entries = 0;
-    if resource_size as usize > MAX_TABLE_BYTES {
-        errors.push(format!(
-            "resource directory size exceeds {} byte parser limit",
-            MAX_TABLE_BYTES
-        ));
-    }
-    visit(
+    let mut walker = PeResourceWalker {
         file,
         file_size,
         address_map,
         root_rva,
-        resource_size.min(MAX_TABLE_BYTES as u32),
-        0,
-        0,
-        &mut path,
-        &mut visited,
-        &mut total_entries,
-        &mut output,
-        &mut errors,
-    )?;
-    Ok((output, errors))
+        resource_size: resource_size.min(MAX_TABLE_BYTES as u32),
+        visited: HashSet::new(),
+        total_entries: 0,
+        output: Vec::new(),
+        errors: Vec::new(),
+    };
+    if resource_size as usize > MAX_TABLE_BYTES {
+        walker.errors.push(format!(
+            "resource directory size exceeds {} byte parser limit",
+            MAX_TABLE_BYTES
+        ));
+    }
+    walker.visit(0, 0, &mut Vec::new())?;
+    Ok((walker.output, walker.errors))
 }
 
 fn pe_relocation_report<R: Read + Seek>(
