@@ -58,10 +58,14 @@ hexforge search sample.bin --binary "01001000 10001011"
 ## compare
 
 ~~~text
-hexforge compare <ORIGINAL> <MODIFIED> [--max-diffs <N>] [--fail-on-diff]
+hexforge compare <ORIGINAL> <MODIFIED> [--max-diffs <N>] [--disasm] [--fail-on-diff]
 ~~~
 
-Compares byte positions in bounded chunks. Bytes beyond the shorter file are compared with EOF. The command counts all differences but retains only the requested number of detail rows. The retained difference count is capped at 1,000,000. With `--fail-on-diff`, the command returns exit code 3 when one or more byte positions differ.
+By default, compares byte positions in bounded chunks. Bytes beyond the shorter file are compared with EOF. The command counts all differences but retains only the requested number of detail rows. The retained difference count is capped at 1,000,000.
+
+With `--disasm`, analyzes both PE, ELF, or Mach-O inputs and compares discovered functions, decoded instruction fingerprints, and basic-block/control-flow structure. Functions are paired by exact address first, then by a unique non-heuristic symbol name, allowing named functions to move between builds. Instruction offsets are reported relative to each function start. Function and instruction discovery remain bounded by the normal disassembly limits; the JSON report exposes whether either analysis reached a limit and preserves parser/disassembly diagnostics. Raw input is not supported in this mode because it requires explicit architecture and address settings.
+
+With `--fail-on-diff`, the command returns exit code 3 when the selected comparison mode reports any byte differences or function-level disassembly changes.
 
 ## signatures
 
