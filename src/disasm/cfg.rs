@@ -1711,6 +1711,108 @@ mod tests {
         ])
     }
 
+    fn powerpc_diamond_data_reference_instructions(right_high: u64) -> BTreeMap<u64, Instruction> {
+        let mut branch = instruction(0x2000, FlowKind::ConditionalJump, Some(0x2014));
+        branch.size = 4;
+
+        let mut left_lis = instruction(0x2004, FlowKind::Normal, None);
+        left_lis.size = 4;
+        left_lis.mnemonic = "lis".to_string();
+        left_lis.operands = "r3, 0x1234".to_string();
+        left_lis.registers_written = vec!["r3".to_string()];
+        let mut left_ori = instruction(0x2008, FlowKind::Normal, None);
+        left_ori.size = 4;
+        left_ori.mnemonic = "ori".to_string();
+        left_ori.operands = "r3, r3, 0x5678".to_string();
+        left_ori.registers_written = vec!["r3".to_string()];
+        let mut left_shift = instruction(0x200C, FlowKind::Normal, None);
+        left_shift.size = 4;
+        left_shift.mnemonic = "sldi".to_string();
+        left_shift.operands = "r3, r3, 16".to_string();
+        left_shift.registers_written = vec!["r3".to_string()];
+        let mut left_jump = instruction(0x2010, FlowKind::Jump, Some(0x2020));
+        left_jump.size = 4;
+
+        let mut right_lis = instruction(0x2014, FlowKind::Normal, None);
+        right_lis.size = 4;
+        right_lis.mnemonic = "lis".to_string();
+        right_lis.operands = format!("r3, 0x{right_high:X}");
+        right_lis.registers_written = vec!["r3".to_string()];
+        let mut right_ori = instruction(0x2018, FlowKind::Normal, None);
+        right_ori.size = 4;
+        right_ori.mnemonic = "ori".to_string();
+        right_ori.operands = "r3, r3, 0x5678".to_string();
+        right_ori.registers_written = vec!["r3".to_string()];
+        let mut right_shift = instruction(0x201C, FlowKind::Normal, None);
+        right_shift.size = 4;
+        right_shift.mnemonic = "sldi".to_string();
+        right_shift.operands = "r3, r3, 16".to_string();
+        right_shift.registers_written = vec!["r3".to_string()];
+
+        let mut load = instruction(0x2020, FlowKind::Normal, None);
+        load.size = 4;
+        load.mnemonic = "ld".to_string();
+        load.operands = "r4, 0x20(r3)".to_string();
+
+        BTreeMap::from([
+            (0x2000, branch),
+            (0x2004, left_lis),
+            (0x2008, left_ori),
+            (0x200C, left_shift),
+            (0x2010, left_jump),
+            (0x2014, right_lis),
+            (0x2018, right_ori),
+            (0x201C, right_shift),
+            (0x2020, load),
+        ])
+    }
+
+    #[test]
+    fn propagates_powerpc64_data_reference_across_agreeing_cfg_paths() {
+        use super::{propagate_register_constants, resolve_indirect_memory_data_reference_from_constants};
+
+        let instructions = powerpc_diamond_data_reference_instructions(0x1234);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x2000,
+            DisasmArchitecture::PowerPc64,
+        );
+        assert!(!limited);
+        let constants = incoming.get(&0x2020).unwrap();
+        assert_eq!(constants.get("r3"), Some(&0x1234_5678_0000));
+        assert_eq!(
+            resolve_indirect_memory_data_reference_from_constants(
+                instructions.get(&0x2020).unwrap(),
+                constants,
+                DisasmArchitecture::PowerPc64,
+            ),
+            Some(0x1234_5678_0020)
+        );
+    }
+
+    #[test]
+    fn leaves_powerpc64_data_reference_unresolved_when_cfg_paths_disagree() {
+        use super::{propagate_register_constants, resolve_indirect_memory_data_reference_from_constants};
+
+        let instructions = powerpc_diamond_data_reference_instructions(0x2234);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x2000,
+            DisasmArchitecture::PowerPc64,
+        );
+        assert!(!limited);
+        let constants = incoming.get(&0x2020).unwrap();
+        assert!(!constants.contains_key("r3"));
+        assert_eq!(
+            resolve_indirect_memory_data_reference_from_constants(
+                instructions.get(&0x2020).unwrap(),
+                constants,
+                DisasmArchitecture::PowerPc64,
+            ),
+            None
+        );
+    }
+
     #[test]
     fn propagates_register_constants_across_diamond_when_all_paths_agree() {
         use super::{
