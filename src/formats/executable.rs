@@ -560,7 +560,131 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         },
     ));
 
-    let mut validation = Vec::new();
+
+    let mut directory_validation = Vec::new();
+    if let Some((resource_rva, resource_size)) = directory_values.get(2).copied() {
+        if resource_rva != 0 && resource_size != 0 {
+            let (resources, errors) = pe_resource_report(
+                file,
+                file_size,
+                &address_map,
+                resource_rva,
+                resource_size,
+            )?;
+            fields.push((
+                "resources",
+                if resources.is_empty() {
+                    "resource directory present; no leaf entries parsed".to_string()
+                } else {
+                    resources.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((certificate_offset, certificate_size)) = directory_values.get(4).copied() {
+        if certificate_offset != 0 && certificate_size != 0 {
+            let (certificates, errors) =
+                pe_certificate_report(file, file_size, certificate_offset, certificate_size)?;
+            fields.push((
+                "certificates",
+                if certificates.is_empty() {
+                    "certificate table present; no entries parsed".to_string()
+                } else {
+                    certificates.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((relocation_rva, relocation_size)) = directory_values.get(5).copied() {
+        if relocation_rva != 0 && relocation_size != 0 {
+            let (count, preview, errors) = pe_relocation_report(
+                file,
+                file_size,
+                &address_map,
+                relocation_rva,
+                relocation_size,
+            )?;
+            fields.push((
+                "base relocations",
+                format!(
+                    "{count} non-ABSOLUTE entries{}",
+                    if preview.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n{}", preview.join("\n"))
+                    }
+                ),
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((debug_rva, debug_size)) = directory_values.get(6).copied() {
+        if debug_rva != 0 && debug_size != 0 {
+            let (debug_entries, errors) =
+                pe_debug_report(file, file_size, &address_map, debug_rva, debug_size)?;
+            fields.push((
+                "debug directory",
+                if debug_entries.is_empty() {
+                    "debug directory present; no entries parsed".to_string()
+                } else {
+                    debug_entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((tls_rva, tls_size)) = directory_values.get(9).copied() {
+        if tls_rva != 0 && tls_size != 0 {
+            let (tls_entries, errors) = pe_tls_report(
+                file,
+                file_size,
+                &address_map,
+                tls_rva,
+                tls_size,
+                is_64,
+                image_base,
+            )?;
+            fields.push((
+                "TLS",
+                if tls_entries.is_empty() {
+                    "TLS directory present; no fields parsed".to_string()
+                } else {
+                    tls_entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((load_config_rva, load_config_size)) = directory_values.get(10).copied() {
+        if load_config_rva != 0 && load_config_size != 0 {
+            let (config_entries, errors) = pe_load_config_report(
+                file,
+                file_size,
+                &address_map,
+                load_config_rva,
+                load_config_size,
+                is_64,
+            )?;
+            fields.push((
+                "load configuration",
+                if config_entries.is_empty() {
+                    "load-configuration directory present; no fields parsed".to_string()
+                } else {
+                    config_entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    let mut validation = directory_validation;
     for section in &sections {
         let raw_end = u64::from(section.raw_offset).checked_add(u64::from(section.raw_size));
         if raw_end.is_none_or(|end| end > file_size) {
