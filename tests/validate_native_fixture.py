@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -222,6 +223,99 @@ def validate_disassembly(
     return report
 
 
+def extract_elf_text(fixture: Path, destination: Path) -> None:
+    data = fixture.read_bytes()
+    if data[:4] != b"\x7fELF" or len(data) < 52:
+        raise RuntimeError(f"{fixture.name}: invalid or truncated ELF object")
+    elf_class = data[4]
+    endian_marker = data[5]
+    if endian_marker not in (1, 2):
+        raise RuntimeError(f"{fixture.name}: unsupported ELF byte order {endian_marker}")
+    endian = "<" if endian_marker == 1 else ">"
+    if elf_class == 1:
+        shoff = struct.unpack_from(endian + "I", data, 32)[0]
+        shentsize, shnum, shstrndx = struct.unpack_from(endian + "HHH", data, 46)
+        section_format = endian + "IIIIIIIIII"
+    elif elf_class == 2:
+        if len(data) < 64:
+            raise RuntimeError(f"{fixture.name}: truncated ELF64 header")
+        shoff = struct.unpack_from(endian + "Q", data, 40)[0]
+        shentsize, shnum, shstrndx = struct.unpack_from(endian + "HHH", data, 58)
+        section_format = endian + "IIQQQQIIQQ"
+    else:
+        raise RuntimeError(f"{fixture.name}: unsupported ELF class {elf_class}")
+    minimum_size = struct.calcsize(section_format)
+    if shentsize < minimum_size or shnum == 0 or shstrndx >= shnum:
+        raise RuntimeError(f"{fixture.name}: invalid section-header metadata")
+    table_end = shoff + shentsize * shnum
+    if table_end > len(data):
+        raise RuntimeError(f"{fixture.name}: section-header table exceeds file bounds")
+    sections = [
+        struct.unpack_from(section_format, data, shoff + index * shentsize)
+        for index in range(shnum)
+    ]
+    string_section = sections[shstrndx]
+    strings_offset, strings_size = string_section[4], string_section[5]
+    strings_end = strings_offset + strings_size
+    if strings_end > len(data):
+        raise RuntimeError(f"{fixture.name}: section-name table exceeds file bounds")
+    strings = data[strings_offset:strings_end]
+    for section in sections:
+        name_offset, section_type, file_offset, size = (
+            section[0], section[1], section[4], section[5]
+        )
+        if name_offset >= len(strings):
+            continue
+        name_end = strings.find(b"\x00", name_offset)
+        if name_end < 0:
+            continue
+        name = strings[name_offset:name_end].decode("ascii", errors="replace")
+        if name != ".text":
+            continue
+        if section_type == 8 or file_offset + size > len(data) or size == 0:
+            raise RuntimeError(f"{fixture.name}: .text is empty, NOBITS, or out of bounds")
+        destination.write_bytes(data[file_offset:file_offset + size])
+        return
+    raise RuntimeError(f"{fixture.name}: compiler object has no file-backed .text section")
+
+
+def validate_compiler_architecture_disassembly(
+    hexforge: Path,
+    fixture: Path,
+    architecture: str,
+    expected_architecture: str,
+    byte_order: str,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="hexforge-disasm-") as directory:
+        raw_text = Path(directory) / "compiler-text.bin"
+        extract_elf_text(fixture, raw_text)
+        report = run_json(
+            hexforge,
+            [
+                "disasm",
+                str(raw_text),
+                "--arch",
+                architecture,
+                "--endian",
+                byte_order,
+                "--base-address",
+                "0x1000",
+            ],
+            f"compiler architecture disassembly {fixture.name}",
+        )
+    if report.get("format") != "raw" or report.get("architecture") != expected_architecture:
+        raise RuntimeError(
+            f"{fixture.name}: expected raw {expected_architecture} analysis, "
+            f"received {report.get('format')!r}/{report.get('architecture')!r}"
+        )
+    if report.get("instruction_count", 0) < 1:
+        raise RuntimeError(f"{fixture.name}: compiler-produced .text yielded no instructions")
+    print(
+        f"Validated compiler disassembly: {fixture.name} | {expected_architecture} | "
+        f"{report['instruction_count']} instructions"
+    )
+
+
 def validate_surface(hexforge: Path, fixture: Path, expected_format: str) -> None:
     report = run_json(hexforge, ["surface", str(fixture)], f"surface {fixture.name}")
     formats = report.get("recognized_formats", [])
@@ -329,21 +423,25 @@ def main() -> int:
 
         if sys.platform == "linux":
             elf_fixtures = (
-                ("hexforge-elf32-i386.o", "x86", "little-endian", "32-bit (ELF32)"),
-                ("hexforge-elf32-mipsel.o", "MIPS", "little-endian", "32-bit (ELF32)"),
-                ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian", "32-bit (ELF32)"),
-                ("hexforge-elf32-arm.o", "ARM", "little-endian", "32-bit (ELF32)"),
-                ("hexforge-elf64-mipsel.o", "MIPS", "little-endian", "64-bit (ELF64)"),
-                ("hexforge-elf64-powerpc.o", "PowerPC64", "big-endian", "64-bit (ELF64)"),
-                ("hexforge-elf64-riscv.o", "RISC-V", "little-endian", "64-bit (ELF64)"),
-                ("hexforge-elf64-aarch64.o", "AArch64", "little-endian", "64-bit (ELF64)"),
+                ("hexforge-elf32-i386.o", "x86", "little-endian", "32-bit (ELF32)", "x86-32", "x86-32"),
+                ("hexforge-elf32-mipsel.o", "MIPS", "little-endian", "32-bit (ELF32)", "mips32", "MIPS32"),
+                ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian", "32-bit (ELF32)", "powerpc32", "PowerPC32"),
+                ("hexforge-elf32-arm.o", "ARM", "little-endian", "32-bit (ELF32)", "arm", "ARM"),
+                ("hexforge-elf64-mipsel.o", "MIPS", "little-endian", "64-bit (ELF64)", "mips64", "MIPS64"),
+                ("hexforge-elf64-powerpc.o", "PowerPC64", "big-endian", "64-bit (ELF64)", "powerpc64", "PowerPC64"),
+                ("hexforge-elf64-riscv.o", "RISC-V", "little-endian", "64-bit (ELF64)", "riscv64", "RISC-V64"),
+                ("hexforge-elf64-aarch64.o", "AArch64", "little-endian", "64-bit (ELF64)", "aarch64", "AArch64"),
             )
-            for filename, machine, byte_order, elf_class in elf_fixtures:
+            for filename, machine, byte_order, elf_class, architecture, expected_architecture in elf_fixtures:
                 object_file = temporary_root / filename
                 if not object_file.is_file():
                     raise RuntimeError(f"cross-architecture ELF fixture not found: {object_file}")
                 validate_elf_compiler_object(
                     hexforge, object_file, machine, byte_order, elf_class
+                )
+                validate_compiler_architecture_disassembly(
+                    hexforge, object_file, architecture, expected_architecture,
+                    "little" if byte_order == "little-endian" else "big"
                 )
 
         if sys.platform == "darwin":
