@@ -817,10 +817,20 @@ mod tests {
 
     #[test]
     fn labels_function_discovery_confidence_by_evidence_source() {
-        for source in ["entry-point", "symbol", "symbol-call", "user-entry"] {
+        for source in [
+            "entry-point",
+            "symbol",
+            "symbol-call",
+            "symbol-indirect-call",
+            "user-entry",
+        ] {
             assert_eq!(function(source).discovery_confidence(), "high");
         }
-        for source in ["direct-call", "indirect-register-call"] {
+        for source in [
+            "direct-call",
+            "indirect-register-call",
+            "cfg-constant-indirect-call",
+        ] {
             assert_eq!(function(source).discovery_confidence(), "medium");
         }
         assert_eq!(function("prologue-heuristic").discovery_confidence(), "low");
@@ -828,9 +838,20 @@ mod tests {
     }
 
     #[test]
-    fn json_report_exposes_low_confidence_for_heuristic_functions() {
+    fn json_report_exposes_heuristic_boundary_evidence_and_low_confidence() {
         let json = function("prologue-heuristic").json().to_json();
         assert!(json.contains("\"confidence\":\"low\""));
         assert!(json.contains("\"discovery\":\"prologue-heuristic\""));
+        assert!(json.contains("architecture-specific prologue signature matched"));
+        assert!(json.contains("no symbol or declared function size corroborates this boundary"));
+    }
+
+    #[test]
+    fn cfg_resolved_indirect_calls_are_not_mislabeled_unknown() {
+        let function = function("cfg-constant-indirect-call");
+        assert_eq!(function.discovery_confidence(), "medium");
+        let json = function.json().to_json();
+        assert!(json.contains("\"confidence\":\"medium\""));
+        assert!(json.contains("all incoming paths agreed on the target register value"));
     }
 }
