@@ -203,8 +203,7 @@ fn disassembles_raw_x86_64_and_emits_function_cfg_and_cross_references() {
     let path = fixture(&[
         0xE8, 0x03, 0x00, 0x00, 0x00, // call 0x1008
         0xC3, // ret
-        0x90, 0x90,
-        0x55, 0x48, 0x89, 0xE5, 0xC3,
+        0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3,
     ]);
     let output = run(&[
         "disasm",
@@ -215,7 +214,11 @@ fn disassembles_raw_x86_64_and_emits_function_cfg_and_cross_references() {
         "0x1000",
         "--json",
     ]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let report: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("disassembly JSON must parse");
     assert_eq!(report["command"], "disasm");
@@ -252,7 +255,11 @@ fn emits_graphviz_cfg_for_raw_input() {
         "0x2000",
         "--dot",
     ]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let dot = String::from_utf8_lossy(&output.stdout);
     assert!(dot.contains("digraph HexForgeCFG"));
     assert!(dot.contains("cluster_2000"));
@@ -262,10 +269,7 @@ fn emits_graphviz_cfg_for_raw_input() {
 #[test]
 fn emits_assembly_and_call_graph_exports() {
     let path = fixture(&[
-        0xE8, 0x03, 0x00, 0x00, 0x00,
-        0xC3,
-        0x90, 0x90,
-        0x55, 0x48, 0x89, 0xE5, 0xC3,
+        0xE8, 0x03, 0x00, 0x00, 0x00, 0xC3, 0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3,
     ]);
     let assembly = run(&[
         "disasm",
@@ -276,7 +280,11 @@ fn emits_assembly_and_call_graph_exports() {
         "0x1000",
         "--asm",
     ]);
-    assert!(assembly.status.success(), "{}", String::from_utf8_lossy(&assembly.stderr));
+    assert!(
+        assembly.status.success(),
+        "{}",
+        String::from_utf8_lossy(&assembly.stderr)
+    );
     let assembly_text = String::from_utf8_lossy(&assembly.stdout);
     assert!(assembly_text.contains(".intel_syntax noprefix"));
     assert!(assembly_text.contains(".globl entry"));
@@ -291,11 +299,14 @@ fn emits_assembly_and_call_graph_exports() {
         "0x1000",
         "--call-graph-dot",
     ]);
-    assert!(call_graph.status.success(), "{}", String::from_utf8_lossy(&call_graph.stderr));
+    assert!(
+        call_graph.status.success(),
+        "{}",
+        String::from_utf8_lossy(&call_graph.stderr)
+    );
     let dot = String::from_utf8_lossy(&call_graph.stdout);
     assert!(dot.contains("digraph HexForgeCallGraph"));
     assert!(dot.contains("f1000 -> f1008"));
 
     fs::remove_file(path).expect("remove raw fixture");
 }
-

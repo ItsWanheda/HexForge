@@ -1,7 +1,7 @@
 use crate::cli::{DisasmArch, Endian};
+use crate::disasm::analyze;
 use crate::disasm::image::ImageOptions;
 use crate::disasm::model::AnalysisLimits;
-use crate::disasm::analyze;
 use crate::formats::model::Endianness;
 use std::error::Error;
 use std::path::Path;

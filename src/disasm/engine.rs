@@ -1,9 +1,7 @@
 use super::model::{DisasmArchitecture, Endianness, FlowKind, Instruction};
 use capstone::arch::x86::X86OperandType;
 use capstone::arch::DetailsArchInsn;
-use capstone::{
-    Arch, Capstone, Endian as CapstoneEndian, ExtraMode, Mode, NO_EXTRA_MODE, Syntax,
-};
+use capstone::{Arch, Capstone, Endian as CapstoneEndian, ExtraMode, Mode, Syntax, NO_EXTRA_MODE};
 use std::fmt;
 
 #[derive(Debug)]
@@ -32,25 +30,63 @@ impl Decoder {
             Endianness::Big => CapstoneEndian::Big,
         };
         let mut capstone = match architecture {
-            DisasmArchitecture::X86_16 => Capstone::new_raw(Arch::X86, Mode::Mode16, NO_EXTRA_MODE, None),
-            DisasmArchitecture::X86_32 => Capstone::new_raw(Arch::X86, Mode::Mode32, NO_EXTRA_MODE, None),
-            DisasmArchitecture::X86_64 => Capstone::new_raw(Arch::X86, Mode::Mode64, NO_EXTRA_MODE, None),
-            DisasmArchitecture::Arm => Capstone::new_raw(Arch::ARM, Mode::Arm, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::Thumb => Capstone::new_raw(Arch::ARM, Mode::Thumb, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::Aarch64 => Capstone::new_raw(Arch::ARM64, Mode::Arm, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::Mips32 => Capstone::new_raw(Arch::MIPS, Mode::Mips32, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::Mips64 => Capstone::new_raw(Arch::MIPS, Mode::Mips64, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::PowerPc32 => Capstone::new_raw(Arch::PPC, Mode::Mode32, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::PowerPc64 => Capstone::new_raw(Arch::PPC, Mode::Mode64, NO_EXTRA_MODE, Some(endian)),
-            DisasmArchitecture::RiscV32 => Capstone::new_raw(Arch::RISCV, Mode::RiscV32, [ExtraMode::RiscVC].into_iter(), Some(endian)),
-            DisasmArchitecture::RiscV64 => Capstone::new_raw(Arch::RISCV, Mode::RiscV64, [ExtraMode::RiscVC].into_iter(), Some(endian)),
+            DisasmArchitecture::X86_16 => {
+                Capstone::new_raw(Arch::X86, Mode::Mode16, NO_EXTRA_MODE, None)
+            }
+            DisasmArchitecture::X86_32 => {
+                Capstone::new_raw(Arch::X86, Mode::Mode32, NO_EXTRA_MODE, None)
+            }
+            DisasmArchitecture::X86_64 => {
+                Capstone::new_raw(Arch::X86, Mode::Mode64, NO_EXTRA_MODE, None)
+            }
+            DisasmArchitecture::Arm => {
+                Capstone::new_raw(Arch::ARM, Mode::Arm, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::Thumb => {
+                Capstone::new_raw(Arch::ARM, Mode::Thumb, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::Aarch64 => {
+                Capstone::new_raw(Arch::ARM64, Mode::Arm, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::Mips32 => {
+                Capstone::new_raw(Arch::MIPS, Mode::Mips32, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::Mips64 => {
+                Capstone::new_raw(Arch::MIPS, Mode::Mips64, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::PowerPc32 => {
+                Capstone::new_raw(Arch::PPC, Mode::Mode32, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::PowerPc64 => {
+                Capstone::new_raw(Arch::PPC, Mode::Mode64, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::RiscV32 => Capstone::new_raw(
+                Arch::RISCV,
+                Mode::RiscV32,
+                [ExtraMode::RiscVC].into_iter(),
+                Some(endian),
+            ),
+            DisasmArchitecture::RiscV64 => Capstone::new_raw(
+                Arch::RISCV,
+                Mode::RiscV64,
+                [ExtraMode::RiscVC].into_iter(),
+                Some(endian),
+            ),
         }
-        .map_err(|error| DisassemblyError(format!("cannot initialize {} disassembler: {error}", architecture.label())))?;
+        .map_err(|error| {
+            DisassemblyError(format!(
+                "cannot initialize {} disassembler: {error}",
+                architecture.label()
+            ))
+        })?;
 
-        capstone
-            .set_detail(true)
-            .map_err(|error| DisassemblyError(format!("cannot enable instruction details: {error}")))?;
-        if matches!(architecture, DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64) {
+        capstone.set_detail(true).map_err(|error| {
+            DisassemblyError(format!("cannot enable instruction details: {error}"))
+        })?;
+        if matches!(
+            architecture,
+            DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
+        ) {
             capstone
                 .set_syntax(Syntax::Intel)
                 .map_err(|error| DisassemblyError(format!("cannot set Intel syntax: {error}")))?;
@@ -74,7 +110,9 @@ impl Decoder {
         let decoded = self
             .capstone
             .disasm_count(bytes, address, 1)
-            .map_err(|error| DisassemblyError(format!("disassembly failed at 0x{address:X}: {error}")))?;
+            .map_err(|error| {
+                DisassemblyError(format!("disassembly failed at 0x{address:X}: {error}"))
+            })?;
         let Some(instruction) = decoded.iter().next() else {
             return Ok(None);
         };
@@ -87,10 +125,11 @@ impl Decoder {
 
         let mnemonic = instruction.mnemonic().unwrap_or_default().to_string();
         let operands = instruction.op_str().unwrap_or_default().to_string();
-        let detail = self
-            .capstone
-            .insn_detail(&instruction)
-            .map_err(|error| DisassemblyError(format!("instruction detail unavailable at 0x{address:X}: {error}")))?;
+        let detail = self.capstone.insn_detail(&instruction).map_err(|error| {
+            DisassemblyError(format!(
+                "instruction detail unavailable at 0x{address:X}: {error}"
+            ))
+        })?;
         let mut groups = Vec::new();
         for group in detail.groups() {
             if let Some(name) = self.capstone.group_name(*group) {
@@ -114,12 +153,18 @@ impl Decoder {
             .iter()
             .filter_map(|register| self.capstone.reg_name(*register))
             .collect::<Vec<_>>();
-        let target = if matches!(flow, FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump) {
+        let target = if matches!(
+            flow,
+            FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+        ) {
             parse_direct_target(&operands)
         } else {
             None
         };
-        let data_references = if matches!(self.architecture, DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64) {
+        let data_references = if matches!(
+            self.architecture,
+            DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
+        ) {
             self.x86_data_references(&detail, address, size as u64)
         } else {
             Vec::new()
@@ -159,8 +204,16 @@ impl Decoder {
         let mut references = Vec::new();
         for operand in x86_detail.operands() {
             if let X86OperandType::Mem(memory) = operand.op_type {
-                let base_name = self.capstone.reg_name(memory.base()).unwrap_or_default().to_ascii_lowercase();
-                let index_name = self.capstone.reg_name(memory.index()).unwrap_or_default().to_ascii_lowercase();
+                let base_name = self
+                    .capstone
+                    .reg_name(memory.base())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let index_name = self
+                    .capstone
+                    .reg_name(memory.index())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
                 let target = if base_name == "rip" || base_name == "eip" {
                     instruction_address
                         .checked_add(instruction_size)
@@ -263,8 +316,16 @@ fn classify_flow(
         || has_group("privilege")
         || matches!(
             name.as_str(),
-            "hlt" | "ud2" | "brk" | "bkpt" | "ebreak" | "ecall" | "svc" | "syscall"
-                | "sysenter" | "sc"
+            "hlt"
+                | "ud2"
+                | "brk"
+                | "bkpt"
+                | "ebreak"
+                | "ecall"
+                | "svc"
+                | "syscall"
+                | "sysenter"
+                | "sc"
         )
     {
         return FlowKind::Trap;
@@ -305,11 +366,16 @@ fn parse_direct_target(operands: &str) -> Option<u64> {
             .trim()
             .trim_start_matches('#')
             .trim_start_matches('$')
-            .trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')' | '{' | '}' | ','));
+            .trim_matches(|character: char| {
+                matches!(character, '[' | ']' | '(' | ')' | '{' | '}' | ',')
+            });
         if cleaned.is_empty() {
             continue;
         }
-        if let Some(hex_value) = cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
+        if let Some(hex_value) = cleaned
+            .strip_prefix("0x")
+            .or_else(|| cleaned.strip_prefix("0X"))
+        {
             if let Ok(value) = u64::from_str_radix(hex_value, 16) {
                 return Some(value);
             }
@@ -330,13 +396,44 @@ mod tests {
     #[test]
     fn classifies_control_flow_groups_and_architecture_specific_returns() {
         let x86 = DisasmArchitecture::X86_64;
-        assert_eq!(classify_flow(x86, "call", "0x1000", &["call".to_string()]), FlowKind::Call);
-        assert_eq!(classify_flow(x86, "jne", "0x1000", &["jump".to_string()]), FlowKind::ConditionalJump);
-        assert_eq!(classify_flow(x86, "jmp", "0x1000", &["jump".to_string()]), FlowKind::Jump);
-        assert_eq!(classify_flow(x86, "ret", "", &["ret".to_string()]), FlowKind::Return);
-        assert_eq!(classify_flow(DisasmArchitecture::PowerPc64, "blr", "", &["jump".to_string()]), FlowKind::Return);
-        assert_eq!(classify_flow(DisasmArchitecture::Arm, "bx", "lr", &["jump".to_string()]), FlowKind::Return);
-        assert_eq!(classify_flow(DisasmArchitecture::Mips32, "jr", "$ra", &["jump".to_string()]), FlowKind::Return);
+        assert_eq!(
+            classify_flow(x86, "call", "0x1000", &["call".to_string()]),
+            FlowKind::Call
+        );
+        assert_eq!(
+            classify_flow(x86, "jne", "0x1000", &["jump".to_string()]),
+            FlowKind::ConditionalJump
+        );
+        assert_eq!(
+            classify_flow(x86, "jmp", "0x1000", &["jump".to_string()]),
+            FlowKind::Jump
+        );
+        assert_eq!(
+            classify_flow(x86, "ret", "", &["ret".to_string()]),
+            FlowKind::Return
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::PowerPc64,
+                "blr",
+                "",
+                &["jump".to_string()]
+            ),
+            FlowKind::Return
+        );
+        assert_eq!(
+            classify_flow(DisasmArchitecture::Arm, "bx", "lr", &["jump".to_string()]),
+            FlowKind::Return
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32,
+                "jr",
+                "$ra",
+                &["jump".to_string()]
+            ),
+            FlowKind::Return
+        );
     }
 
     #[test]
@@ -351,9 +448,15 @@ mod tests {
     fn decodes_x86_64_instructions_and_direct_branches() {
         let decoder = Decoder::new(DisasmArchitecture::X86_64, Endianness::Little).unwrap();
         let bytes = [0x55, 0x48, 0x89, 0xE5, 0xE8, 0xF7, 0x0F, 0x00, 0x00, 0xC3];
-        let first = decoder.decode_one(&bytes, 0x100, 0x401000).unwrap().unwrap();
+        let first = decoder
+            .decode_one(&bytes, 0x100, 0x401000)
+            .unwrap()
+            .unwrap();
         assert_eq!(first.instruction.mnemonic, "push");
-        let call = decoder.decode_one(&bytes[4..], 0x104, 0x401004).unwrap().unwrap();
+        let call = decoder
+            .decode_one(&bytes[4..], 0x104, 0x401004)
+            .unwrap()
+            .unwrap();
         assert_eq!(call.instruction.flow, FlowKind::Call);
         assert_eq!(call.instruction.target, Some(0x402000));
     }
@@ -361,17 +464,45 @@ mod tests {
     #[test]
     fn decodes_arm_thumb_aarch64_mips_powerpc_and_riscv_modes() {
         let samples = [
-            (DisasmArchitecture::Arm, Endianness::Little, vec![0x1E, 0xFF, 0x2F, 0xE1]),
-            (DisasmArchitecture::Thumb, Endianness::Little, vec![0x70, 0x47]),
-            (DisasmArchitecture::Aarch64, Endianness::Little, vec![0xC0, 0x03, 0x5F, 0xD6]),
-            (DisasmArchitecture::Mips32, Endianness::Big, vec![0x03, 0xE0, 0x00, 0x08]),
-            (DisasmArchitecture::PowerPc32, Endianness::Big, vec![0x4E, 0x80, 0x00, 0x20]),
-            (DisasmArchitecture::RiscV32, Endianness::Little, vec![0x67, 0x80, 0x00, 0x00]),
+            (
+                DisasmArchitecture::Arm,
+                Endianness::Little,
+                vec![0x1E, 0xFF, 0x2F, 0xE1],
+            ),
+            (
+                DisasmArchitecture::Thumb,
+                Endianness::Little,
+                vec![0x70, 0x47],
+            ),
+            (
+                DisasmArchitecture::Aarch64,
+                Endianness::Little,
+                vec![0xC0, 0x03, 0x5F, 0xD6],
+            ),
+            (
+                DisasmArchitecture::Mips32,
+                Endianness::Big,
+                vec![0x03, 0xE0, 0x00, 0x08],
+            ),
+            (
+                DisasmArchitecture::PowerPc32,
+                Endianness::Big,
+                vec![0x4E, 0x80, 0x00, 0x20],
+            ),
+            (
+                DisasmArchitecture::RiscV32,
+                Endianness::Little,
+                vec![0x67, 0x80, 0x00, 0x00],
+            ),
         ];
         for (architecture, endian, bytes) in samples {
             let decoder = Decoder::new(architecture, endian).unwrap();
             let instruction = decoder.decode_one(&bytes, 0, 0x1000).unwrap().unwrap();
-            assert!(!instruction.instruction.mnemonic.is_empty(), "{}", architecture.label());
+            assert!(
+                !instruction.instruction.mnemonic.is_empty(),
+                "{}",
+                architecture.label()
+            );
         }
     }
 }

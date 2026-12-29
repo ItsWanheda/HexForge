@@ -39,7 +39,12 @@ impl DisasmArchitecture {
     pub fn pointer_width(self) -> u8 {
         match self {
             Self::X86_16 => 16,
-            Self::X86_32 | Self::Arm | Self::Thumb | Self::Mips32 | Self::PowerPc32 | Self::RiscV32 => 32,
+            Self::X86_32
+            | Self::Arm
+            | Self::Thumb
+            | Self::Mips32
+            | Self::PowerPc32
+            | Self::RiscV32 => 32,
             Self::X86_64 | Self::Aarch64 | Self::Mips64 | Self::PowerPc64 | Self::RiscV64 => 64,
         }
     }
@@ -111,11 +116,19 @@ impl Instruction {
     }
 
     pub fn formatted(&self) -> String {
-        let bytes = self.bytes.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ");
+        let bytes = self
+            .bytes
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
         if self.operands.is_empty() {
             format!("{:016X}  {:<23} {}", self.address, bytes, self.mnemonic)
         } else {
-            format!("{:016X}  {:<23} {} {}", self.address, bytes, self.mnemonic, self.operands)
+            format!(
+                "{:016X}  {:<23} {} {}",
+                self.address, bytes, self.mnemonic, self.operands
+            )
         }
     }
 
@@ -124,17 +137,51 @@ impl Instruction {
             ("file_offset", JsonValue::U64(self.file_offset)),
             ("address", JsonValue::U64(self.address)),
             ("size", JsonValue::U64(u64::from(self.size))),
-            ("instruction_id", JsonValue::U64(u64::from(self.instruction_id))),
-            ("bytes", JsonValue::string(self.bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())),
+            (
+                "instruction_id",
+                JsonValue::U64(u64::from(self.instruction_id)),
+            ),
+            (
+                "bytes",
+                JsonValue::string(
+                    self.bytes
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>(),
+                ),
+            ),
             ("mnemonic", JsonValue::string(self.mnemonic.clone())),
             ("operands", JsonValue::string(self.operands.clone())),
-            ("operand_details", JsonValue::array(self.operand_details.iter().cloned().map(JsonValue::string))),
-            ("registers_read", JsonValue::array(self.registers_read.iter().cloned().map(JsonValue::string))),
-            ("registers_written", JsonValue::array(self.registers_written.iter().cloned().map(JsonValue::string))),
-            ("groups", JsonValue::array(self.groups.iter().cloned().map(JsonValue::string))),
-            ("annotations", JsonValue::array(self.annotations.iter().cloned().map(JsonValue::string))),
+            (
+                "operand_details",
+                JsonValue::array(self.operand_details.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "registers_read",
+                JsonValue::array(self.registers_read.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "registers_written",
+                JsonValue::array(
+                    self.registers_written
+                        .iter()
+                        .cloned()
+                        .map(JsonValue::string),
+                ),
+            ),
+            (
+                "groups",
+                JsonValue::array(self.groups.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "annotations",
+                JsonValue::array(self.annotations.iter().cloned().map(JsonValue::string)),
+            ),
             ("flow", JsonValue::string(self.flow.label())),
-            ("target", self.target.map(JsonValue::U64).unwrap_or(JsonValue::Null)),
+            (
+                "target",
+                self.target.map(JsonValue::U64).unwrap_or(JsonValue::Null),
+            ),
         ])
     }
 }
@@ -152,9 +199,18 @@ impl BasicBlock {
         JsonValue::object([
             ("start", JsonValue::U64(self.start)),
             ("end", JsonValue::U64(self.end)),
-            ("instruction_count", JsonValue::U64(self.instructions.len() as u64)),
-            ("instructions", JsonValue::array(self.instructions.iter().map(Instruction::json))),
-            ("successors", JsonValue::array(self.successors.iter().copied().map(JsonValue::U64))),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instructions.len() as u64),
+            ),
+            (
+                "instructions",
+                JsonValue::array(self.instructions.iter().map(Instruction::json)),
+            ),
+            (
+                "successors",
+                JsonValue::array(self.successors.iter().copied().map(JsonValue::U64)),
+            ),
         ])
     }
 }
@@ -170,7 +226,10 @@ pub struct Function {
 
 impl Function {
     pub fn instruction_count(&self) -> usize {
-        self.blocks.iter().map(|block| block.instructions.len()).sum()
+        self.blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum()
     }
 
     pub fn json(&self) -> JsonValue {
@@ -178,10 +237,21 @@ impl Function {
             ("address", JsonValue::U64(self.address)),
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
-            ("declared_size", self.declared_size.map(JsonValue::U64).unwrap_or(JsonValue::Null)),
-            ("instruction_count", JsonValue::U64(self.instruction_count() as u64)),
+            (
+                "declared_size",
+                self.declared_size
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instruction_count() as u64),
+            ),
             ("block_count", JsonValue::U64(self.blocks.len() as u64)),
-            ("blocks", JsonValue::array(self.blocks.iter().map(BasicBlock::json))),
+            (
+                "blocks",
+                JsonValue::array(self.blocks.iter().map(BasicBlock::json)),
+            ),
         ])
     }
 }
@@ -217,7 +287,8 @@ impl CodeRegion {
     }
 
     pub fn contains(&self, address: u64) -> bool {
-        self.end_address().is_some_and(|end| address >= self.virtual_address && address < end)
+        self.end_address()
+            .is_some_and(|end| address >= self.virtual_address && address < end)
     }
 }
 
@@ -276,7 +347,10 @@ impl AnalysisReport {
     }
 
     pub fn block_count(&self) -> usize {
-        self.functions.iter().map(|function| function.blocks.len()).sum()
+        self.functions
+            .iter()
+            .map(|function| function.blocks.len())
+            .sum()
     }
 
     pub fn json(&self) -> JsonValue {
@@ -286,14 +360,40 @@ impl AnalysisReport {
             ("file", JsonValue::string(self.path.clone())),
             ("format", JsonValue::string(self.format.clone())),
             ("architecture", JsonValue::string(self.architecture.label())),
-            ("endianness", JsonValue::string(match self.endianness { Endianness::Little => "little", Endianness::Big => "big" })),
-            ("entrypoint", self.entrypoint.map(JsonValue::U64).unwrap_or(JsonValue::Null)),
-            ("function_count", JsonValue::U64(self.functions.len() as u64)),
+            (
+                "endianness",
+                JsonValue::string(match self.endianness {
+                    Endianness::Little => "little",
+                    Endianness::Big => "big",
+                }),
+            ),
+            (
+                "entrypoint",
+                self.entrypoint
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "function_count",
+                JsonValue::U64(self.functions.len() as u64),
+            ),
             ("block_count", JsonValue::U64(self.block_count() as u64)),
-            ("instruction_count", JsonValue::U64(self.instruction_count() as u64)),
-            ("functions", JsonValue::array(self.functions.iter().map(Function::json))),
-            ("cross_references", JsonValue::array(self.cross_references.iter().map(CrossReference::json))),
-            ("diagnostics", JsonValue::array(self.diagnostics.iter().cloned().map(JsonValue::string))),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instruction_count() as u64),
+            ),
+            (
+                "functions",
+                JsonValue::array(self.functions.iter().map(Function::json)),
+            ),
+            (
+                "cross_references",
+                JsonValue::array(self.cross_references.iter().map(CrossReference::json)),
+            ),
+            (
+                "diagnostics",
+                JsonValue::array(self.diagnostics.iter().cloned().map(JsonValue::string)),
+            ),
             ("limits_reached", JsonValue::Bool(self.limits_reached)),
             ("complete", JsonValue::Bool(false)),
         ])
@@ -303,7 +403,12 @@ impl AnalysisReport {
         let mut output = String::new();
         output.push_str("HexForge - Static Disassembly and CFG Analysis\n");
         output.push_str(&format!("File: {}\n", self.path));
-        output.push_str(&format!("Format: {} | Architecture: {} | Endian: {:?}\n", self.format, self.architecture.label(), self.endianness));
+        output.push_str(&format!(
+            "Format: {} | Architecture: {} | Endian: {:?}\n",
+            self.format,
+            self.architecture.label(),
+            self.endianness
+        ));
         if let Some(entrypoint) = self.entrypoint {
             output.push_str(&format!("Entry point: 0x{entrypoint:X}\n"));
         }
@@ -315,9 +420,21 @@ impl AnalysisReport {
             self.cross_references.len()
         ));
         for function in &self.functions {
-            output.push_str(&format!("\nFunction {} (0x{:X}) [{}]\n", function.name, function.address, function.source));
+            output.push_str(&format!(
+                "\nFunction {} (0x{:X}) [{}]\n",
+                function.name, function.address, function.source
+            ));
             for block in &function.blocks {
-                output.push_str(&format!("  Block 0x{:X} -> [{}]\n", block.start, block.successors.iter().map(|value| format!("0x{value:X}")).collect::<Vec<_>>().join(", ")));
+                output.push_str(&format!(
+                    "  Block 0x{:X} -> [{}]\n",
+                    block.start,
+                    block
+                        .successors
+                        .iter()
+                        .map(|value| format!("0x{value:X}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
                 for instruction in &block.instructions {
                     output.push_str("    ");
                     output.push_str(&instruction.formatted());
@@ -328,7 +445,12 @@ impl AnalysisReport {
         if !self.cross_references.is_empty() {
             output.push_str("\nCross-references\n");
             for xref in &self.cross_references {
-                output.push_str(&format!("  0x{:X} -> 0x{:X} ({})\n", xref.from, xref.to, xref.kind.label()));
+                output.push_str(&format!(
+                    "  0x{:X} -> 0x{:X} ({})\n",
+                    xref.from,
+                    xref.to,
+                    xref.kind.label()
+                ));
             }
         }
         if !self.diagnostics.is_empty() {
@@ -352,9 +474,7 @@ impl AnalysisReport {
         ));
         if matches!(
             self.architecture,
-            DisasmArchitecture::X86_16
-                | DisasmArchitecture::X86_32
-                | DisasmArchitecture::X86_64
+            DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
         ) {
             output.push_str(".intel_syntax noprefix\n");
         } else if matches!(
@@ -383,23 +503,14 @@ impl AnalysisReport {
                     let mut operands = instruction.operands.clone();
                     if let Some(target) = instruction.target {
                         if let Some(label) = block_labels.get(&target) {
-                            operands = operands.replace(
-                                &format!("0x{target:x}"),
-                                label,
-                            );
-                            operands = operands.replace(
-                                &format!("0x{target:X}"),
-                                label,
-                            );
+                            operands = operands.replace(&format!("0x{target:x}"), label);
+                            operands = operands.replace(&format!("0x{target:X}"), label);
                         }
                     }
                     if operands.is_empty() {
                         output.push_str(&format!("    {}\n", instruction.mnemonic));
                     } else {
-                        output.push_str(&format!(
-                            "    {} {}\n",
-                            instruction.mnemonic, operands
-                        ));
+                        output.push_str(&format!("    {} {}\n", instruction.mnemonic, operands));
                     }
                 }
             }
@@ -472,13 +583,30 @@ impl AnalysisReport {
     pub fn dot(&self) -> String {
         let mut output = String::from("digraph HexForgeCFG {\n  graph [rankdir=TB];\n  node [shape=box,fontname=\"monospace\"];\n");
         for function in &self.functions {
-            output.push_str(&format!("  subgraph cluster_{:X} {{ label=\"{} (0x{:X})\";\n", function.address, escape_dot(&function.name), function.address));
+            output.push_str(&format!(
+                "  subgraph cluster_{:X} {{ label=\"{} (0x{:X})\";\n",
+                function.address,
+                escape_dot(&function.name),
+                function.address
+            ));
             for block in &function.blocks {
-                let label = block.instructions.iter().map(|instruction| {
-                    let text = if instruction.operands.is_empty() { instruction.mnemonic.clone() } else { format!("{} {}", instruction.mnemonic, instruction.operands) };
-                    escape_dot(&format!("{:X}: {text}", instruction.address))
-                }).collect::<Vec<_>>().join("\\l");
-                output.push_str(&format!("    n{:X} [label=\"{}\\l\"];\n", block.start, label));
+                let label = block
+                    .instructions
+                    .iter()
+                    .map(|instruction| {
+                        let text = if instruction.operands.is_empty() {
+                            instruction.mnemonic.clone()
+                        } else {
+                            format!("{} {}", instruction.mnemonic, instruction.operands)
+                        };
+                        escape_dot(&format!("{:X}: {text}", instruction.address))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\\l");
+                output.push_str(&format!(
+                    "    n{:X} [label=\"{}\\l\"];\n",
+                    block.start, label
+                ));
             }
             output.push_str("  }\n");
         }
@@ -493,7 +621,6 @@ impl AnalysisReport {
         output
     }
 }
-
 
 fn assembly_label(name: &str, address: u64) -> String {
     let mut label = name
@@ -517,5 +644,8 @@ fn assembly_label(name: &str, address: u64) -> String {
 }
 
 fn escape_dot(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }

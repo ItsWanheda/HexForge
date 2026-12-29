@@ -1,6 +1,4 @@
-use super::model::{
-    CodeRegion, DisasmArchitecture, ExecutableImage, FunctionSymbol,
-};
+use super::model::{CodeRegion, DisasmArchitecture, ExecutableImage, FunctionSymbol};
 use crate::formats::model::Endianness;
 use std::fs;
 use std::path::Path;
@@ -21,8 +19,8 @@ pub struct ImageOptions {
 }
 
 pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage, String> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
+    let metadata =
+        fs::metadata(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
     if metadata.len() > MAX_IMAGE_BYTES {
         return Err(format!(
             "input is {} bytes; disassembly input limit is {} bytes",
@@ -30,8 +28,8 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
             MAX_IMAGE_BYTES
         ));
     }
-    let bytes = fs::read(path)
-        .map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
+    let bytes =
+        fs::read(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
     if bytes.is_empty() {
         return Err("cannot disassemble an empty file".to_string());
     }
@@ -44,15 +42,22 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
         parse_macho(path, &bytes, options.slice_index)?
     } else {
         let architecture = options.architecture.ok_or_else(|| {
-            "raw input is not PE/ELF/Mach-O; specify --arch and optionally --base-address".to_string()
+            "raw input is not PE/ELF/Mach-O; specify --arch and optionally --base-address"
+                .to_string()
         })?;
         let offset = options.file_offset.unwrap_or(0);
-        let end = offset.checked_add(options.length.unwrap_or((bytes.len() as u64).saturating_sub(offset)))
+        let end = offset
+            .checked_add(
+                options
+                    .length
+                    .unwrap_or((bytes.len() as u64).saturating_sub(offset)),
+            )
             .ok_or_else(|| "raw input range overflows".to_string())?;
         if end > bytes.len() as u64 || offset >= end {
             return Err("raw input offset/length is outside file bounds or empty".to_string());
         }
-        let start = usize::try_from(offset).map_err(|_| "raw file offset does not fit this platform")?;
+        let start =
+            usize::try_from(offset).map_err(|_| "raw file offset does not fit this platform")?;
         let finish = usize::try_from(end).map_err(|_| "raw file end does not fit this platform")?;
         let region = CodeRegion {
             name: "raw".to_string(),
@@ -68,7 +73,10 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
             entrypoint: Some(options.base_address.unwrap_or(offset)),
             regions: vec![region],
             symbols: Vec::new(),
-            warnings: vec!["raw input has no executable metadata; address and architecture are user-supplied".to_string()],
+            warnings: vec![
+                "raw input has no executable metadata; address and architecture are user-supplied"
+                    .to_string(),
+            ],
         }
     };
 
@@ -103,24 +111,40 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
     if image.regions.is_empty() {
         return Err("no executable code region was found in the selected input range".to_string());
     }
-    image.symbols.retain(|symbol| image.regions.iter().any(|region| region.contains(symbol.address)));
-    if image.entrypoint.is_some_and(|entry| !image.regions.iter().any(|region| region.contains(entry))) {
-        image.warnings.push("entry point is not inside the selected executable code regions".to_string());
+    image.symbols.retain(|symbol| {
+        image
+            .regions
+            .iter()
+            .any(|region| region.contains(symbol.address))
+    });
+    if image
+        .entrypoint
+        .is_some_and(|entry| !image.regions.iter().any(|region| region.contains(entry)))
+    {
+        image
+            .warnings
+            .push("entry point is not inside the selected executable code regions".to_string());
     }
     Ok(image)
 }
 
-fn filter_regions(image: &mut ExecutableImage, requested_start: u64, requested_length: u64) -> Result<(), String> {
+fn filter_regions(
+    image: &mut ExecutableImage,
+    requested_start: u64,
+    requested_length: u64,
+) -> Result<(), String> {
     let requested_end = if requested_length == u64::MAX {
         u64::MAX
     } else {
-        requested_start.checked_add(requested_length)
+        requested_start
+            .checked_add(requested_length)
             .ok_or_else(|| "selected file range overflows".to_string())?
     };
     let mut filtered = Vec::new();
     for region in &image.regions {
         let region_start = region.file_offset;
-        let region_end = region_start.checked_add(region.bytes.len() as u64)
+        let region_end = region_start
+            .checked_add(region.bytes.len() as u64)
             .ok_or_else(|| format!("{} file range overflows", region.name))?;
         let start = region_start.max(requested_start);
         let end = region_end.min(requested_end);
@@ -131,7 +155,9 @@ fn filter_regions(image: &mut ExecutableImage, requested_start: u64, requested_l
             .map_err(|_| "region start does not fit this platform")?;
         let local_end = usize::try_from(end - region_start)
             .map_err(|_| "region end does not fit this platform")?;
-        let virtual_address = region.virtual_address.checked_add((start - region_start) as u64)
+        let virtual_address = region
+            .virtual_address
+            .checked_add((start - region_start) as u64)
             .ok_or_else(|| format!("{} virtual address overflows", region.name))?;
         filtered.push(CodeRegion {
             name: region.name.clone(),
@@ -149,7 +175,13 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         return Err("truncated PE DOS header".to_string());
     }
     let pe_offset = u32le(data, 0x3C).ok_or("missing PE e_lfanew")? as usize;
-    let coff = data.get(pe_offset..pe_offset.checked_add(24).ok_or("PE header offset overflow")?)
+    let coff = data
+        .get(
+            pe_offset
+                ..pe_offset
+                    .checked_add(24)
+                    .ok_or("PE header offset overflow")?,
+        )
         .filter(|header| header.starts_with(b"PE\0\0"))
         .ok_or("invalid or truncated PE signature/COFF header")?;
     let machine = u16le(coff, 4).unwrap_or(0);
@@ -158,8 +190,16 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         return Err(format!("PE section count exceeds limit {MAX_REGIONS}"));
     }
     let optional_size = usize::from(u16le(coff, 20).unwrap_or(0));
-    let optional_offset = pe_offset.checked_add(24).ok_or("PE optional-header offset overflow")?;
-    let optional = data.get(optional_offset..optional_offset.checked_add(optional_size).ok_or("PE optional-header size overflow")?)
+    let optional_offset = pe_offset
+        .checked_add(24)
+        .ok_or("PE optional-header offset overflow")?;
+    let optional = data
+        .get(
+            optional_offset
+                ..optional_offset
+                    .checked_add(optional_size)
+                    .ok_or("PE optional-header size overflow")?,
+        )
         .ok_or("PE optional header is truncated")?;
     let magic = u16le(optional, 0).unwrap_or(0);
     let is_64 = magic == 0x20B;
@@ -180,9 +220,19 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     let export_rva = u32le(optional, directory_offset).unwrap_or(0);
     let export_size = u32le(optional, directory_offset + 4).unwrap_or(0);
 
-    let section_table = optional_offset.checked_add(optional_size).ok_or("PE section-table offset overflow")?;
-    let table_size = section_count.checked_mul(40).ok_or("PE section-table size overflow")?;
-    let table = data.get(section_table..section_table.checked_add(table_size).ok_or("PE section-table end overflow")?)
+    let section_table = optional_offset
+        .checked_add(optional_size)
+        .ok_or("PE section-table offset overflow")?;
+    let table_size = section_count
+        .checked_mul(40)
+        .ok_or("PE section-table size overflow")?;
+    let table = data
+        .get(
+            section_table
+                ..section_table
+                    .checked_add(table_size)
+                    .ok_or("PE section-table end overflow")?,
+        )
         .ok_or("PE section table is truncated")?;
 
     let mut regions = Vec::new();
@@ -195,17 +245,32 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         let raw_size = u32le(table, at + 16).unwrap_or(0);
         let raw_offset = u32le(table, at + 20).unwrap_or(0);
         let characteristics = u32le(table, at + 36).unwrap_or(0);
-        section_maps.push((virtual_address, virtual_size.max(raw_size), raw_offset, raw_size));
+        section_maps.push((
+            virtual_address,
+            virtual_size.max(raw_size),
+            raw_offset,
+            raw_size,
+        ));
         if characteristics & 0x2000_0000 == 0 || raw_size == 0 {
             continue;
         }
-        let start = usize::try_from(raw_offset).map_err(|_| "PE section offset does not fit this platform")?;
-        let end = start.checked_add(raw_size as usize).ok_or("PE section raw range overflow")?;
-        let bytes = data.get(start..end).ok_or_else(|| format!("PE executable section '{}' exceeds file bounds", name))?;
-        let virtual_address = image_base.checked_add(u64::from(virtual_address))
+        let start = usize::try_from(raw_offset)
+            .map_err(|_| "PE section offset does not fit this platform")?;
+        let end = start
+            .checked_add(raw_size as usize)
+            .ok_or("PE section raw range overflow")?;
+        let bytes = data
+            .get(start..end)
+            .ok_or_else(|| format!("PE executable section '{}' exceeds file bounds", name))?;
+        let virtual_address = image_base
+            .checked_add(u64::from(virtual_address))
             .ok_or_else(|| format!("PE section '{}' virtual address overflow", name))?;
         regions.push(CodeRegion {
-            name: if name.is_empty() { format!("section-{index}") } else { name },
+            name: if name.is_empty() {
+                format!("section-{index}")
+            } else {
+                name
+            },
             file_offset: u64::from(raw_offset),
             virtual_address,
             bytes: bytes.to_vec(),
@@ -217,7 +282,13 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
     let mut symbols = Vec::new();
     if export_rva != 0 && export_size >= 40 {
-        if let Some(export_offset) = pe_rva_to_offset(export_rva, 40, header_size, data.len() as u64, &section_maps) {
+        if let Some(export_offset) = pe_rva_to_offset(
+            export_rva,
+            40,
+            header_size,
+            data.len() as u64,
+            &section_maps,
+        ) {
             if let Some(directory) = data.get(export_offset..export_offset + 40) {
                 let ordinal_base = u32le(directory, 16).unwrap_or(0);
                 let function_count = u32le(directory, 20).unwrap_or(0);
@@ -226,17 +297,63 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                 let names_rva = u32le(directory, 32).unwrap_or(0);
                 let ordinals_rva = u32le(directory, 36).unwrap_or(0);
                 for index in 0..name_count {
-                    let Some(name_entry_rva) = names_rva.checked_add(index.saturating_mul(4)) else { break };
-                    let Some(ordinal_entry_rva) = ordinals_rva.checked_add(index.saturating_mul(2)) else { break };
-                    let Some(name_entry) = pe_rva_to_offset(name_entry_rva, 4, header_size, data.len() as u64, &section_maps) else { break };
-                    let Some(ordinal_entry) = pe_rva_to_offset(ordinal_entry_rva, 2, header_size, data.len() as u64, &section_maps) else { break };
+                    let Some(name_entry_rva) = names_rva.checked_add(index.saturating_mul(4))
+                    else {
+                        break;
+                    };
+                    let Some(ordinal_entry_rva) = ordinals_rva.checked_add(index.saturating_mul(2))
+                    else {
+                        break;
+                    };
+                    let Some(name_entry) = pe_rva_to_offset(
+                        name_entry_rva,
+                        4,
+                        header_size,
+                        data.len() as u64,
+                        &section_maps,
+                    ) else {
+                        break;
+                    };
+                    let Some(ordinal_entry) = pe_rva_to_offset(
+                        ordinal_entry_rva,
+                        2,
+                        header_size,
+                        data.len() as u64,
+                        &section_maps,
+                    ) else {
+                        break;
+                    };
                     let name_rva = u32le(data, name_entry).unwrap_or(0);
                     let ordinal = u16le(data, ordinal_entry).unwrap_or(u16::MAX);
-                    let Some(function_rva_entry) = u64::from(ordinal).checked_mul(4).and_then(|delta| u64::from(functions_rva).checked_add(delta)).and_then(|value| u32::try_from(value).ok()) else { continue };
-                    if u32::from(ordinal) >= function_count { continue; }
-                    let Some(function_entry) = pe_rva_to_offset(function_rva_entry, 4, header_size, data.len() as u64, &section_maps) else { continue };
+                    let Some(function_rva_entry) = u64::from(ordinal)
+                        .checked_mul(4)
+                        .and_then(|delta| u64::from(functions_rva).checked_add(delta))
+                        .and_then(|value| u32::try_from(value).ok())
+                    else {
+                        continue;
+                    };
+                    if u32::from(ordinal) >= function_count {
+                        continue;
+                    }
+                    let Some(function_entry) = pe_rva_to_offset(
+                        function_rva_entry,
+                        4,
+                        header_size,
+                        data.len() as u64,
+                        &section_maps,
+                    ) else {
+                        continue;
+                    };
                     let function_rva = u32le(data, function_entry).unwrap_or(0);
-                    let Some(name_offset) = pe_rva_to_offset(name_rva, 1, header_size, data.len() as u64, &section_maps) else { continue };
+                    let Some(name_offset) = pe_rva_to_offset(
+                        name_rva,
+                        1,
+                        header_size,
+                        data.len() as u64,
+                        &section_maps,
+                    ) else {
+                        continue;
+                    };
                     let name = read_c_string(data, name_offset);
                     if let Some(address) = image_base.checked_add(u64::from(function_rva)) {
                         if !name.is_empty() {
@@ -247,7 +364,9 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                             });
                         }
                     }
-                    if symbols.len() >= MAX_SYMBOLS { break; }
+                    if symbols.len() >= MAX_SYMBOLS {
+                        break;
+                    }
                     let _ = ordinal_base;
                 }
             }
@@ -256,7 +375,10 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
     let mut warnings = Vec::new();
     if symbols.is_empty() {
-        warnings.push("PE export directory provided no named function seeds; entry/call targets will be used".to_string());
+        warnings.push(
+            "PE export directory provided no named function seeds; entry/call targets will be used"
+                .to_string(),
+        );
     }
     Ok(ExecutableImage {
         path: path.display().to_string(),
@@ -272,13 +394,21 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
 fn pe_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
     match machine {
-        0x014C => Some(if is_64 { DisasmArchitecture::X86_64 } else { DisasmArchitecture::X86_32 }),
+        0x014C => Some(if is_64 {
+            DisasmArchitecture::X86_64
+        } else {
+            DisasmArchitecture::X86_32
+        }),
         0x8664 => Some(DisasmArchitecture::X86_64),
         0x01C0 | 0x01C4 => Some(DisasmArchitecture::Arm),
         0xAA64 => Some(DisasmArchitecture::Aarch64),
         0x5032 => Some(DisasmArchitecture::RiscV32),
         0x5064 => Some(DisasmArchitecture::RiscV64),
-        0x0166 => Some(if is_64 { DisasmArchitecture::Mips64 } else { DisasmArchitecture::Mips32 }),
+        0x0166 => Some(if is_64 {
+            DisasmArchitecture::Mips64
+        } else {
+            DisasmArchitecture::Mips32
+        }),
         0x01F0 => Some(DisasmArchitecture::PowerPc32),
         0x01F2 => Some(DisasmArchitecture::PowerPc64),
         _ => None,
@@ -351,20 +481,47 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     let mut phnum = usize::from(read_u16(data, if is_64 { 56 } else { 44 }, little).unwrap_or(0));
     let shentsize = usize::from(read_u16(data, if is_64 { 58 } else { 46 }, little).unwrap_or(0));
     let mut shnum = usize::from(read_u16(data, if is_64 { 60 } else { 48 }, little).unwrap_or(0));
-    let mut shstrndx = usize::from(read_u16(data, if is_64 { 62 } else { 50 }, little).unwrap_or(0));
+    let mut shstrndx =
+        usize::from(read_u16(data, if is_64 { 62 } else { 50 }, little).unwrap_or(0));
     if phnum == 0xFFFF || (shnum == 0 && shoff != 0) || shstrndx == 0xFFFF {
         if shoff == 0 || shentsize < if is_64 { 64 } else { 40 } {
             return Err("ELF extended numbering requires section header zero".to_string());
         }
-        let zero_offset = usize::try_from(shoff).map_err(|_| "ELF section offset does not fit this platform")?;
+        let zero_offset =
+            usize::try_from(shoff).map_err(|_| "ELF section offset does not fit this platform")?;
         if is_64 {
-            shnum = if shnum == 0 { usize::try_from(read_u64(data, zero_offset.saturating_add(32), little).unwrap_or(0)).unwrap_or(usize::MAX) } else { shnum };
-            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset.saturating_add(40), little).unwrap_or(u32::MAX) as usize } else { shstrndx };
-            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset.saturating_add(44), little).unwrap_or(u32::MAX) as usize } else { phnum };
+            shnum = if shnum == 0 {
+                usize::try_from(read_u64(data, zero_offset.saturating_add(32), little).unwrap_or(0))
+                    .unwrap_or(usize::MAX)
+            } else {
+                shnum
+            };
+            shstrndx = if shstrndx == 0xFFFF {
+                read_u32(data, zero_offset.saturating_add(40), little).unwrap_or(u32::MAX) as usize
+            } else {
+                shstrndx
+            };
+            phnum = if phnum == 0xFFFF {
+                read_u32(data, zero_offset.saturating_add(44), little).unwrap_or(u32::MAX) as usize
+            } else {
+                phnum
+            };
         } else {
-            shnum = if shnum == 0 { read_u32(data, zero_offset.saturating_add(20), little).unwrap_or(u32::MAX) as usize } else { shnum };
-            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset.saturating_add(24), little).unwrap_or(u32::MAX) as usize } else { shstrndx };
-            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset.saturating_add(28), little).unwrap_or(u32::MAX) as usize } else { phnum };
+            shnum = if shnum == 0 {
+                read_u32(data, zero_offset.saturating_add(20), little).unwrap_or(u32::MAX) as usize
+            } else {
+                shnum
+            };
+            shstrndx = if shstrndx == 0xFFFF {
+                read_u32(data, zero_offset.saturating_add(24), little).unwrap_or(u32::MAX) as usize
+            } else {
+                shstrndx
+            };
+            phnum = if phnum == 0xFFFF {
+                read_u32(data, zero_offset.saturating_add(28), little).unwrap_or(u32::MAX) as usize
+            } else {
+                phnum
+            };
         }
     }
     if phnum > MAX_REGIONS || shnum > MAX_REGIONS * 4 {
@@ -377,15 +534,28 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         if phentsize < required {
             return Err("ELF program header entry is too small".to_string());
         }
-        let length = phentsize.checked_mul(phnum).filter(|length| *length <= MAX_TABLE_BYTES)
+        let length = phentsize
+            .checked_mul(phnum)
+            .filter(|length| *length <= MAX_TABLE_BYTES)
             .ok_or("ELF program header table exceeds parser limit")?;
-        let offset = usize::try_from(phoff).map_err(|_| "ELF program header offset does not fit this platform")?;
-        let table = data.get(offset..offset.checked_add(length).ok_or("ELF program header table overflow")?)
+        let offset = usize::try_from(phoff)
+            .map_err(|_| "ELF program header offset does not fit this platform")?;
+        let table = data
+            .get(
+                offset
+                    ..offset
+                        .checked_add(length)
+                        .ok_or("ELF program header table overflow")?,
+            )
             .ok_or("ELF program header table is truncated")?;
         for index in 0..phnum {
             let at = index * phentsize;
             let kind = read_u32(table, at, little).unwrap_or(0);
-            let flags = if is_64 { read_u32(table, at + 4, little).unwrap_or(0) } else { read_u32(table, at + 24, little).unwrap_or(0) };
+            let flags = if is_64 {
+                read_u32(table, at + 4, little).unwrap_or(0)
+            } else {
+                read_u32(table, at + 24, little).unwrap_or(0)
+            };
             if kind != 1 || flags & 1 == 0 {
                 continue;
             }
@@ -405,17 +575,25 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             if file_bytes == 0 {
                 continue;
             }
-            let start = usize::try_from(file_offset).map_err(|_| "ELF executable segment offset does not fit this platform")?;
-            let end = file_offset.checked_add(file_bytes).ok_or("ELF executable segment range overflow")?;
-            let finish = usize::try_from(end).map_err(|_| "ELF executable segment end does not fit this platform")?;
-            let code = data.get(start..finish).ok_or("ELF executable segment exceeds file bounds")?;
+            let start = usize::try_from(file_offset)
+                .map_err(|_| "ELF executable segment offset does not fit this platform")?;
+            let end = file_offset
+                .checked_add(file_bytes)
+                .ok_or("ELF executable segment range overflow")?;
+            let finish = usize::try_from(end)
+                .map_err(|_| "ELF executable segment end does not fit this platform")?;
+            let code = data
+                .get(start..finish)
+                .ok_or("ELF executable segment exceeds file bounds")?;
             regions.push(CodeRegion {
                 name: format!("PT_LOAD-{index}"),
                 file_offset,
                 virtual_address,
                 bytes: code.to_vec(),
             });
-            if regions.len() >= MAX_REGIONS { break; }
+            if regions.len() >= MAX_REGIONS {
+                break;
+            }
         }
     }
 
@@ -450,10 +628,19 @@ fn parse_elf_function_symbols(
     if shnum == 0 || shentsize < if is_64 { 64 } else { 40 } {
         return Ok(Vec::new());
     }
-    let table_offset = usize::try_from(shoff).map_err(|_| "ELF section header offset does not fit this platform")?;
-    let table_size = shentsize.checked_mul(shnum).filter(|size| *size <= MAX_TABLE_BYTES)
+    let table_offset = usize::try_from(shoff)
+        .map_err(|_| "ELF section header offset does not fit this platform")?;
+    let table_size = shentsize
+        .checked_mul(shnum)
+        .filter(|size| *size <= MAX_TABLE_BYTES)
         .ok_or("ELF section header table exceeds parser limit")?;
-    let table = data.get(table_offset..table_offset.checked_add(table_size).ok_or("ELF section table overflow")?)
+    let table = data
+        .get(
+            table_offset
+                ..table_offset
+                    .checked_add(table_size)
+                    .ok_or("ELF section table overflow")?,
+        )
         .ok_or("ELF section header table is truncated")?;
     let mut sections = Vec::with_capacity(shnum);
     for index in 0..shnum {
@@ -478,20 +665,40 @@ fn parse_elf_function_symbols(
     }
 
     let mut symbols = Vec::new();
-    for section in sections.iter().filter(|section| section.section_type == 2 || section.section_type == 11) {
-        let Some(strings_section) = sections.get(section.link as usize) else { continue };
-        let string_size = usize::try_from(strings_section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
-        let string_offset = usize::try_from(strings_section.offset).map_err(|_| "ELF symbol string table offset overflow")?;
-        let strings = data.get(string_offset..string_offset.checked_add(string_size).ok_or("ELF string table end overflow")?)
+    for section in sections
+        .iter()
+        .filter(|section| section.section_type == 2 || section.section_type == 11)
+    {
+        let Some(strings_section) = sections.get(section.link as usize) else {
+            continue;
+        };
+        let string_size =
+            usize::try_from(strings_section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+        let string_offset = usize::try_from(strings_section.offset)
+            .map_err(|_| "ELF symbol string table offset overflow")?;
+        let strings = data
+            .get(
+                string_offset
+                    ..string_offset
+                        .checked_add(string_size)
+                        .ok_or("ELF string table end overflow")?,
+            )
             .ok_or("ELF symbol string table is truncated")?;
         let symbol_width = usize::try_from(section.entry_size).unwrap_or(0);
         let minimum_width = if is_64 { 24 } else { 16 };
         if symbol_width < minimum_width || section.size > MAX_TABLE_BYTES as u64 {
             continue;
         }
-        let offset = usize::try_from(section.offset).map_err(|_| "ELF symbol table offset overflow")?;
+        let offset =
+            usize::try_from(section.offset).map_err(|_| "ELF symbol table offset overflow")?;
         let size = usize::try_from(section.size).map_err(|_| "ELF symbol table size overflow")?;
-        let table = data.get(offset..offset.checked_add(size).ok_or("ELF symbol table end overflow")?)
+        let table = data
+            .get(
+                offset
+                    ..offset
+                        .checked_add(size)
+                        .ok_or("ELF symbol table end overflow")?,
+            )
             .ok_or("ELF symbol table is truncated")?;
         let count = size / symbol_width;
         for index in 0..count {
@@ -517,13 +724,17 @@ fn parse_elf_function_symbols(
                 continue;
             }
             let name = read_c_string(strings, name_offset as usize);
-            if name.is_empty() || value == 0 { continue; }
+            if name.is_empty() || value == 0 {
+                continue;
+            }
             symbols.push(FunctionSymbol {
                 address: value,
                 name,
                 size: (symbol_size > 0).then_some(symbol_size),
             });
-            if symbols.len() >= MAX_SYMBOLS { return Ok(symbols); }
+            if symbols.len() >= MAX_SYMBOLS {
+                return Ok(symbols);
+            }
         }
     }
     symbols.sort_by_key(|symbol| symbol.address);
@@ -541,21 +752,39 @@ struct ElfSection {
 
 fn elf_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
     match machine {
-        3 => Some(if is_64 { DisasmArchitecture::X86_64 } else { DisasmArchitecture::X86_32 }),
+        3 => Some(if is_64 {
+            DisasmArchitecture::X86_64
+        } else {
+            DisasmArchitecture::X86_32
+        }),
         40 => Some(DisasmArchitecture::Arm),
         62 => Some(DisasmArchitecture::X86_64),
         183 => Some(DisasmArchitecture::Aarch64),
-        8 => Some(if is_64 { DisasmArchitecture::Mips64 } else { DisasmArchitecture::Mips32 }),
+        8 => Some(if is_64 {
+            DisasmArchitecture::Mips64
+        } else {
+            DisasmArchitecture::Mips32
+        }),
         20 => Some(DisasmArchitecture::PowerPc32),
         21 => Some(DisasmArchitecture::PowerPc64),
-        243 => Some(if is_64 { DisasmArchitecture::RiscV64 } else { DisasmArchitecture::RiscV32 }),
+        243 => Some(if is_64 {
+            DisasmArchitecture::RiscV64
+        } else {
+            DisasmArchitecture::RiscV32
+        }),
         _ => None,
     }
 }
 
 fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<ExecutableImage, String> {
     let magic = data.get(..4).ok_or("truncated Mach-O magic")?;
-    let fat = matches!(magic, [0xCA, 0xFE, 0xBA, 0xBE] | [0xBE, 0xBA, 0xFE, 0xCA] | [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]);
+    let fat = matches!(
+        magic,
+        [0xCA, 0xFE, 0xBA, 0xBE]
+            | [0xBE, 0xBA, 0xFE, 0xCA]
+            | [0xCA, 0xFE, 0xBA, 0xBF]
+            | [0xBF, 0xBA, 0xFE, 0xCA]
+    );
     if !fat {
         if slice_index != 0 {
             return Err("--slice-index is only valid for a universal Mach-O file".to_string());
@@ -566,10 +795,17 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
     let fat64 = matches!(magic, [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]);
     let count = read_u32(data, 4, little).unwrap_or(0) as usize;
     if count > 128 || slice_index >= count {
-        return Err(format!("universal Mach-O slice index {slice_index} is invalid (slice count {count})"));
+        return Err(format!(
+            "universal Mach-O slice index {slice_index} is invalid (slice count {count})"
+        ));
     }
     let width = if fat64 { 32 } else { 20 };
-    let table_end = 8_usize.checked_add(count.checked_mul(width).ok_or("fat architecture table overflow")?)
+    let table_end = 8_usize
+        .checked_add(
+            count
+                .checked_mul(width)
+                .ok_or("fat architecture table overflow")?,
+        )
         .ok_or("fat architecture table end overflow")?;
     if table_end > data.len() {
         return Err("universal Mach-O architecture table is truncated".to_string());
@@ -589,10 +825,15 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
     if offset < table_end as u64 {
         return Err("universal Mach-O slice overlaps its architecture table".to_string());
     }
-    let start = usize::try_from(offset).map_err(|_| "Mach-O slice offset does not fit this platform")?;
-    let end = offset.checked_add(size).ok_or("Mach-O slice range overflow")?;
+    let start =
+        usize::try_from(offset).map_err(|_| "Mach-O slice offset does not fit this platform")?;
+    let end = offset
+        .checked_add(size)
+        .ok_or("Mach-O slice range overflow")?;
     let finish = usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
-    let slice = data.get(start..finish).ok_or("universal Mach-O slice exceeds file bounds")?;
+    let slice = data
+        .get(start..finish)
+        .ok_or("universal Mach-O slice exceeds file bounds")?;
     parse_macho_thin(path, slice, offset)
 }
 
@@ -600,20 +841,36 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
     let magic = data.get(..4).ok_or("truncated Mach-O magic")?;
     let little = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
     let is_64 = matches!(magic, [0xCF, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCF]);
-    if !is_macho_magic(data) || matches!(magic, [0xCA, 0xFE, 0xBA, 0xBE] | [0xBE, 0xBA, 0xFE, 0xCA] | [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]) {
+    if !is_macho_magic(data)
+        || matches!(
+            magic,
+            [0xCA, 0xFE, 0xBA, 0xBE]
+                | [0xBE, 0xBA, 0xFE, 0xCA]
+                | [0xCA, 0xFE, 0xBA, 0xBF]
+                | [0xBF, 0xBA, 0xFE, 0xCA]
+        )
+    {
         return Err("unrecognized thin Mach-O header".to_string());
     }
     let header_size = if is_64 { 32 } else { 28 };
-    if data.len() < header_size { return Err("truncated Mach-O header".to_string()); }
+    if data.len() < header_size {
+        return Err("truncated Mach-O header".to_string());
+    }
     let cpu = read_u32(data, 4, little).unwrap_or(0);
-    let architecture = macho_architecture(cpu)
-        .ok_or_else(|| format!("unsupported Mach-O CPU type 0x{cpu:X}"))?;
+    let architecture =
+        macho_architecture(cpu).ok_or_else(|| format!("unsupported Mach-O CPU type 0x{cpu:X}"))?;
     let command_count = read_u32(data, 16, little).unwrap_or(0) as usize;
     let command_bytes = read_u32(data, 20, little).unwrap_or(0) as usize;
     if command_count > MAX_REGIONS || command_bytes > MAX_TABLE_BYTES {
         return Err("Mach-O load-command table exceeds parser limits".to_string());
     }
-    let commands = data.get(header_size..header_size.checked_add(command_bytes).ok_or("Mach-O load-command end overflow")?)
+    let commands = data
+        .get(
+            header_size
+                ..header_size
+                    .checked_add(command_bytes)
+                    .ok_or("Mach-O load-command end overflow")?,
+        )
         .ok_or("Mach-O load-command region is truncated")?;
     let mut regions = Vec::new();
     let mut symbols = Vec::new();
@@ -623,16 +880,29 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
     for index in 0..command_count {
         let command = read_u32(commands, command_at, little).unwrap_or(0);
         let size = read_u32(commands, command_at + 4, little).unwrap_or(0) as usize;
-        if size < 8 { return Err(format!("Mach-O load command {index} has invalid size")); }
-        let command_end = command_at.checked_add(size).ok_or("Mach-O command end overflow")?;
-        let cmd = commands.get(command_at..command_end)
+        if size < 8 {
+            return Err(format!("Mach-O load command {index} has invalid size"));
+        }
+        let command_end = command_at
+            .checked_add(size)
+            .ok_or("Mach-O command end overflow")?;
+        let cmd = commands
+            .get(command_at..command_end)
             .ok_or_else(|| format!("Mach-O load command {index} is truncated"))?;
         match command {
             0x1 | 0x19 => {
                 let is_segment64 = command == 0x19;
                 let segment_name = fixed_name(&cmd[8..24]);
-                let init_protection = read_u32(cmd, if is_segment64 { 60 } else { 44 }, little).unwrap_or(0);
-                let (vm_address, file_offset, file_size, section_count, sections_offset, section_width) = if is_segment64 {
+                let init_protection =
+                    read_u32(cmd, if is_segment64 { 60 } else { 44 }, little).unwrap_or(0);
+                let (
+                    vm_address,
+                    file_offset,
+                    file_size,
+                    section_count,
+                    sections_offset,
+                    section_width,
+                ) = if is_segment64 {
                     (
                         read_u64(cmd, 24, little).unwrap_or(0),
                         read_u64(cmd, 40, little).unwrap_or(0),
@@ -652,20 +922,42 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                     )
                 };
                 if init_protection & 4 != 0 && file_size > 0 {
-                    let start = usize::try_from(file_offset).map_err(|_| "Mach-O executable segment offset overflow")?;
-                    let end = file_offset.checked_add(file_size).ok_or("Mach-O executable segment end overflow")?;
-                    let finish = usize::try_from(end).map_err(|_| "Mach-O executable segment end does not fit this platform")?;
-                    let bytes = data.get(start..finish).ok_or_else(|| format!("Mach-O executable segment '{}' exceeds file bounds", segment_name))?;
+                    let start = usize::try_from(file_offset)
+                        .map_err(|_| "Mach-O executable segment offset overflow")?;
+                    let end = file_offset
+                        .checked_add(file_size)
+                        .ok_or("Mach-O executable segment end overflow")?;
+                    let finish = usize::try_from(end)
+                        .map_err(|_| "Mach-O executable segment end does not fit this platform")?;
+                    let bytes = data.get(start..finish).ok_or_else(|| {
+                        format!(
+                            "Mach-O executable segment '{}' exceeds file bounds",
+                            segment_name
+                        )
+                    })?;
                     regions.push(CodeRegion {
-                        name: if segment_name.is_empty() { format!("segment-{index}") } else { segment_name },
-                        file_offset: file_base.checked_add(file_offset).ok_or("Mach-O absolute file offset overflow")?,
+                        name: if segment_name.is_empty() {
+                            format!("segment-{index}")
+                        } else {
+                            segment_name
+                        },
+                        file_offset: file_base
+                            .checked_add(file_offset)
+                            .ok_or("Mach-O absolute file offset overflow")?,
                         virtual_address: vm_address,
                         bytes: bytes.to_vec(),
                     });
                 }
-                if section_count > MAX_REGIONS { return Err("Mach-O section count exceeds parser limit".to_string()); }
-                if sections_offset.checked_add(section_count.saturating_mul(section_width)).is_none_or(|end| end > cmd.len()) {
-                    if section_count > 0 { return Err("Mach-O segment section table is truncated".to_string()); }
+                if section_count > MAX_REGIONS {
+                    return Err("Mach-O section count exceeds parser limit".to_string());
+                }
+                if sections_offset
+                    .checked_add(section_count.saturating_mul(section_width))
+                    .is_none_or(|end| end > cmd.len())
+                {
+                    if section_count > 0 {
+                        return Err("Mach-O segment section table is truncated".to_string());
+                    }
                 }
             }
             0x2 if size >= 24 => {
@@ -702,13 +994,30 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
     if let Some((symbol_offset, symbol_count, string_offset, string_size)) = symtab {
         let width = if is_64 { 16_usize } else { 12_usize };
         let count = (symbol_count as usize).min(MAX_SYMBOLS);
-        let symbol_bytes = (count.checked_mul(width).ok_or("Mach-O symbol table size overflow")?).min(MAX_TABLE_BYTES);
-        let symbol_start = usize::try_from(symbol_offset).map_err(|_| "Mach-O symbol offset overflow")?;
-        let symbol_table = data.get(symbol_start..symbol_start.checked_add(symbol_bytes).ok_or("Mach-O symbol table end overflow")?)
+        let symbol_bytes = (count
+            .checked_mul(width)
+            .ok_or("Mach-O symbol table size overflow")?)
+        .min(MAX_TABLE_BYTES);
+        let symbol_start =
+            usize::try_from(symbol_offset).map_err(|_| "Mach-O symbol offset overflow")?;
+        let symbol_table = data
+            .get(
+                symbol_start
+                    ..symbol_start
+                        .checked_add(symbol_bytes)
+                        .ok_or("Mach-O symbol table end overflow")?,
+            )
             .ok_or("Mach-O symbol table is truncated")?;
-        let string_start = usize::try_from(string_offset).map_err(|_| "Mach-O string table offset overflow")?;
+        let string_start =
+            usize::try_from(string_offset).map_err(|_| "Mach-O string table offset overflow")?;
         let string_bytes = (string_size as usize).min(MAX_TABLE_BYTES);
-        let strings = data.get(string_start..string_start.checked_add(string_bytes).ok_or("Mach-O string table end overflow")?)
+        let strings = data
+            .get(
+                string_start
+                    ..string_start
+                        .checked_add(string_bytes)
+                        .ok_or("Mach-O string table end overflow")?,
+            )
             .ok_or("Mach-O string table is truncated")?;
         for index in 0..count {
             let at = index * width;
@@ -720,15 +1029,28 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
             } else {
                 u64::from(read_u32(symbol_table, at + 8, little).unwrap_or(0))
             };
-            if symbol_type & 0xE0 != 0 || symbol_type & 0x0E != 0x0E || section_index == 0 || string_index >= strings.len() || value == 0 {
+            if symbol_type & 0xE0 != 0
+                || symbol_type & 0x0E != 0x0E
+                || section_index == 0
+                || string_index >= strings.len()
+                || value == 0
+            {
                 continue;
             }
             let name = read_c_string(strings, string_index);
-            if name.is_empty() { continue; }
-            if regions.iter().any(|region| region.contains(value)) {
-                symbols.push(FunctionSymbol { address: value, name, size: None });
+            if name.is_empty() {
+                continue;
             }
-            if symbols.len() >= MAX_SYMBOLS { break; }
+            if regions.iter().any(|region| region.contains(value)) {
+                symbols.push(FunctionSymbol {
+                    address: value,
+                    name,
+                    size: None,
+                });
+            }
+            if symbols.len() >= MAX_SYMBOLS {
+                break;
+            }
         }
     }
     if regions.is_empty() {
@@ -736,7 +1058,10 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
     }
     let mut warnings = Vec::new();
     if entrypoint.is_none() {
-        warnings.push("no LC_MAIN entry point was decoded; symbol and call targets seed functions".to_string());
+        warnings.push(
+            "no LC_MAIN entry point was decoded; symbol and call targets seed functions"
+                .to_string(),
+        );
     }
     if symbols.is_empty() {
         warnings.push("no external section symbols were found in executable segments".to_string());
@@ -745,7 +1070,11 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         path: path.display().to_string(),
         format: "Mach-O".to_string(),
         architecture,
-        endianness: if little { Endianness::Little } else { Endianness::Big },
+        endianness: if little {
+            Endianness::Little
+        } else {
+            Endianness::Big
+        },
         entrypoint,
         regions,
         symbols,
@@ -780,14 +1109,22 @@ fn is_macho_magic(data: &[u8]) -> bool {
 }
 
 fn fixed_name(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).trim().to_string()
 }
 
 fn read_c_string(bytes: &[u8], offset: usize) -> String {
-    if offset >= bytes.len() { return String::new(); }
+    if offset >= bytes.len() {
+        return String::new();
+    }
     let tail = &bytes[offset..bytes.len().min(offset.saturating_add(4096))];
-    let end = tail.iter().position(|byte| *byte == 0).unwrap_or(tail.len());
+    let end = tail
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(tail.len());
     String::from_utf8_lossy(&tail[..end]).into_owned()
 }
 
@@ -802,15 +1139,27 @@ fn u64le(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 fn read_u16(bytes: &[u8], offset: usize, little: bool) -> Option<u16> {
     let pair: [u8; 2] = bytes.get(offset..offset.checked_add(2)?)?.try_into().ok()?;
-    Some(if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+    Some(if little {
+        u16::from_le_bytes(pair)
+    } else {
+        u16::from_be_bytes(pair)
+    })
 }
 fn read_u32(bytes: &[u8], offset: usize, little: bool) -> Option<u32> {
     let part: [u8; 4] = bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
-    Some(if little { u32::from_le_bytes(part) } else { u32::from_be_bytes(part) })
+    Some(if little {
+        u32::from_le_bytes(part)
+    } else {
+        u32::from_be_bytes(part)
+    })
 }
 fn read_u64(bytes: &[u8], offset: usize, little: bool) -> Option<u64> {
     let part: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    Some(if little { u64::from_le_bytes(part) } else { u64::from_be_bytes(part) })
+    Some(if little {
+        u64::from_le_bytes(part)
+    } else {
+        u64::from_be_bytes(part)
+    })
 }
 
 #[cfg(test)]
@@ -818,7 +1167,7 @@ mod tests {
     use super::{load_image, ImageOptions};
     use crate::disasm::model::DisasmArchitecture;
     use std::path::Path;
-    
+
     #[test]
     fn rejects_raw_file_without_explicit_architecture() {
         let path = Path::new("not-used-by-this-unit-test.bin");
@@ -848,7 +1197,8 @@ mod tests {
         bytes[section + 20..section + 24].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[section + 36..section + 40].copy_from_slice(&0x60000020_u32.to_le_bytes());
         bytes[0x200..0x204].copy_from_slice(&[0x55, 0x48, 0x89, 0xE5]);
-        let file = std::env::temp_dir().join(format!("hexforge-image-pe-{}.exe", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("hexforge-image-pe-{}.exe", std::process::id()));
         std::fs::write(&file, &bytes).unwrap();
         let image = load_image(&file, &ImageOptions::default()).unwrap();
         assert_eq!(image.architecture, DisasmArchitecture::X86_64);

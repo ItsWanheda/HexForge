@@ -28,8 +28,8 @@ pub fn analyze_image(
     user_entries: &[u64],
     limits: AnalysisLimits,
 ) -> Result<AnalysisReport, String> {
-    let decoder = Decoder::new(image.architecture, image.endianness)
-        .map_err(|error| error.to_string())?;
+    let decoder =
+        Decoder::new(image.architecture, image.endianness).map_err(|error| error.to_string())?;
     let mut seeds = VecDeque::new();
     if let Some(entrypoint) = image.entrypoint {
         seeds.push_back(FunctionSeed {
@@ -61,10 +61,7 @@ pub fn analyze_image(
 
     while let Some(seed) = seeds.pop_front() {
         if functions.len() >= limits.max_functions {
-            diagnostics.push(format!(
-                "function limit reached: {}",
-                limits.max_functions
-            ));
+            diagnostics.push(format!("function limit reached: {}", limits.max_functions));
             limits_reached = true;
             break;
         }
@@ -139,7 +136,9 @@ pub fn analyze_image(
     }
 
     if functions.is_empty() {
-        diagnostics.push("no reachable instructions were decoded from available function seeds".to_string());
+        diagnostics.push(
+            "no reachable instructions were decoded from available function seeds".to_string(),
+        );
     }
     let mut xrefs = cross_references.into_iter().collect::<Vec<_>>();
     xrefs.sort_by_key(|xref| (xref.to, xref.from, xref.kind));
@@ -189,9 +188,10 @@ fn build_function(
 
     while let Some(address) = worklist.pop_front() {
         if decoded_count >= instruction_budget {
-            result
-                .diagnostics
-                .push(format!("instruction budget exhausted while analyzing '{}'", seed.name));
+            result.diagnostics.push(format!(
+                "instruction budget exhausted while analyzing '{}'",
+                seed.name
+            ));
             result.limits_reached = true;
             break;
         }
@@ -205,25 +205,35 @@ fn build_function(
             continue;
         };
         let Some(offset) = usize::try_from(address - region.virtual_address).ok() else {
-            result.diagnostics.push(format!("virtual offset for 0x{address:X} does not fit this platform"));
+            result.diagnostics.push(format!(
+                "virtual offset for 0x{address:X} does not fit this platform"
+            ));
             continue;
         };
         let Some(file_offset) = region.file_offset.checked_add(offset as u64) else {
-            result.diagnostics.push(format!("file offset for 0x{address:X} overflows"));
+            result
+                .diagnostics
+                .push(format!("file offset for 0x{address:X} overflows"));
             continue;
         };
         let Some(bytes) = region.bytes.get(offset..) else {
-            result.diagnostics.push(format!("code bytes for 0x{address:X} are outside region '{}'", region.name));
+            result.diagnostics.push(format!(
+                "code bytes for 0x{address:X} are outside region '{}'",
+                region.name
+            ));
             continue;
         };
-        let decoded: Option<DecodedInstruction> = match decoder.decode_one(bytes, file_offset, address) {
-            Ok(value) => value,
-            Err(error) => {
-                result.diagnostics.push(format!("{} at 0x{address:X}", error));
-                result.invalid_decode = true;
-                continue;
-            }
-        };
+        let decoded: Option<DecodedInstruction> =
+            match decoder.decode_one(bytes, file_offset, address) {
+                Ok(value) => value,
+                Err(error) => {
+                    result
+                        .diagnostics
+                        .push(format!("{} at 0x{address:X}", error));
+                    result.invalid_decode = true;
+                    continue;
+                }
+            };
         let Some(decoded) = decoded else {
             result.diagnostics.push(format!(
                 "invalid or unsupported instruction bytes at 0x{address:X}; decoding stopped on this path"
@@ -255,16 +265,26 @@ fn build_function(
                         kind: XrefKind::Call,
                     });
                     if let Some(symbol) = symbols.iter().find(|symbol| symbol.address == target) {
-                        instruction.annotations.push(format!("calls {}", symbol.name));
+                        instruction
+                            .annotations
+                            .push(format!("calls {}", symbol.name));
                     } else {
-                        instruction.annotations.push(format!("call target -> 0x{target:X}"));
+                        instruction
+                            .annotations
+                            .push(format!("call target -> 0x{target:X}"));
                     }
                     if find_region(regions, target).is_some() && call_targets.insert(target) {
                         let symbol = symbols.iter().find(|symbol| symbol.address == target);
                         result.call_seeds.push(FunctionSeed {
                             address: target,
-                            name: symbol.map(|symbol| symbol.name.clone()).unwrap_or_else(|| format!("sub_{target:X}")),
-                            source: if symbol.is_some() { "symbol-call".to_string() } else { "direct-call".to_string() },
+                            name: symbol
+                                .map(|symbol| symbol.name.clone())
+                                .unwrap_or_else(|| format!("sub_{target:X}")),
+                            source: if symbol.is_some() {
+                                "symbol-call".to_string()
+                            } else {
+                                "direct-call".to_string()
+                            },
                             declared_size: symbol.and_then(|symbol| symbol.size),
                         });
                     }
@@ -272,7 +292,9 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect call at 0x{address:X}; target is unresolved by static analysis"
                     ));
-                    instruction.annotations.push("indirect call target unresolved".to_string());
+                    instruction
+                        .annotations
+                        .push("indirect call target unresolved".to_string());
                 }
                 schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
             }
@@ -283,7 +305,9 @@ fn build_function(
                         to: target,
                         kind: XrefKind::Branch,
                     });
-                    instruction.annotations.push(format!("branch target -> 0x{target:X}"));
+                    instruction
+                        .annotations
+                        .push(format!("branch target -> 0x{target:X}"));
                     schedule(
                         Some(target),
                         regions,
@@ -295,7 +319,9 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect conditional branch at 0x{address:X}; target is unresolved"
                     ));
-                    instruction.annotations.push("conditional branch target unresolved".to_string());
+                    instruction
+                        .annotations
+                        .push("conditional branch target unresolved".to_string());
                 }
                 schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
             }
@@ -306,7 +332,9 @@ fn build_function(
                         to: target,
                         kind: XrefKind::Branch,
                     });
-                    instruction.annotations.push(format!("jump target -> 0x{target:X}"));
+                    instruction
+                        .annotations
+                        .push(format!("jump target -> 0x{target:X}"));
                     schedule(
                         Some(target),
                         regions,
@@ -318,7 +346,9 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect jump at 0x{address:X}; target is unresolved by static analysis"
                     ));
-                    instruction.annotations.push("indirect jump target unresolved".to_string());
+                    instruction
+                        .annotations
+                        .push("indirect jump target unresolved".to_string());
                 }
             }
             FlowKind::Normal => {
@@ -490,10 +520,10 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
 #[cfg(test)]
 mod tests {
     use super::{analyze_image, form_basic_blocks};
+    use crate::disasm::model::ExecutableImage;
     use crate::disasm::model::{
         AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, Instruction,
     };
-    use crate::disasm::model::ExecutableImage;
     use std::collections::BTreeMap;
 
     fn instruction(address: u64, flow: FlowKind, target: Option<u64>) -> Instruction {
@@ -518,7 +548,10 @@ mod tests {
     #[test]
     fn splits_conditional_control_flow_into_blocks_with_two_successors() {
         let instructions = BTreeMap::from([
-            (0x1000, instruction(0x1000, FlowKind::ConditionalJump, Some(0x1003))),
+            (
+                0x1000,
+                instruction(0x1000, FlowKind::ConditionalJump, Some(0x1003)),
+            ),
             (0x1001, instruction(0x1001, FlowKind::Return, None)),
             (0x1003, instruction(0x1003, FlowKind::Return, None)),
         ]);
@@ -546,8 +579,7 @@ mod tests {
         let bytes = vec![
             0xE8, 0x03, 0x00, 0x00, 0x00, // call 0x1008
             0xC3, // ret
-            0x90, 0x90,
-            0x55, 0x48, 0x89, 0xE5, 0xC3,
+            0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3,
         ];
         let image = ExecutableImage {
             path: "synthetic.raw".to_string(),
@@ -566,7 +598,10 @@ mod tests {
         };
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
         assert_eq!(report.functions.len(), 2);
-        assert!(report.cross_references.iter().any(|xref| xref.kind.label() == "call"));
+        assert!(report
+            .cross_references
+            .iter()
+            .any(|xref| xref.kind.label() == "call"));
         assert_eq!(report.instruction_count(), 5);
         let assembly = report.assembly();
         assert!(assembly.contains(".globl entry"));
