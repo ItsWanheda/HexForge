@@ -629,9 +629,8 @@ fn update_register_constants(
             "addiu" | "addi" | "daddiu" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| add_signed_cfg(base, number)),
-            "dsll" | "dsll32" | "sll" => source_constant
-                .zip(immediate)
-                .and_then(|(base, shift)| {
+            "dsll" | "dsll32" | "sll" => {
+                source_constant.zip(immediate).and_then(|(base, shift)| {
                     let shift = u32::try_from(shift).ok()?;
                     let shift = if mnemonic == "dsll32" {
                         shift.checked_add(32)?
@@ -639,7 +638,8 @@ fn update_register_constants(
                         shift
                     };
                     base.checked_shl(shift)
-                }),
+                })
+            }
             "move" | "addu" | "daddu" => source_constant,
             _ => None,
         },
@@ -668,12 +668,10 @@ fn update_register_constants(
             "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
-            "sldi" | "slwi" => source_constant
-                .zip(immediate)
-                .and_then(|(base, shift)| {
-                    let shift = u32::try_from(shift).ok()?;
-                    base.checked_shl(shift)
-                }),
+            "sldi" | "slwi" => source_constant.zip(immediate).and_then(|(base, shift)| {
+                let shift = u32::try_from(shift).ok()?;
+                base.checked_shl(shift)
+            }),
             "mr" | "or" => source_constant,
             "mtctr" => {
                 let source = normalize_register_operand(instruction.operands.trim());
@@ -1619,11 +1617,8 @@ mod tests {
         ppc_shift.mnemonic = "sldi".to_string();
         ppc_shift.operands = "r3, r3, 16".to_string();
         ppc_shift.registers_written = vec!["r3".to_string()];
-        let ppc_previous = BTreeMap::from([
-            (0x7000, ppc_lis),
-            (0x7004, ppc_ori),
-            (0x7008, ppc_shift),
-        ]);
+        let ppc_previous =
+            BTreeMap::from([(0x7000, ppc_lis), (0x7004, ppc_ori), (0x7008, ppc_shift)]);
         let mut ppc_load = instruction(0x700C, FlowKind::Normal, None);
         ppc_load.mnemonic = "ld".to_string();
         ppc_load.operands = "r4, 0x20(r3)".to_string();
