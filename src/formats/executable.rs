@@ -3809,6 +3809,12 @@ mod tests {
         bytes[12..16].copy_from_slice(&3_u32.to_be_bytes());
         bytes[16..20].copy_from_slice(&0x40_u32.to_be_bytes());
         bytes[20..24].copy_from_slice(&0x20_u32.to_be_bytes());
+        bytes[24..28].copy_from_slice(&4_u32.to_be_bytes());
+        // The declared 64-bit x86 slice is a complete thin Mach-O header.
+        bytes[0x40..0x44].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[0x44..0x48].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[0x48..0x4C].copy_from_slice(&3_u32.to_le_bytes());
+        bytes[0x4C..0x50].copy_from_slice(&2_u32.to_le_bytes());
         let prefix = bytes[..64].to_vec();
         let size = bytes.len() as u64;
         let (path, mut file) = temporary_file(&bytes);
@@ -3818,6 +3824,9 @@ mod tests {
             .fields
             .iter()
             .any(|(name, value)| *name == "architectures" && value.contains("x86-64")));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "slice analysis" && value.contains("64-bit") && value.contains("Mach-O")
+        }));
         drop(file);
         fs::remove_file(path).unwrap();
     }
