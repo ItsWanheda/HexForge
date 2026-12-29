@@ -38,8 +38,12 @@ impl StructureReport {
                 let is_truncated = normalized.contains("truncated");
                 let is_out_of_bounds = normalized.contains("outside file")
                     || normalized.contains("outside the file")
+                    || normalized.contains("outside the section table")
+                    || normalized.contains("not file-backed")
                     || normalized.contains("exceeds file bounds")
-                    || normalized.contains("out of bounds");
+                    || normalized.contains("out of bounds")
+                    || normalized.contains("overlaps the universal header")
+                    || normalized.contains("overlaps another architecture slice");
                 let is_overflow = normalized.contains("overflow");
                 let is_limit = normalized.contains("parser limit")
                     || normalized.contains("exceeds limit")
@@ -47,7 +51,12 @@ impl StructureReport {
                 let is_invalid = normalized.contains("invalid")
                     || normalized.contains("malformed")
                     || normalized.contains("missing")
-                    || normalized.contains("not found");
+                    || normalized.contains("not found")
+                    || normalized.contains("requires a valid")
+                    || normalized.contains("shorter than")
+                    || normalized.contains("smaller than")
+                    || normalized.contains("undersized")
+                    || normalized.contains("violates alignment");
 
                 let code = if is_limit {
                     "PARSER_RESOURCE_LIMIT"
@@ -174,6 +183,46 @@ mod diagnostic_tests {
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, "PARSER_RESOURCE_LIMIT");
         assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Warning);
+    }
+
+    #[test]
+    fn classifies_extended_numbering_and_short_load_commands_as_errors() {
+        let report = StructureReport {
+            format: "ELF and Mach-O",
+            fields: vec![
+                (
+                    "validation",
+                    "ELF extended numbering requires a valid section header zero".to_string(),
+                ),
+                (
+                    "validation",
+                    "Mach-O segment command is shorter than its 72-byte header".to_string(),
+                ),
+            ],
+        };
+        let diagnostics = report.diagnostics();
+        assert_eq!(diagnostics.len(), 2);
+        assert!(diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "FORMAT_STRUCTURE_INVALID"));
+        assert!(diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error));
+    }
+
+    #[test]
+    fn classifies_unbacked_rva_ranges_as_range_errors() {
+        let report = StructureReport {
+            format: "PE",
+            fields: vec![(
+                "validation",
+                "CLR metadata range is not file-backed".to_string(),
+            )],
+        };
+        let diagnostics = report.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "FORMAT_RANGE_INVALID");
+        assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Error);
     }
 
     #[test]
