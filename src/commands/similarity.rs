@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::Path;
 
 const CHUNK_SIZE: usize = 64 * 1024;
@@ -102,7 +102,8 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
     let size = file.metadata()?.len();
     let stride = (size / MAX_SHINGLES as u64).max(1);
     let mut histogram = [0_u64; 256];
-    let mut shingles = HashSet::with_capacity(MAX_SHINGLES.min(size as usize));
+    let capacity = usize::try_from(size).unwrap_or(MAX_SHINGLES).min(MAX_SHINGLES);
+    let mut shingles = HashSet::with_capacity(capacity);
     let mut hash = Sha256::new();
     let mut buffer = vec![0_u8; CHUNK_SIZE];
     let mut window = [0_u8; SHINGLE_WIDTH];
@@ -142,12 +143,14 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
             std::iter::once(format!("format:{format}")).chain(report.fields.into_iter().flat_map(
                 move |(name, value)| {
                     let field = name.to_ascii_lowercase();
+                    let format_label = format.clone();
+                    let field_label = field.clone();
                     let prefix = format!("field:{format}:{field}");
                     std::iter::once(prefix).chain(
                         value
                             .split(|character: char| !character.is_ascii_alphanumeric() && character != '_' && character != '.')
                             .filter(|token| token.len() >= 2)
-                            .map(move |token| format!("value:{format}:{field}:{}", token.to_ascii_lowercase())),
+                            .map(move |token| format!("value:{format_label}:{field_label}:{}", token.to_ascii_lowercase())),
                     )
                 },
             ))
