@@ -253,22 +253,28 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
         .into());
     }
     let machine = read_u16(&bytes, 18, endian)?;
+    let flags_offset = if class == 1 { 36 } else { 48 };
+    let flags = read_u32(&bytes, flags_offset, endian)?;
+    let mips_n32 = flags & 0x20 != 0;
     let emulator = match (machine, class, endian) {
-        (3, 1, _) => "qemu-i386",
-        (62, 2, _) => "qemu-x86_64",
-        (40, 1, _) => "qemu-arm",
-        (183, 2, _) => "qemu-aarch64",
+        (3, 1, 1) => "qemu-i386",
+        (62, 2, 1) => "qemu-x86_64",
+        (40, 1, 1) => "qemu-arm",
+        // Current QEMU uses qemu-aarch64 for little- and big-endian ELF.
+        (183, 2, 1 | 2) => "qemu-aarch64",
+        (8, 1, 1) if mips_n32 => "qemu-mipsn32el",
+        (8, 1, 2) if mips_n32 => "qemu-mipsn32",
         (8, 1, 1) => "qemu-mipsel",
         (8, 1, 2) => "qemu-mips",
         (8, 2, 1) => "qemu-mips64el",
         (8, 2, 2) => "qemu-mips64",
-        (20, 1, _) => "qemu-ppc",
+        (20, 1, 2) => "qemu-ppc",
         (21, 2, 1) => "qemu-ppc64le",
         (21, 2, 2) => "qemu-ppc64",
-        (243, 1, _) => "qemu-riscv32",
-        (243, 2, _) => "qemu-riscv64",
+        (243, 1, 1) => "qemu-riscv32",
+        (243, 2, 1) => "qemu-riscv64",
         _ => return Err(invalid(format!(
-            "no QEMU user-mode mapping for ELF machine {machine}, class {class}, byte order {endian}"
+            "no verified QEMU user-mode mapping for ELF machine {machine}, class {class}, byte order {endian}, flags 0x{flags:X}"
         )).into()),
     };
     Ok(ElfTarget {
@@ -276,6 +282,18 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
         endian,
         machine,
         emulator,
+    })
+}
+
+fn read_u32(bytes: &[u8], offset: usize, endian: u8) -> Result<u32, Box<dyn Error>> {
+    let value = bytes
+        .get(offset..offset + 4)
+        .ok_or_else(|| invalid("truncated ELF 32-bit header field"))?;
+    let value = [value[0], value[1], value[2], value[3]];
+    Ok(if endian == 1 {
+        u32::from_le_bytes(value)
+    } else {
+        u32::from_be_bytes(value)
     })
 }
 
@@ -657,6 +675,26 @@ mod tests {
         fs::remove_file(mips).unwrap();
         fs::remove_file(big_mips).unwrap();
         fs::remove_file(ppc).unwrap();
+    }
+
+    #[test]
+    fn maps_mips_n32_and_rejects_unverified_endian_combinations() {
+        let n32 = elf_fixture(1, 2, 8);
+        let mut bytes = fs::read(&n32).unwrap();
+        bytes[36..40].copy_from_slice(&0x20_u32.to_be_bytes());
+        fs::write(&n32, bytes).unwrap();
+        assert_eq!(detect_elf_target(&n32).unwrap().emulator, "qemu-mipsn32");
+        fs::remove_file(n32).unwrap();
+
+        let ppc_little = elf_fixture(1, 1, 20);
+        let x86_big = elf_fixture(2, 2, 62);
+        let riscv_big = elf_fixture(2, 2, 243);
+        assert!(detect_elf_target(&ppc_little).is_err());
+        assert!(detect_elf_target(&x86_big).is_err());
+        assert!(detect_elf_target(&riscv_big).is_err());
+        for path in [ppc_little, x86_big, riscv_big] {
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
