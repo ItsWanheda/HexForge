@@ -2664,6 +2664,10 @@ fn inspect_macho<R: Read + Seek>(
                         .push(format!("{segment_name} section count exceeds parser limit"));
                 } else {
                     for section_index in 0..nsects {
+                        if section_count >= MAX_TABLE_ENTRIES as u64 {
+                            command_errors.push("Mach-O total section count exceeds parser limit".to_string());
+                            break;
+                        }
                         let at = sections_start + section_index * section_width;
                         if at
                             .checked_add(section_width)
@@ -2705,10 +2709,6 @@ fn inspect_macho<R: Read + Seek>(
                             command_errors.push(format!("section {section_segment},{section_name} file range exceeds file bounds"));
                         }
                         section_count += 1;
-                        if section_count > MAX_TABLE_ENTRIES as u64 {
-                            command_errors.push("Mach-O total section count exceeds parser limit".to_string());
-                            break;
-                        }
                         relocation_count = relocation_count.saturating_add(u64::from(relocations));
                         if relocations > 0 {
                             if relocations as usize > MAX_TABLE_ENTRIES {
@@ -3159,20 +3159,25 @@ fn macho_command(value: u32) -> &'static str {
         21 => "LC_SUB_LIBRARY",
         22 => "LC_TWOLEVEL_HINTS",
         23 => "LC_PREBIND_CKSUM",
+        24 => "LC_LOAD_WEAK_DYLIB",
         25 => "LC_SEGMENT_64",
         27 => "LC_UUID",
+        28 => "LC_RPATH",
         29 => "LC_CODE_SIGNATURE",
         30 => "LC_SEGMENT_SPLIT_INFO",
-        32 => "LC_REEXPORT_DYLIB",
-        33 => "LC_LAZY_LOAD_DYLIB",
-        34 => "LC_ENCRYPTION_INFO",
-        36 => "LC_DYLD_INFO",
-        38 => "LC_VERSION_MIN_MACOSX",
-        39 => "LC_VERSION_MIN_IPHONEOS",
-        40 => "LC_FUNCTION_STARTS",
-        42 => "LC_DATA_IN_CODE",
-        43 => "LC_SOURCE_VERSION",
+        31 => "LC_REEXPORT_DYLIB",
+        32 => "LC_LAZY_LOAD_DYLIB",
+        33 => "LC_ENCRYPTION_INFO",
+        34 => "LC_DYLD_INFO",
+        35 => "LC_LOAD_UPWARD_DYLIB",
+        36 => "LC_VERSION_MIN_MACOSX",
+        37 => "LC_VERSION_MIN_IPHONEOS",
+        38 => "LC_FUNCTION_STARTS",
+        41 => "LC_DATA_IN_CODE",
+        42 => "LC_SOURCE_VERSION",
         50 => "LC_BUILD_VERSION",
+        51 => "LC_DYLD_EXPORTS_TRIE",
+        52 => "LC_DYLD_CHAINED_FIXUPS",
         _ => "LC_OTHER",
     }
 }
