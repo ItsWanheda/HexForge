@@ -21,12 +21,18 @@ pub fn run(
     max_instructions: usize,
     json: bool,
     dot: bool,
+    asm: bool,
+    call_graph_dot: bool,
 ) -> Result<(), Box<dyn Error>> {
     if max_functions == 0 || max_blocks == 0 || max_instructions == 0 {
         return Err("disassembly limits must all be greater than zero".into());
     }
-    if dot && json {
-        return Err("--dot and --json cannot be used together".into());
+    let output_modes = [json, dot, asm, call_graph_dot]
+        .into_iter()
+        .filter(|enabled| *enabled)
+        .count();
+    if output_modes > 1 {
+        return Err("select only one disassembly output mode".into());
     }
     let architecture = architecture.map(Into::into);
     let endianness = endian.map(|value| match value {
@@ -55,6 +61,10 @@ pub fn run(
 
     if dot {
         print!("{}", report.dot());
+    } else if call_graph_dot {
+        print!("{}", report.call_graph_dot());
+    } else if asm {
+        print!("{}", report.assembly());
     } else if json {
         println!("{}", report.json().to_json());
     } else {
