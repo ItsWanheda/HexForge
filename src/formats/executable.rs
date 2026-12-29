@@ -2841,6 +2841,20 @@ fn inspect_macho<R: Read + Seek>(
             hex(u64::from(command)),
             macho_command(command)
         ));
+        let minimum_segment_size = match command {
+            0x1 => Some(56),
+            0x19 => Some(72),
+            _ => None,
+        };
+        if let Some(minimum_size) = minimum_segment_size {
+            if size < minimum_size {
+                command_errors.push(format!(
+                    "segment load command {index} is shorter than its {minimum_size}-byte header"
+                ));
+                cursor += size;
+                continue;
+            }
+        }
         match command {
             0x1 | 0x19 => {
                 let segment_name = fixed_name(cmd.get(8..24).unwrap_or(&[]));
@@ -3061,6 +3075,15 @@ fn inspect_macho<R: Read + Seek>(
             _ => {}
         }
         cursor += size;
+    }
+    if cursor < commands.len() {
+        let trailing = &commands[cursor..];
+        if trailing.iter().any(|byte| *byte != 0) {
+            command_errors.push(format!(
+                "{} unconsumed non-zero bytes remain in the load-command region",
+                trailing.len()
+            ));
+        }
     }
     fields.push(("load-command list", command_lines.join("\n")));
     fields.push((
