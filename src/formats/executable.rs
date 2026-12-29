@@ -342,34 +342,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         },
     ));
 
-    let mut note_ranges = segments
-        .iter()
-        .filter(|(kind, _, _, file_bytes, _)| *kind == 4 && *file_bytes > 0)
-        .map(|(_, offset, _, file_bytes, _)| (*offset, *file_bytes))
-        .collect::<Vec<_>>();
-    if note_ranges.is_empty() {
-        note_ranges.extend(
-            sections
-                .iter()
-                .filter(|section| section.section_type == 7 && section.size > 0)
-                .map(|section| (section.offset, section.size)),
-        );
-    }
-    let mut notes = Vec::new();
-    let mut note_errors = Vec::new();
-    for (offset, size) in note_ranges.into_iter().take(8) {
-        let (parsed, errors) = elf_note_report(file, file_size, offset, size, little)?;
-        notes.extend(parsed);
-        note_errors.extend(errors);
-    }
-    fields.push((
-        "notes and build IDs",
-        if notes.is_empty() {
-            "no note records parsed".to_string()
-        } else {
-            notes.join("\\n")
-        },
-    ));
+
 
     let advertised_directories =
         u32_at(&optional, directory_count_offset, true).unwrap_or(0) as usize;
@@ -1262,7 +1235,7 @@ fn pe_tls_report<R: Read + Seek>(
         errors.push(format!("TLS directory is shorter than {required} bytes"));
         return Ok((lines, errors));
     }
-    let Some(directory) = read_pe_rva(file, file_size, address_map, rva, required)? else {
+    let Some(directory) = read_pe_rva(file, file_size, address_map, rva, required as usize)? else {
         errors.push("TLS directory RVA cannot be mapped".to_string());
         return Ok((lines, errors));
     };
@@ -1305,7 +1278,7 @@ fn pe_tls_report<R: Read + Seek>(
         };
         let mut callbacks = Vec::new();
         for _ in 0..128 {
-            let Some(bytes) = read_at(file, file_size, offset, width)? else {
+            let Some(bytes) = read_at(file, file_size, offset, width as usize)? else {
                 errors.push("TLS callback array is truncated".to_string());
                 break;
             };
@@ -1679,6 +1652,35 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             "none".to_string()
         } else {
             section_lines.join("\n")
+        },
+    ));
+
+    let mut note_ranges = segments
+        .iter()
+        .filter(|(kind, _, _, file_bytes, _)| *kind == 4 && *file_bytes > 0)
+        .map(|(_, offset, _, file_bytes, _)| (*offset, *file_bytes))
+        .collect::<Vec<_>>();
+    if note_ranges.is_empty() {
+        note_ranges.extend(
+            sections
+                .iter()
+                .filter(|section| section.section_type == 7 && section.size > 0)
+                .map(|section| (section.offset, section.size)),
+        );
+    }
+    let mut notes = Vec::new();
+    let mut note_errors = Vec::new();
+    for (offset, size) in note_ranges.into_iter().take(8) {
+        let (parsed, errors) = elf_note_report(file, file_size, offset, size, little)?;
+        notes.extend(parsed);
+        note_errors.extend(errors);
+    }
+    fields.push((
+        "notes and build IDs",
+        if notes.is_empty() {
+            "no note records parsed".to_string()
+        } else {
+            notes.join("\\n")
         },
     ));
 
@@ -3111,9 +3113,15 @@ fn inspect_macho<R: Read + Seek>(
                 names.push(name.clone());
                 let is_external = symbol_type & 0x01 != 0;
                 let basic_type = symbol_type & 0x0e;
-                if is_external && basic_type == 0 && imports.len() < 128 {
-                    imports.push(name);
-                } else if is_external && basic_type != 0 && exports.len() < 128 {
+                if is_external && section_index == 0 && matches!(basic_type, 0x00 | 0x0c) {
+                    if imports.len() < 128 {
+                        imports.push(name);
+                    }
+                } else if is_external
+                    && section_index > 0
+                    && matches!(basic_type, 0x02 | 0x0a | 0x0e)
+                    && exports.len() < 128
+                {
                     exports.push(format!("{name} @ {}", hex(value)));
                 }
             }
