@@ -410,32 +410,78 @@ fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
     })
 }
 
-fn straight_line_register_constants_before(
-    instruction: &super::model::Instruction,
-    previous: &BTreeMap<u64, super::model::Instruction>,
+fn propagate_register_constants(
+    instructions: &BTreeMap<u64, super::model::Instruction>,
+    entry: u64,
     architecture: DisasmArchitecture,
-) -> HashMap<String, u64> {
-    let mut contiguous = Vec::new();
-    let mut expected_address = instruction.address;
-    for (_, prior) in previous.range(..instruction.address).rev().take(32) {
-        if prior.next_address() != Some(expected_address) || prior.flow != FlowKind::Normal {
-            break;
-        }
-        contiguous.push(prior);
-        expected_address = prior.address;
+) -> (HashMap<u64, HashMap<String, u64>>, bool) {
+    let mut incoming = HashMap::<u64, HashMap<String, u64>>::new();
+    if !instructions.contains_key(&entry) {
+        return (incoming, false);
     }
-    contiguous.reverse();
 
-    let mut constants = HashMap::new();
-    for prior in contiguous {
-        update_register_constants(prior, architecture, &mut constants);
+    let mut worklist = VecDeque::from([entry]);
+    let mut queued = HashSet::from([entry]);
+    incoming.insert(entry, HashMap::new());
+    let step_limit = instructions.len().saturating_mul(16).max(64);
+    let mut steps = 0_usize;
+
+    while let Some(address) = worklist.pop_front() {
+        queued.remove(&address);
+        steps = steps.saturating_add(1);
+        if steps > step_limit {
+            return (incoming, true);
+        }
+        let Some(instruction) = instructions.get(&address) else {
+            continue;
+        };
+        let Some(input_state) = incoming.get(&address) else {
+            continue;
+        };
+        let mut output_state = input_state.clone();
+        update_register_constants(instruction, architecture, &mut output_state);
+
+        let next = instruction.next_address();
+        let mut successors = Vec::with_capacity(2);
+        match instruction.flow {
+            FlowKind::Normal | FlowKind::Call => successors.extend(next),
+            FlowKind::ConditionalJump => {
+                successors.extend(instruction.target);
+                successors.extend(next);
+            }
+            FlowKind::Jump => successors.extend(instruction.target),
+            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+        }
+
+        for successor in successors {
+            if !instructions.contains_key(&successor) || successor < entry {
+                continue;
+            }
+            let changed = match incoming.get_mut(&successor) {
+                Some(existing) => {
+                    let before = existing.len();
+                    existing.retain(|register, value| {
+                        output_state.get(register).is_some_and(|other| other == value)
+                    });
+                    existing.len() != before
+                }
+                None => {
+                    incoming.insert(successor, output_state.clone());
+                    true
+                }
+            };
+            if changed && queued.insert(successor) {
+                worklist.push_back(successor);
+            }
+        }
     }
-    constants
+
+    (incoming, false)
 }
 
-fn resolve_indirect_register_target(
+fn resolve_indirect_register_target_from_constants(
     instruction: &super::model::Instruction,
-    previous: &BTreeMap<u64, super::model::Instruction>,
+    constants: &HashMap<String, u64>,
     architecture: DisasmArchitecture,
 ) -> Option<u64> {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
@@ -464,15 +510,15 @@ fn resolve_indirect_register_target(
     } else {
         normalize_register_operand(instruction.operands.split(',').next_back()?)?
     };
-    straight_line_register_constants_before(instruction, previous, architecture)
+    constants
         .get(&target_register)
         .copied()
         .map(|target| normalize_pointer_value(target, architecture))
 }
 
-fn resolve_indirect_memory_data_reference(
+fn resolve_indirect_memory_data_reference_from_constants(
     instruction: &super::model::Instruction,
-    previous: &BTreeMap<u64, super::model::Instruction>,
+    constants: &HashMap<String, u64>,
     architecture: DisasmArchitecture,
 ) -> Option<u64> {
     if !matches!(
@@ -500,8 +546,7 @@ fn resolve_indirect_memory_data_reference(
         let base_value = if is_zero_base_register(&base, architecture) {
             0
         } else {
-            *straight_line_register_constants_before(instruction, previous, architecture)
-                .get(&base)?
+            *constants.get(&base)?
         };
         return add_signed_cfg(base_value, displacement)
             .map(|target| normalize_pointer_value(target, architecture));
@@ -513,8 +558,6 @@ fn resolve_indirect_memory_data_reference(
     ) && mnemonic.ends_with('x')
         && operands.len() >= 3
     {
-        let constants =
-            straight_line_register_constants_before(instruction, previous, architecture);
         let base = normalize_register_operand(operands[1])?;
         let index = normalize_register_operand(operands[2])?;
         let base_value = if is_zero_base_register(&base, architecture) {
@@ -533,6 +576,47 @@ fn resolve_indirect_memory_data_reference(
     }
 
     None
+}
+
+fn straight_line_register_constants_before(
+    instruction: &super::model::Instruction,
+    previous: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> HashMap<String, u64> {
+    let mut contiguous = Vec::new();
+    let mut expected_address = instruction.address;
+    for (_, prior) in previous.range(..instruction.address).rev().take(32) {
+        if prior.next_address() != Some(expected_address) || prior.flow != FlowKind::Normal {
+            break;
+        }
+        contiguous.push(prior);
+        expected_address = prior.address;
+    }
+    contiguous.reverse();
+
+    let mut constants = HashMap::new();
+    for prior in contiguous {
+        update_register_constants(prior, architecture, &mut constants);
+    }
+    constants
+}
+
+fn resolve_indirect_register_target(
+    instruction: &super::model::Instruction,
+    previous: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> Option<u64> {
+    let constants = straight_line_register_constants_before(instruction, previous, architecture);
+    resolve_indirect_register_target_from_constants(instruction, &constants, architecture)
+}
+
+fn resolve_indirect_memory_data_reference(
+    instruction: &super::model::Instruction,
+    previous: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> Option<u64> {
+    let constants = straight_line_register_constants_before(instruction, previous, architecture);
+    resolve_indirect_memory_data_reference_from_constants(instruction, &constants, architecture)
 }
 
 fn is_zero_base_register(register: &str, architecture: DisasmArchitecture) -> bool {
