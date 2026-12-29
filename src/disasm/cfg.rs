@@ -440,6 +440,11 @@ fn propagate_register_constants(
         };
         let mut output_state = input_state.clone();
         update_register_constants(instruction, architecture, &mut output_state);
+        if instruction.flow == FlowKind::Call {
+            // The current analysis does not model every ABI's caller-saved set.
+            // Drop all constants rather than preserve a possibly clobbered value.
+            output_state.clear();
+        }
 
         let next = instruction.next_address();
         let mut successors = Vec::with_capacity(2);
@@ -1745,6 +1750,41 @@ mod tests {
                 instructions.get(&0x1020).unwrap(),
                 join_constants,
                 DisasmArchitecture::Mips32,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn drops_register_constants_across_calls_without_abi_clobber_model() {
+        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+
+        let mut load = instruction(0x1800, FlowKind::Normal, None);
+        load.size = 4;
+        load.mnemonic = "lui".to_string();
+        load.operands = "$t9, 0x40".to_string();
+        load.registers_written = vec!["t9".to_string()];
+        let mut call = instruction(0x1804, FlowKind::Call, Some(0x3000));
+        call.size = 4;
+        let mut branch = instruction(0x1808, FlowKind::Jump, None);
+        branch.size = 4;
+        branch.mnemonic = "jr".to_string();
+        branch.operands = "$t9".to_string();
+        let instructions = BTreeMap::from([
+            (0x1800, load),
+            (0x1804, call),
+            (0x1808, branch),
+        ]);
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x1800, DisasmArchitecture::Mips32);
+        assert!(!limited);
+        let constants = incoming.get(&0x1808).unwrap();
+        assert!(!constants.contains_key("t9"));
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                instructions.get(&0x1808).unwrap(),
+                constants,
+                DisasmArchitecture::Mips32
             ),
             None
         );
