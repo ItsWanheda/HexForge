@@ -47,11 +47,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
             .iter()
             .take(256)
             .map(|id| JsonValue::U64(u64::from(*id)));
-        let modules = summary
-            .module_names
-            .iter()
-            .take(256)
-            .map(JsonValue::string);
+        let modules = summary.module_names.iter().take(256).map(JsonValue::string);
         let exception = summary
             .exception
             .map(|(thread, code, address)| {

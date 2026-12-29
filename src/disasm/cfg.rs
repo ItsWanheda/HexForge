@@ -461,7 +461,9 @@ fn propagate_register_constants(
                 Some(existing) => {
                     let before = existing.len();
                     existing.retain(|register, value| {
-                        output_state.get(register).is_some_and(|other| other == value)
+                        output_state
+                            .get(register)
+                            .is_some_and(|other| other == value)
                     });
                     existing.len() != before
                 }
@@ -1182,9 +1184,9 @@ fn build_function(
                         &mut scheduled,
                     );
                 } else {
-                    instruction
-                        .annotations
-                        .push("conditional branch target pending CFG constant propagation".to_string());
+                    instruction.annotations.push(
+                        "conditional branch target pending CFG constant propagation".to_string(),
+                    );
                 }
                 schedule(
                     next,
@@ -1300,7 +1302,10 @@ fn build_function(
         let Some(mut instruction) = result.instructions.remove(&address) else {
             continue;
         };
-        let constants = incoming_constants.get(&address).cloned().unwrap_or_default();
+        let constants = incoming_constants
+            .get(&address)
+            .cloned()
+            .unwrap_or_default();
 
         if let Some(target) = resolve_indirect_memory_data_reference_from_constants(
             &instruction,
@@ -1308,7 +1313,9 @@ fn build_function(
             current_architecture,
         ) {
             if !result.cross_references.iter().any(|reference| {
-                reference.from == address && reference.to == target && reference.kind == XrefKind::Data
+                reference.from == address
+                    && reference.to == target
+                    && reference.kind == XrefKind::Data
             }) {
                 let symbol = data_symbols.iter().find(|symbol| symbol.address == target);
                 result.cross_references.push(CrossReference {
@@ -1318,7 +1325,9 @@ fn build_function(
                     target_name: symbol.map(|symbol| symbol.name.clone()),
                 });
                 instruction.annotations.push(match symbol {
-                    Some(symbol) => format!("memory reference inferred across CFG -> {}", symbol.name),
+                    Some(symbol) => {
+                        format!("memory reference inferred across CFG -> {}", symbol.name)
+                    }
                     None => format!("memory reference inferred across CFG -> 0x{target:X}"),
                 });
             }
@@ -1336,8 +1345,8 @@ fn build_function(
                 current_architecture,
             ) {
                 let target = normalize_code_target(raw_target, current_architecture);
-                let current_function_target = target >= seed.address
-                    && result.instructions.contains_key(&target);
+                let current_function_target =
+                    target >= seed.address && result.instructions.contains_key(&target);
                 let admissible = find_region(regions, target).is_some()
                     && match instruction.flow {
                         FlowKind::Call => true,
@@ -1400,7 +1409,11 @@ fn build_function(
                             result.cross_references.push(CrossReference {
                                 from: address,
                                 to: target,
-                                kind: if is_tail_call { XrefKind::TailCall } else { XrefKind::Branch },
+                                kind: if is_tail_call {
+                                    XrefKind::TailCall
+                                } else {
+                                    XrefKind::Branch
+                                },
                                 target_name: symbols
                                     .iter()
                                     .find(|symbol| symbol.address == target)
@@ -1432,7 +1445,9 @@ fn build_function(
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
                         });
-                        instruction.annotations.push("indirect call target unresolved".to_string());
+                        instruction
+                            .annotations
+                            .push("indirect call target unresolved".to_string());
                     }
                     FlowKind::ConditionalJump => {
                         result.diagnostics.push(format!(
@@ -1441,7 +1456,9 @@ fn build_function(
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
                         });
-                        instruction.annotations.push("conditional branch target unresolved".to_string());
+                        instruction
+                            .annotations
+                            .push("conditional branch target unresolved".to_string());
                     }
                     FlowKind::Jump => {
                         result.diagnostics.push(format!(
@@ -1450,7 +1467,9 @@ fn build_function(
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
                         });
-                        instruction.annotations.push("indirect jump target unresolved".to_string());
+                        instruction
+                            .annotations
+                            .push("indirect jump target unresolved".to_string());
                     }
                     _ => {}
                 }
@@ -1689,14 +1708,13 @@ mod tests {
 
     #[test]
     fn propagates_register_constants_across_diamond_when_all_paths_agree() {
-        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+        use super::{
+            propagate_register_constants, resolve_indirect_register_target_from_constants,
+        };
 
         let instructions = mips_diamond_instructions(0x40);
-        let (incoming, limited) = propagate_register_constants(
-            &instructions,
-            0x1000,
-            DisasmArchitecture::Mips32,
-        );
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x1000, DisasmArchitecture::Mips32);
         assert!(!limited);
         let join_constants = incoming.get(&0x1020).unwrap();
         assert_eq!(join_constants.get("t9"), Some(&0x0040_1234));
@@ -1712,14 +1730,13 @@ mod tests {
 
     #[test]
     fn drops_register_constants_at_diamond_when_predecessors_disagree() {
-        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+        use super::{
+            propagate_register_constants, resolve_indirect_register_target_from_constants,
+        };
 
         let instructions = mips_diamond_instructions(0x50);
-        let (incoming, limited) = propagate_register_constants(
-            &instructions,
-            0x1000,
-            DisasmArchitecture::Mips32,
-        );
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x1000, DisasmArchitecture::Mips32);
         assert!(!limited);
         let join_constants = incoming.get(&0x1020).unwrap();
         assert!(!join_constants.contains_key("t9"));

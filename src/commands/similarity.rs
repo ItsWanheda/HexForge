@@ -145,25 +145,25 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
         formats::inspect(path)?
             .into_iter()
             .flat_map(|report| {
-            let format = report.format.to_ascii_lowercase();
-            std::iter::once(format!("format:{format}")).chain(report.fields.into_iter().flat_map(
-                move |(name, value)| {
-                    let field = name.to_ascii_lowercase();
-                    let prefix = format!("field:{format}:{field}");
-                    let value_features = value
-                        .split(|character: char| {
-                            !character.is_ascii_alphanumeric()
-                                && character != '_'
-                                && character != '.'
-                        })
-                        .filter(|token| token.len() >= 2)
-                        .map(|token| {
-                            format!("value:{format}:{field}:{}", token.to_ascii_lowercase())
-                        })
-                        .collect::<Vec<_>>();
-                    std::iter::once(prefix).chain(value_features)
-                },
-            ))
+                let format = report.format.to_ascii_lowercase();
+                std::iter::once(format!("format:{format}")).chain(
+                    report.fields.into_iter().flat_map(move |(name, value)| {
+                        let field = name.to_ascii_lowercase();
+                        let prefix = format!("field:{format}:{field}");
+                        let value_features = value
+                            .split(|character: char| {
+                                !character.is_ascii_alphanumeric()
+                                    && character != '_'
+                                    && character != '.'
+                            })
+                            .filter(|token| token.len() >= 2)
+                            .map(|token| {
+                                format!("value:{format}:{field}:{}", token.to_ascii_lowercase())
+                            })
+                            .collect::<Vec<_>>();
+                        std::iter::once(prefix).chain(value_features)
+                    }),
+                )
             })
             .collect()
     } else {

@@ -80,12 +80,16 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
         if let Some(status) = child.try_wait()? {
             if stdout_result.is_none() {
                 stdout_result = Some(join_reader(
-                    stdout_reader.take().expect("stdout reader remains available"),
+                    stdout_reader
+                        .take()
+                        .expect("stdout reader remains available"),
                 )?);
             }
             if stderr_result.is_none() {
                 stderr_result = Some(join_reader(
-                    stderr_reader.take().expect("stderr reader remains available"),
+                    stderr_reader
+                        .take()
+                        .expect("stderr reader remains available"),
                 )?);
             }
             break status;
