@@ -70,23 +70,38 @@ With `--fail-on-diff`, the command returns exit code 3 when the selected compari
 ## edit / patch / spoof
 
 ```text
-hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --output <NEW_FILE>
-hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --expect "<OLD_HEX>" --output <NEW_FILE>
-hexforge edit <FILE> --bit-offset <BIT_OFFSET> --bits "<BIT_SEQUENCE>" --output <NEW_FILE>
-hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --dry-run [--json]
-hexforge spoof <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --output <NEW_FILE>
+hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "90 90 C3" --output <NEW_FILE>
+hexforge edit <FILE> --bit-offset <BIT_OFFSET> --bits "10110010" --output <NEW_FILE>
+hexforge edit <FILE> --integer -2 --type i16 --endian big --offset 0x40 --output <NEW_FILE>
+hexforge edit <FILE> --text "Hello" --text-encoding utf16le --offset 0x80 --output <NEW_FILE>
+hexforge edit <FILE> --fill-byte 0x90 --fill-count 16 --offset 0x100 --output <NEW_FILE>
+hexforge edit <FILE> --offset 0x40 --bytes "90 90" --expect "55 48" --dry-run --json
+
+hexforge spoof <PE_FILE> --field pe.timestamp --value 0 --expect "11 22 33 44" --output <NEW_FILE>
+hexforge spoof <PE_FILE> --field pe.subsystem --value 3 --output <NEW_FILE>
+hexforge spoof <PE_FILE> --field pe.dll-characteristics --value 0x160 --output <NEW_FILE>
+hexforge spoof <ELF_FILE> --field elf.osabi --value 3 --output <NEW_FILE>
+hexforge spoof <ELF_FILE> --field elf.abi-version --value 0 --output <NEW_FILE>
+hexforge spoof <THIN_MACHO_FILE> --field macho.uuid --value 00112233445566778899AABBCCDDEEFF --output <NEW_FILE>
 ```
 
-Writes a bounded byte or MSB-first bit change to a new copy. Bit offset zero is the most significant bit of byte zero. Hex bytes may be compact or separated by whitespace, colons, commas, or underscores. The optional `--expect` guard is accepted only with byte edits and rejects the operation when the original bytes do not match. Edits are limited to 1 MiB per command and cannot extend or truncate the input file. `--dry-run` validates the requested change without creating an output. Real edits use create-new semantics, refuse existing destinations, verify the written range, and report SHA-256 before/after values. `patch` and `spoof` are aliases for `edit`; they operate on local file bytes and do not perform network impersonation or system intrusion.
+Exactly one payload mode is required per operation: `--bytes`, `--bits`, `--integer`, `--text`, `--fill-byte`, or the named metadata pair `--field` / `--value`. Integer edits support signed/unsigned 8-, 16-, 32-, and 64-bit values with explicit endianness. Text edits support UTF-8, UTF-16LE, and UTF-16BE and do not append a terminator. Fill edits repeat one byte for the requested count. Bit offset zero is the most significant bit of byte zero.
 
-## surface
+Named metadata spoof fields are deliberately explicit and format-aware: PE TimeDateStamp, Subsystem, and DLL Characteristics; ELF OSABI and ABI version; and the UUID in a thin Mach-O `LC_UUID` command. Universal/fat Mach-O UUID editing is rejected until a specific slice is selected and extracted. The parser validates the file signature, relevant header/table sizes, command bounds, and replacement width before planning the edit; it does not guess offsets. `--value` uses decimal or `0x`-prefixed integers for numeric fields and exactly 16 hexadecimal bytes for `macho.uuid`.
+
+`--expect` is an expected-old-bytes guard for the entire affected byte range, including integer, text, fill, and named-field edits. For unaligned bit edits, it guards the containing affected bytes. Edits are limited to 1 MiB per operation and cannot extend or truncate the input. `--dry-run` validates and reports the plan without writing a file. Real edits use create-new semantics, refuse an existing destination, verify the written range, and report SHA-256 before/after values. The source file is never modified. Metadata edits may invalidate an existing digital signature, code signature, PE checksum, or other derived metadata; HexForge does not claim to re-sign or automatically repair these dependent structures.
+
+`patch` and `spoof` are aliases for the local editor, not network-identity spoofing. They do not modify a running process or contact a remote target.
+
+## surface / attack-surface / intrusion / intrusion-audit
 
 ```text
 hexforge surface <FILE>
 hexforge surface <FILE> --json
+hexforge intrusion-audit <FILE> --json
 ```
 
-Produces a static attack-surface summary from imported symbols and memory permissions exposed by the PE, ELF, or Mach-O structure readers. It groups known imports into capability indicators (process-memory manipulation, process execution, network I/O, dynamic loading, persistence/service control, filesystem modification, and cryptography) and reports writable-executable regions when the file format provides the required permission bits. Every result includes the import or segment/section line used as evidence. This report does not determine maliciousness or prove a capability is reachable at runtime. It does not execute the file, contact a target, or perform intrusion activity.
+These aliases produce an offline static attack-surface and intrusion-readiness assessment from imported symbols and memory permissions exposed by the PE, ELF, or Mach-O structure readers. Findings include imported process-memory and process-execution APIs, network I/O, dynamic loading, persistence/service-control and filesystem APIs, cryptographic capabilities, and writable-executable regions when permission metadata is available. Every finding includes the import or segment/section evidence that triggered it. This is defensive triage, not proof that a capability is reachable or a verdict that the file is malicious. It does not execute the file, exploit a target, establish a network connection, or perform active intrusion.
 
 
 ## signatures
