@@ -22,6 +22,14 @@ HexForge is a command-line toolkit for exploring binary files without modifying 
 
 > **Development status:** `v0.2.0` is an active development branch, not a declared stable release. The repository's default `main` branch is not the release source for this work.
 
+## Product direction
+
+HexForge is being developed toward a comprehensive, modular reverse-engineering workbench. The roadmap expands its scope across executable-format analysis, disassembly, program structure, binary diffing, embedded-content inspection, debugging integrations, and security-oriented triage.
+
+The project remains Rust-first, cross-platform, local/offline by default, and read-only unless a future operation is explicitly designed to write a separate output. Unknown samples are never executed automatically.
+
+See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.md) for the capability map, delivery phases, engineering principles, and definition of done.
+
 ## Capabilities
 
 | Area | Features |
@@ -195,7 +203,7 @@ src/
 
 tests/                      # CLI and regression integration tests
 fuzz/                       # cargo-fuzz targets for untrusted binary inputs
-docs/                       # CLI, design, demo assets, and project policies
+docs/                       # CLI, design, roadmap, demo assets, and project policies
 .github/
 ├── workflows/              # CI, fuzzing, and release automation
 ├── ISSUE_TEMPLATE/         # issue forms
@@ -226,6 +234,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow.
 
 - [Command-line reference](docs/CLI.md)
 - [Architecture and design notes](docs/DESIGN.md)
+- [Reverse-engineering platform roadmap](docs/REVERSE_ENGINEERING_ROADMAP.md)
 - [Changelog](CHANGELOG.md)
 - [Security policy](SECURITY.md)
 - [Contribution guide](CONTRIBUTING.md)
