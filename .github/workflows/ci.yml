@@ -87,6 +87,11 @@ jobs:
           clang --target=i386-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-i386.o"
           clang --target=mipsel-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-mipsel.o"
           clang --target=powerpc-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-powerpc.o"
+          clang --target=armv7-unknown-linux-gnueabihf -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf32-arm.o"
+          clang --target=mips64el-unknown-linux-gnuabi64 -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-mipsel.o"
+          clang --target=powerpc64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-powerpc.o"
+          clang --target=riscv64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-riscv.o"
+          clang --target=aarch64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-aarch64.o"
 
       - name: Build native PE executable fixture
         if: runner.os == 'Windows'
