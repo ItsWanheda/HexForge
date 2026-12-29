@@ -90,7 +90,8 @@ fn fixed_name(bytes: &[u8]) -> String {
     let end = bytes
         .iter()
         .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
+        .unwrap_or(bytes.len())
+        .min(MAX_STRING_BYTES);
     String::from_utf8_lossy(&bytes[..end]).trim().to_string()
 }
 
@@ -549,6 +550,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         if export_rva != 0 && export_size >= 40 {
             if let Some(export_offset) = map_rva(export_rva, 40) {
                 if let Some(directory) = read_at(file, file_size, export_offset, 40)? {
+                    let ordinal_base = u32_at(&directory, 16, true).unwrap_or(0);
                     let function_count = u32_at(&directory, 20, true).unwrap_or(0);
                     let name_count = u32_at(&directory, 24, true).unwrap_or(0);
                     let names_rva = u32_at(&directory, 32, true).unwrap_or(0);
@@ -575,7 +577,11 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                         let ordinal = u16_at(&ordinal_bytes, 0, true).unwrap_or(0);
                         if let Some(name_offset) = map_rva(name_rva, 1) {
                             if let Some(name) = read_c_string(file, file_size, name_offset)? {
-                                export_lines.push(format!("{}: {name}", ordinal));
+                                let export_ordinal = ordinal_base.saturating_add(u32::from(ordinal));
+                                if u32::from(ordinal) >= function_count {
+                                    // Ordinal-table entries outside NumberOfFunctions are reported below.
+                                }
+                                export_lines.push(format!("{}: {name}", export_ordinal));
                             }
                         }
                     }
@@ -947,7 +953,7 @@ fn pe_resource_report<R: Read + Seek>(
                         let mapped = data_size == 0
                             || address_map.rva_to_file_offset(
                                 RelativeVirtualAddress(u64::from(data_rva)),
-                                1,
+                                u64::from(data_size),
                             ).is_some();
                         output.push(format!(
                             "{} -> RVA {} | {} bytes | code page {}{}",
@@ -1015,9 +1021,7 @@ fn pe_relocation_report<R: Read + Seek>(
         errors.push("base-relocation directory RVA cannot be mapped".to_string());
         return Ok((count, preview, errors));
     };
-    let Some(mut remaining) = u64::from(directory_size).checked_sub(0) else {
-        return Ok((count, preview, errors));
-    };
+    let mut remaining = u64::from(directory_size);
     let mut blocks = 0;
     while remaining >= 8 && blocks < 2048 && count < 65_536 {
         let Some(header) = read_at(file, file_size, offset, 8)? else {
@@ -1125,7 +1129,6 @@ fn pe_certificate_report<R: Read + Seek>(
         let aligned = length.saturating_add(7) & !7;
         if aligned > remaining {
             if length == remaining {
-                remaining = 0;
                 break;
             }
             errors.push("WIN_CERTIFICATE alignment exceeds certificate table".to_string());
@@ -2177,7 +2180,11 @@ fn read_uleb128(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
     for _ in 0..10 {
         let byte = *bytes.get(*cursor)?;
         *cursor = cursor.checked_add(1)?;
-        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
+        let payload = u64::from(byte & 0x7f);
+        if shift >= 64 || payload > (u64::MAX >> shift) {
+            return None;
+        }
+        value |= payload << shift;
         if byte & 0x80 == 0 {
             return Some(value);
         }
@@ -3318,4 +3325,208 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn parses_pe_resources_relocations_and_certificate_metadata() {
+        let mut bytes = vec![0_u8; 0x600];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        bytes[0x86..0x88].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+        let optional = 0x98;
+        bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
+        bytes[optional + 24..optional + 32].copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x400_u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 108..optional + 112].copy_from_slice(&16_u32.to_le_bytes());
+        let directories = optional + 112;
+        bytes[directories + 2 * 8..directories + 2 * 8 + 4]
+            .copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[directories + 2 * 8 + 4..directories + 2 * 8 + 8]
+            .copy_from_slice(&0x50_u32.to_le_bytes());
+        bytes[directories + 4 * 8..directories + 4 * 8 + 4]
+            .copy_from_slice(&0x500_u32.to_le_bytes());
+        bytes[directories + 4 * 8 + 4..directories + 4 * 8 + 8]
+            .copy_from_slice(&8_u32.to_le_bytes());
+        bytes[directories + 5 * 8..directories + 5 * 8 + 4]
+            .copy_from_slice(&0x1080_u32.to_le_bytes());
+        bytes[directories + 5 * 8 + 4..directories + 5 * 8 + 8]
+            .copy_from_slice(&10_u32.to_le_bytes());
+
+        let section = optional + 240;
+        bytes[section..section + 8].copy_from_slice(b".rsrc\0\0\0");
+        bytes[section + 8..section + 12].copy_from_slice(&0x400_u32.to_le_bytes());
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[section + 16..section + 20].copy_from_slice(&0x400_u32.to_le_bytes());
+        bytes[section + 20..section + 24].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section + 36..section + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+
+        // Root resource directory: RCDATA -> resource ID 1 -> data entry.
+        bytes[0x20E..0x210].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[0x210..0x214].copy_from_slice(&10_u32.to_le_bytes());
+        bytes[0x214..0x218].copy_from_slice(&0x80000018_u32.to_le_bytes());
+        bytes[0x226..0x228].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[0x228..0x22C].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x22C..0x230].copy_from_slice(&0x30_u32.to_le_bytes());
+        bytes[0x230..0x234].copy_from_slice(&0x1100_u32.to_le_bytes());
+        bytes[0x234..0x238].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[0x238..0x23C].copy_from_slice(&1200_u32.to_le_bytes());
+        bytes[0x300..0x304].copy_from_slice(b"DATA");
+
+        // One HIGHLOW base-relocation entry at RVA 0x1080.
+        bytes[0x280..0x284].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[0x284..0x288].copy_from_slice(&10_u32.to_le_bytes());
+        bytes[0x288..0x28A].copy_from_slice(&0x3000_u16.to_le_bytes());
+
+        // A metadata-only WIN_CERTIFICATE record (no signature verification).
+        bytes[0x500..0x504].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[0x504..0x506].copy_from_slice(&0x0200_u16.to_le_bytes());
+        bytes[0x506..0x508].copy_from_slice(&2_u16.to_le_bytes());
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "resources" && value.contains("RCDATA/#1") && value.contains("4 bytes")
+        }));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "base relocations" && value.contains("HIGHLOW")
+        }));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "certificates" && value.contains("PKCS#7 signed data")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn parses_elf_gnu_build_id_from_note_segment() {
+        let mut bytes = vec![0_u8; 0x140];
+        bytes[..4].copy_from_slice(b"\x7FELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
+        bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[64..68].copy_from_slice(&4_u32.to_le_bytes()); // PT_NOTE
+        bytes[72..80].copy_from_slice(&0x100_u64.to_le_bytes());
+        bytes[96..104].copy_from_slice(&20_u64.to_le_bytes());
+        bytes[104..112].copy_from_slice(&20_u64.to_le_bytes());
+        bytes[112..120].copy_from_slice(&4_u64.to_le_bytes());
+        bytes[0x100..0x104].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[0x104..0x108].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[0x108..0x10C].copy_from_slice(&3_u32.to_le_bytes());
+        bytes[0x10C..0x110].copy_from_slice(b"GNU\0");
+        bytes[0x110..0x114].copy_from_slice(&[1, 2, 3, 4]);
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "notes and build IDs" && value.contains("GNU build ID: 01020304")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn decodes_macho_export_trie_leaf() {
+        let mut bytes = vec![0_u8; 0x100];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&0x80000033_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[40..44].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[44..48].copy_from_slice(&11_u32.to_le_bytes());
+        bytes[0x80..0x8B].copy_from_slice(&[0, 1, b'f', b'o', b'o', 0, 7, 2, 0, 0x10, 0]);
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "exports" && value.contains("foo:") && value.contains("address 0x10")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn decodes_macho_section_relocation_entries() {
+        let mut bytes = vec![0_u8; 0x200];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&152_u32.to_le_bytes());
+
+        let command = 32;
+        bytes[command..command + 4].copy_from_slice(&0x19_u32.to_le_bytes());
+        bytes[command + 4..command + 8].copy_from_slice(&152_u32.to_le_bytes());
+        bytes[command + 8..command + 14].copy_from_slice(b"__TEXT");
+        bytes[command + 24..command + 32].copy_from_slice(&0x100000000_u64.to_le_bytes());
+        bytes[command + 32..command + 40].copy_from_slice(&0x100_u64.to_le_bytes());
+        bytes[command + 40..command + 48].copy_from_slice(&0x100_u64.to_le_bytes());
+        bytes[command + 48..command + 56].copy_from_slice(&0x40_u64.to_le_bytes());
+        bytes[command + 64..command + 68].copy_from_slice(&1_u32.to_le_bytes());
+
+        let section = command + 72;
+        bytes[section..section + 6].copy_from_slice(b"__text");
+        bytes[section + 16..section + 22].copy_from_slice(b"__TEXT");
+        bytes[section + 32..section + 40].copy_from_slice(&0x100000000_u64.to_le_bytes());
+        bytes[section + 40..section + 48].copy_from_slice(&0x40_u64.to_le_bytes());
+        bytes[section + 48..section + 52].copy_from_slice(&0x100_u32.to_le_bytes());
+        bytes[section + 56..section + 60].copy_from_slice(&0x180_u32.to_le_bytes());
+        bytes[section + 60..section + 64].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x180..0x184].copy_from_slice(&0x10_u32.to_le_bytes());
+        bytes[0x184..0x188].copy_from_slice(&0x0D000123_u32.to_le_bytes());
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "relocations" && value.contains("X86_64_RELOC_UNSIGNED")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn malformed_macho_export_trie_is_reported_without_panicking() {
+        let mut bytes = vec![0_u8; 0x90];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&0x80000033_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[40..44].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[44..48].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x80] = 0x80;
+        let prefix = bytes[..64].to_vec();
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, bytes.len() as u64).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("export trie")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
 }
