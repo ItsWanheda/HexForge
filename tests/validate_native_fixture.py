@@ -334,7 +334,7 @@ def main() -> int:
                 ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian", "32-bit (ELF32)"),
                 ("hexforge-elf32-arm.o", "ARM", "little-endian", "32-bit (ELF32)"),
                 ("hexforge-elf64-mipsel.o", "MIPS", "little-endian", "64-bit (ELF64)"),
-                ("hexforge-elf64-powerpc.o", "PowerPC", "big-endian", "64-bit (ELF64)"),
+                ("hexforge-elf64-powerpc.o", "PowerPC64", "big-endian", "64-bit (ELF64)"),
                 ("hexforge-elf64-riscv.o", "RISC-V", "little-endian", "64-bit (ELF64)"),
                 ("hexforge-elf64-aarch64.o", "AArch64", "little-endian", "64-bit (ELF64)"),
             )
