@@ -370,6 +370,7 @@ fn canonical_file(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
     Ok(canonical)
 }
 
+#[cfg(target_os = "linux")]
 fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
     let canonical = path.canonicalize().map_err(|error| {
         io::Error::new(
@@ -383,6 +384,7 @@ fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Erro
     Ok(canonical)
 }
 
+#[cfg(target_os = "linux")]
 #[cfg(target_os = "linux")]
 fn build_sandbox_args(
     file: &Path,
@@ -470,17 +472,6 @@ fn build_sandbox_args(
         OsString::from("/sample"),
     ]);
     Ok(args)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn build_sandbox_args(
-    _file: &Path,
-    _sysroot: &Path,
-    _qemu: &Path,
-    _prlimit: &Path,
-    _timeout_seconds: u64,
-) -> Result<Vec<OsString>, Box<dyn Error>> {
-    Err(invalid("QEMU execution sandbox requires Linux bubblewrap and prlimit").into())
 }
 
 #[cfg(target_os = "linux")]
