@@ -1844,9 +1844,14 @@ mod tests {
         };
 
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
-        assert!(report.functions.iter().any(|function| {
-            function.address == 0x3002 && function.source == "prologue-heuristic"
-        }));
+        let heuristic = report
+            .functions
+            .iter()
+            .find(|function| {
+                function.address == 0x3002 && function.source == "prologue-heuristic"
+            })
+            .expect("stripped prologue candidate should be discovered");
+        assert_eq!(heuristic.discovery_confidence(), "low");
         assert!(report
             .diagnostics
             .iter()
