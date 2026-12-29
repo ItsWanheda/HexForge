@@ -138,16 +138,15 @@ pub fn analyze_image(
         let function_architecture = seed.architecture.unwrap_or(image.architecture);
         let decoder = Decoder::new(function_architecture, image.endianness)
             .map_err(|error| error.to_string())?;
-        let build = build_function(
-            &decoder,
-            &image.regions,
-            &image.symbols,
-            &image.data_symbols,
-            &known_function_starts,
-            image.architecture,
-            &seed,
-            remaining_instructions,
-        );
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            regions: &image.regions,
+            symbols: &image.symbols,
+            data_symbols: &image.data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: image.architecture,
+        };
+        let build = build_function(&context, &seed, remaining_instructions);
         instruction_total = instruction_total.saturating_add(build.instructions.len());
         diagnostics.extend(build.diagnostics);
         limits_reached |= build.limits_reached;
@@ -405,7 +404,29 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
     regions.iter().find(|region| region.contains(address))
 }
 
+
+struct FunctionBuildContext<'a> {
+    decoder: &'a dyn DisassemblyBackend,
+    regions: &'a [CodeRegion],
+    symbols: &'a [FunctionSymbol],
+    data_symbols: &'a [DataSymbol],
+    known_function_starts: &'a HashSet<u64>,
+    image_architecture: DisasmArchitecture,
+}
+
 fn build_function(
+    context: &FunctionBuildContext<'_>,
+    seed: &FunctionSeed,
+    instruction_budget: usize,
+) -> FunctionBuild {
+    let FunctionBuildContext {
+        decoder,
+        regions,
+        symbols,
+        data_symbols,
+        known_function_starts,
+        image_architecture,
+    } = context;
     decoder: &dyn DisassemblyBackend,
     regions: &[CodeRegion],
     symbols: &[FunctionSymbol],
