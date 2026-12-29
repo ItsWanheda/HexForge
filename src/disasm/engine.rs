@@ -1,0 +1,278 @@
+use super::model::{DisasmArchitecture, Endianness, FlowKind, Instruction};
+use capstone::arch::x86::{X86OperandType, X86Operand};
+use capstone::{
+    Arch, Capstone, Endian as CapstoneEndian, ExtraMode, Mode, NO_EXTRA_MODE, Syntax,
+};
+use std::fmt;
+
+#[derive(Debug)]
+pub struct DisassemblyError(pub String);
+
+impl fmt::Display for DisassemblyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DisassemblyError {}
+
+pub struct Decoder {
+    capstone: Capstone,
+    architecture: DisasmArchitecture,
+}
+
+impl Decoder {
+    pub fn new(
+        architecture: DisasmArchitecture,
+        endianness: Endianness,
+    ) -> Result<Self, DisassemblyError> {
+        let endian = match endianness {
+            Endianness::Little => CapstoneEndian::Little,
+            Endianness::Big => CapstoneEndian::Big,
+        };
+        let capstone = match architecture {
+            DisasmArchitecture::X86_16 => Capstone::new_raw(Arch::X86, Mode::Mode16, NO_EXTRA_MODE, None),
+            DisasmArchitecture::X86_32 => Capstone::new_raw(Arch::X86, Mode::Mode32, NO_EXTRA_MODE, None),
+            DisasmArchitecture::X86_64 => Capstone::new_raw(Arch::X86, Mode::Mode64, NO_EXTRA_MODE, None),
+            DisasmArchitecture::Arm => Capstone::new_raw(Arch::ARM, Mode::Arm, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::Thumb => Capstone::new_raw(Arch::ARM, Mode::Thumb, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::Aarch64 => Capstone::new_raw(Arch::ARM64, Mode::Arm, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::Mips32 => Capstone::new_raw(Arch::MIPS, Mode::Mips32, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::Mips64 => Capstone::new_raw(Arch::MIPS, Mode::Mips64, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::PowerPc32 => Capstone::new_raw(Arch::PPC, Mode::Mode32, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::PowerPc64 => Capstone::new_raw(Arch::PPC, Mode::Mode64, NO_EXTRA_MODE, Some(endian)),
+            DisasmArchitecture::RiscV32 => Capstone::new_raw(Arch::RISCV, Mode::RiscV32, [ExtraMode::RiscVC].into_iter(), Some(endian)),
+            DisasmArchitecture::RiscV64 => Capstone::new_raw(Arch::RISCV, Mode::RiscV64, [ExtraMode::RiscVC].into_iter(), Some(endian)),
+        }
+        .map_err(|error| DisassemblyError(format!("cannot initialize {} disassembler: {error}", architecture.label())))?;
+
+        capstone
+            .set_detail(true)
+            .map_err(|error| DisassemblyError(format!("cannot enable instruction details: {error}")))?;
+        if matches!(architecture, DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64) {
+            capstone
+                .set_syntax(Syntax::Intel)
+                .map_err(|error| DisassemblyError(format!("cannot set Intel syntax: {error}")))?;
+        }
+
+        Ok(Self {
+            capstone,
+            architecture,
+        })
+    }
+
+    pub fn decode_one(
+        &self,
+        bytes: &[u8],
+        file_offset: u64,
+        address: u64,
+    ) -> Result<Option<DecodedInstruction>, DisassemblyError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let decoded = self
+            .capstone
+            .disasm_count(bytes, address, 1)
+            .map_err(|error| DisassemblyError(format!("disassembly failed at 0x{address:X}: {error}")))?;
+        let Some(instruction) = decoded.iter().next() else {
+            return Ok(None);
+        };
+        let size = instruction.bytes().len();
+        if size == 0 || size > u8::MAX as usize || size > bytes.len() {
+            return Err(DisassemblyError(format!(
+                "decoder returned invalid instruction length {size} at 0x{address:X}"
+            )));
+        }
+
+        let mnemonic = instruction.mnemonic().unwrap_or_default().to_string();
+        let operands = instruction.op_str().unwrap_or_default().to_string();
+        let detail = self
+            .capstone
+            .insn_detail(&instruction)
+            .map_err(|error| DisassemblyError(format!("instruction detail unavailable at 0x{address:X}: {error}")))?;
+        let mut groups = Vec::new();
+        for group in detail.groups() {
+            if let Ok(name) = self.capstone.group_name(*group) {
+                groups.push(name.to_ascii_lowercase());
+            }
+        }
+        let flow = classify_flow(&mnemonic, &groups);
+        let target = if matches!(flow, FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump) {
+            parse_direct_target(&operands)
+        } else {
+            None
+        };
+        let data_references = if matches!(self.architecture, DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64) {
+            self.x86_data_references(&detail, address, size as u64)
+        } else {
+            Vec::new()
+        };
+
+        Ok(Some(DecodedInstruction {
+            instruction: Instruction {
+                file_offset,
+                address,
+                size: size as u8,
+                bytes: instruction.bytes().to_vec(),
+                mnemonic,
+                operands,
+                flow,
+                target,
+            },
+            data_references,
+        }))
+    }
+
+    fn x86_data_references(
+        &self,
+        detail: &capstone::InsnDetail<'_>,
+        instruction_address: u64,
+        instruction_size: u64,
+    ) -> Vec<u64> {
+        let arch_detail = detail.arch_detail();
+        let Some(x86_detail) = arch_detail.x86() else {
+            return Vec::new();
+        };
+        let mut references = Vec::new();
+        for operand in x86_detail.operands() {
+            if let X86OperandType::Mem(memory) = operand.op_type {
+                let base_name = self.capstone.reg_name(memory.base()).unwrap_or_default().to_ascii_lowercase();
+                let index_name = self.capstone.reg_name(memory.index()).unwrap_or_default().to_ascii_lowercase();
+                let target = if base_name == "rip" || base_name == "eip" {
+                    instruction_address
+                        .checked_add(instruction_size)
+                        .and_then(|next| add_signed(next, memory.disp()))
+                } else if register_is_invalid(&base_name) && register_is_invalid(&index_name) {
+                    u64::try_from(memory.disp()).ok()
+                } else {
+                    None
+                };
+                if let Some(target) = target {
+                    references.push(target);
+                }
+            }
+        }
+        references.sort_unstable();
+        references.dedup();
+        references
+    }
+}
+
+pub struct DecodedInstruction {
+    pub instruction: Instruction,
+    pub data_references: Vec<u64>,
+}
+
+fn register_is_invalid(name: &str) -> bool {
+    name.is_empty() || name == "invalid" || name == "invalid_reg"
+}
+
+fn add_signed(base: u64, displacement: i64) -> Option<u64> {
+    if displacement >= 0 {
+        base.checked_add(displacement as u64)
+    } else {
+        base.checked_sub(displacement.unsigned_abs())
+    }
+}
+
+fn classify_flow(mnemonic: &str, groups: &[String]) -> FlowKind {
+    let name = mnemonic.to_ascii_lowercase();
+    let has_group = |expected: &str| groups.iter().any(|group| group == expected);
+    if has_group("call") || matches!(name.as_str(), "call" | "callq" | "bl" | "blr" | "jal" | "jalr" | "bctrl" | "bcl") {
+        return FlowKind::Call;
+    }
+    if has_group("ret") || has_group("iret") || name.starts_with("ret") || matches!(name.as_str(), "eret" | "rfe") {
+        return FlowKind::Return;
+    }
+    if has_group("int") || has_group("privilege") || matches!(name.as_str(), "hlt" | "ud2" | "brk" | "bkpt" | "ebreak" | "syscall" | "sysenter") {
+        return FlowKind::Trap;
+    }
+    if has_group("jump") || matches!(name.as_str(), "jmp" | "jmpq" | "ljmp" | "b" | "br" | "bx" | "j" | "jr" | "bctr" | "bclr") {
+        let unconditional = matches!(
+            name.as_str(),
+            "jmp" | "jmpq" | "ljmp" | "b" | "br" | "bx" | "j" | "jr" | "bctr" | "bclr"
+        );
+        return if unconditional {
+            FlowKind::Jump
+        } else {
+            FlowKind::ConditionalJump
+        };
+    }
+    FlowKind::Normal
+}
+
+fn parse_direct_target(operands: &str) -> Option<u64> {
+    for token in operands
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .rev()
+    {
+        let cleaned = token
+            .trim()
+            .trim_start_matches('#')
+            .trim_start_matches('$')
+            .trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')' | '{' | '}' | ','));
+        if cleaned.is_empty() {
+            continue;
+        }
+        if let Some(hex_value) = cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
+            if let Ok(value) = u64::from_str_radix(hex_value, 16) {
+                return Some(value);
+            }
+        } else if cleaned.chars().all(|character| character.is_ascii_digit()) {
+            if let Ok(value) = cleaned.parse::<u64>() {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_flow, parse_direct_target, Decoder};
+    use crate::disasm::model::{DisasmArchitecture, Endianness, FlowKind};
+
+    #[test]
+    fn classifies_control_flow_groups() {
+        assert_eq!(classify_flow("call", &["call".to_string()]), FlowKind::Call);
+        assert_eq!(classify_flow("jne", &["jump".to_string()]), FlowKind::ConditionalJump);
+        assert_eq!(classify_flow("jmp", &["jump".to_string()]), FlowKind::Jump);
+        assert_eq!(classify_flow("ret", &["ret".to_string()]), FlowKind::Return);
+    }
+
+    #[test]
+    fn parses_direct_branch_targets_from_common_syntaxes() {
+        assert_eq!(parse_direct_target("0x401020"), Some(0x401020));
+        assert_eq!(parse_direct_target("#0x800010"), Some(0x800010));
+        assert_eq!(parse_direct_target("r0, 0x1000"), Some(0x1000));
+        assert_eq!(parse_direct_target("rax"), None);
+    }
+
+    #[test]
+    fn decodes_x86_64_instructions_and_direct_branches() {
+        let decoder = Decoder::new(DisasmArchitecture::X86_64, Endianness::Little).unwrap();
+        let bytes = [0x55, 0x48, 0x89, 0xE5, 0xE8, 0xF7, 0x0F, 0x00, 0x00, 0xC3];
+        let first = decoder.decode_one(&bytes, 0x100, 0x401000).unwrap().unwrap();
+        assert_eq!(first.instruction.mnemonic, "push");
+        let call = decoder.decode_one(&bytes[4..], 0x104, 0x401004).unwrap().unwrap();
+        assert_eq!(call.instruction.flow, FlowKind::Call);
+        assert_eq!(call.instruction.target, Some(0x402000));
+    }
+
+    #[test]
+    fn decodes_arm_thumb_aarch64_mips_powerpc_and_riscv_modes() {
+        let samples = [
+            (DisasmArchitecture::Arm, Endianness::Little, vec![0x1E, 0xFF, 0x2F, 0xE1]),
+            (DisasmArchitecture::Thumb, Endianness::Little, vec![0x70, 0x47]),
+            (DisasmArchitecture::Aarch64, Endianness::Little, vec![0xC0, 0x03, 0x5F, 0xD6]),
+            (DisasmArchitecture::Mips32, Endianness::Big, vec![0x03, 0xE0, 0x00, 0x08]),
+            (DisasmArchitecture::PowerPc32, Endianness::Big, vec![0x4E, 0x80, 0x00, 0x20]),
+            (DisasmArchitecture::RiscV32, Endianness::Little, vec![0x67, 0x80, 0x00, 0x00]),
+        ];
+        for (architecture, endian, bytes) in samples {
+            let decoder = Decoder::new(architecture, endian).unwrap();
+            let instruction = decoder.decode_one(&bytes, 0, 0x1000).unwrap().unwrap();
+            assert!(!instruction.instruction.mnemonic.is_empty(), "{}", architecture.label());
+        }
+    }
+}
