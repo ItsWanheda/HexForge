@@ -291,8 +291,10 @@ fn discover_prologue_seeds(
                 }
 
                 let mut valid_sequence = true;
+                let mut normal_instructions = 0_usize;
                 let mut scan_address = address;
                 let mut scan_offset = offset;
+                let mut terminated_by_return = false;
                 for _ in 0..3 {
                     let Some(scan_bytes) = bytes.get(scan_offset..) else {
                         valid_sequence = false;
@@ -308,9 +310,11 @@ fn discover_prologue_seeds(
                         break;
                     };
                     if decoded.instruction.flow != FlowKind::Normal {
-                        valid_sequence = false;
+                        terminated_by_return = decoded.instruction.flow == FlowKind::Return;
+                        valid_sequence = terminated_by_return && normal_instructions >= 2;
                         break;
                     }
+                    normal_instructions += 1;
                     let Some(next_address) = decoded.instruction.next_address() else {
                         valid_sequence = false;
                         break;
@@ -328,7 +332,9 @@ fn discover_prologue_seeds(
                     scan_address = next_address;
                     scan_offset = next_offset;
                 }
-                if valid_sequence {
+                if valid_sequence
+                    && (normal_instructions >= 3 || terminated_by_return && normal_instructions >= 2)
+                {
                     candidates.entry(address).or_insert(*architecture);
                 }
                 offset = offset.saturating_add(alignment);
@@ -1387,6 +1393,33 @@ mod tests {
             report.functions[0].blocks[0].instructions[0].flow,
             FlowKind::Return
         );
+    }
+
+    #[test]
+    fn rejects_heuristic_candidates_that_end_in_an_unconditional_jump() {
+        let image = ExecutableImage {
+            path: "stripped-jump.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            entrypoint_architecture: None,
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x4000,
+                bytes: vec![0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xEB, 0xFE],
+            }],
+            symbols: Vec::new(),
+            data_symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert!(!report
+            .functions
+            .iter()
+            .any(|function| function.address == 0x4002));
     }
 
     #[test]
