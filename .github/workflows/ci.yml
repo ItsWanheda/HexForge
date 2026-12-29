@@ -54,6 +54,10 @@ jobs:
       - name: Compile performance benchmarks
         run: cargo bench --locked --no-run
 
+      - name: Run streaming-search benchmark
+        if: runner.os == 'Linux'
+        run: cargo bench --locked --bench binary_engine
+
       - name: Build release binary
         run: cargo build --locked --release
 
