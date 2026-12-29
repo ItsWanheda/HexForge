@@ -333,7 +333,8 @@ fn discover_prologue_seeds(
                     scan_offset = next_offset;
                 }
                 if valid_sequence
-                    && (normal_instructions >= 3 || terminated_by_return && normal_instructions >= 2)
+                    && (normal_instructions >= 3
+                        || terminated_by_return && normal_instructions >= 2)
                 {
                     candidates.entry(address).or_insert(*architecture);
                 }

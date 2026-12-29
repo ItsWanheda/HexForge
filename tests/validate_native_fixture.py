@@ -76,6 +76,27 @@ def validate_disassembly(
     return report
 
 
+def validate_surface(hexforge: Path, fixture: Path, expected_format: str) -> None:
+    report = run_json(hexforge, ["surface", str(fixture)], f"surface {fixture.name}")
+    formats = report.get("recognized_formats", [])
+    if report.get("command") != "surface":
+        raise RuntimeError(f"{fixture.name}: surface command returned an unexpected report")
+    if not any(value == expected_format or value.startswith(expected_format) for value in formats):
+        raise RuntimeError(
+            f"{fixture.name}: surface expected {expected_format}, recognized {formats!r}"
+        )
+    if report.get("performed_execution") is not False or report.get("network_activity") is not False:
+        raise RuntimeError(
+            f"{fixture.name}: static surface analysis reported execution or network activity"
+        )
+    if not isinstance(report.get("permission_regions_available"), bool):
+        raise RuntimeError(f"{fixture.name}: surface report omitted permission availability")
+    print(
+        f"Validated static attack surface: {fixture.name} | "
+        f"{report.get('imported_symbol_count', 0)} imported symbols"
+    )
+
+
 def validate_self_comparison(hexforge: Path, fixture: Path) -> None:
     report = run_json(
         hexforge,
@@ -129,12 +150,14 @@ def main() -> int:
         validate_structure(hexforge, executable, expected_format)
         validate_disassembly(hexforge, executable, expected_format)
         validate_self_comparison(hexforge, executable)
+        validate_surface(hexforge, executable, expected_format)
 
         library_extension = ".dll" if os.name == "nt" else ".dylib" if sys.platform == "darwin" else ".so"
         library = temporary_root / f"hexforge-native-library{library_extension}"
         if not library.is_file():
             raise RuntimeError(f"native shared-library fixture not found: {library}")
         validate_structure(hexforge, library, expected_format)
+        validate_surface(hexforge, library, expected_format)
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
