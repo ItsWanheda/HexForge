@@ -1,6 +1,7 @@
 pub(crate) mod analysis;
 mod checksum;
 mod compare;
+mod disasm;
 mod endian;
 mod export;
 mod histogram;
@@ -114,5 +115,33 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
         } => offset_map::run(&file, segment_size, max_segments, json),
         Commands::Checksum { file } => checksum::run(&file, json),
         Commands::Structure { file } => structure::run(&file, json),
+        Commands::Disasm {
+            file,
+            arch,
+            endian,
+            base_address,
+            entries,
+            offset,
+            length,
+            slice_index,
+            max_functions,
+            max_blocks,
+            max_instructions,
+            dot,
+        } => disasm::run(
+            &file,
+            arch,
+            endian,
+            base_address,
+            &entries,
+            offset,
+            length,
+            slice_index,
+            max_functions,
+            max_blocks,
+            max_instructions,
+            json,
+            dot,
+        ),
     }
 }
