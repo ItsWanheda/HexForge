@@ -197,3 +197,64 @@ fn cli_usage_and_invalid_limits_return_exit_code_two() {
 
     fs::remove_file(path).expect("remove fixture file");
 }
+
+#[test]
+fn disassembles_raw_x86_64_and_emits_function_cfg_and_cross_references() {
+    let path = fixture(&[
+        0xE8, 0x03, 0x00, 0x00, 0x00, // call 0x1008
+        0xC3, // ret
+        0x90, 0x90,
+        0x55, 0x48, 0x89, 0xE5, 0xC3,
+    ]);
+    let output = run(&[
+        "disasm",
+        path_arg(&path),
+        "--arch",
+        "x86-64",
+        "--base-address",
+        "0x1000",
+        "--json",
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("disassembly JSON must parse");
+    assert_eq!(report["command"], "disasm");
+    assert_eq!(report["architecture"], "x86-64");
+    assert_eq!(report["function_count"], 2);
+    assert_eq!(report["instruction_count"], 6);
+    assert!(report["cross_references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|xref| xref["kind"] == "call" && xref["from"] == 0x1000 && xref["to"] == 0x1008));
+    assert!(report["functions"][0]["block_count"].as_u64().unwrap() >= 1);
+    fs::remove_file(path).expect("remove raw fixture");
+}
+
+#[test]
+fn disassembly_rejects_raw_input_without_architecture() {
+    let path = fixture(&[0x90, 0xC3]);
+    let output = run(&["disasm", path_arg(&path), "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("specify --arch"));
+    fs::remove_file(path).expect("remove raw fixture");
+}
+
+#[test]
+fn emits_graphviz_cfg_for_raw_input() {
+    let path = fixture(&[0x90, 0xC3]);
+    let output = run(&[
+        "disasm",
+        path_arg(&path),
+        "--arch",
+        "x86-64",
+        "--base-address",
+        "0x2000",
+        "--dot",
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let dot = String::from_utf8_lossy(&output.stdout);
+    assert!(dot.contains("digraph HexForgeCFG"));
+    assert!(dot.contains("cluster_2000"));
+    fs::remove_file(path).expect("remove raw fixture");
+}
