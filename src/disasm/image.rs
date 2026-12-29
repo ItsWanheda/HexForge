@@ -1061,8 +1061,7 @@ fn validate_macho_slice_header(
     let magic = slice
         .get(..4)
         .ok_or_else(|| format!("universal Mach-O slice {slice_index} has a truncated header"))?;
-    let is_little_endian =
-        matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
+    let is_little_endian = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
     let is_64_bit = matches!(magic, [0xCF, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCF]);
     if !matches!(
         magic,
