@@ -102,6 +102,14 @@ This roadmap describes the intended capability surface. A capability is not cons
 3. Add project/session files and reproducible reports.
 4. Evaluate optional decompiler integrations without making them mandatory dependencies.
 
+## Current implementation status
+
+Work is active on `feat/hexforge-reverse-engineering-platform`; `main` remains unchanged.
+
+- **Phase A — substantially implemented:** shared file/RVA/VA/range types, architecture and endianness enums, diagnostic primitives, parser resource-limit defaults, generic seekable-reader parser entry points, parser unit fixtures, fuzz-target integration, and cross-platform CI coverage. Remaining Phase A work includes a stable diagnostic/report schema and dedicated benchmark baselines.
+- **Phase B — in progress:** PE headers/sections/data directories, imports/exports, RVA mapping, resource-tree previews, base-relocation previews, certificate metadata, CodeView/PDB references, TLS callback metadata, and selected load-configuration fields. ELF headers/segments/sections, symbol import/export previews, relocation previews, dynamic dependencies, notes/build IDs and ABI tags. Mach-O thin/fat metadata, load commands, sections, dylibs, symbols, imports/exports, relocation previews, export-trie entries, UUID/build-version and CodeDirectory metadata. This phase is not marked complete until malformed-input tests, representative fixtures, full CI, and documented limitations are all green.
+- **Phases C–E — not started:** disassembly/CFG, advanced analysis/adapters, and workbench/session interfaces remain future implementation targets.
+
 ## Definition of done
 
 Every feature must include:
