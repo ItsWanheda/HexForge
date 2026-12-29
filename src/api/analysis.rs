@@ -14,21 +14,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Controls image loading and the work performed by an analysis pipeline.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct AnalysisRequest {
     pub image_options: ImageLoadOptions,
     pub entries: Vec<u64>,
     pub limits: AnalysisLimits,
-}
-
-impl Default for AnalysisRequest {
-    fn default() -> Self {
-        Self {
-            image_options: ImageLoadOptions::default(),
-            entries: Vec::new(),
-            limits: AnalysisLimits::default(),
-        }
-    }
 }
 
 impl AnalysisRequest {

@@ -94,7 +94,7 @@ pub fn analyze_image_ref(
                     })
                     .collect::<Vec<_>>();
                 let candidates = discover_prologue_seeds(
-                    &image,
+                    image,
                     &known_function_starts,
                     &covered,
                     limits
