@@ -1420,7 +1420,7 @@ mod tests {
 
     #[test]
     fn rejects_undersized_macho_segment_commands_without_panicking() {
-        let mut bytes = vec![0_u8; 40];
+        let mut bytes = vec![0_u8; 48];
         bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
         bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
         bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
