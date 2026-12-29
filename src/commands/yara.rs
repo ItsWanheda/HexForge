@@ -41,21 +41,22 @@ pub fn run(
             )
         })?;
     let stdout = child.stdout.take().ok_or_else(|| invalid("YARA standard output was not piped"))?;
-    let reader = thread::spawn(move || {
+    let mut reader = Some(thread::spawn(move || {
         let mut output = Vec::new();
         let result = stdout
             .take((MAX_OUTPUT_BYTES + 1) as u64)
             .read_to_end(&mut output);
         let too_large = output.len() > MAX_OUTPUT_BYTES;
         (result, output, too_large)
-    });
+    }));
 
     let deadline = Instant::now() + MAX_RUNTIME;
     let mut captured = None;
     let status = loop {
-        if captured.is_none() && reader.is_finished() {
+        if captured.is_none() && reader.as_ref().is_some_and(|handle| handle.is_finished()) {
+            let handle = reader.take().expect("finished reader handle is present");
             captured = Some(
-                reader
+                handle
                     .join()
                     .map_err(|_| invalid("YARA output reader thread panicked"))?,
             );
@@ -69,12 +70,22 @@ pub fn run(
             )));
         }
         if let Some(status) = child.try_wait()? {
+            if captured.is_none() {
+                let handle = reader.take().expect("reader handle remains available");
+                captured = Some(
+                    handle
+                        .join()
+                        .map_err(|_| invalid("YARA output reader thread panicked"))?,
+                );
+            }
             break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = reader.join();
+            if let Some(handle) = reader.take() {
+                let _ = handle.join();
+            }
             return Err(invalid(format!(
                 "YARA scan exceeded the {} second runtime limit",
                 MAX_RUNTIME.as_secs()
@@ -83,13 +94,9 @@ pub fn run(
         thread::sleep(Duration::from_millis(20));
     };
 
-    let (read_result, output, too_large) = match captured {
-        Some(captured) => captured,
-        None => reader
-            .join()
-            .map_err(|_| invalid("YARA output reader thread panicked"))?,
-    };
-    read_result?;
+    let (read_result, output, too_large) =
+        captured.expect("scanner exit captures the bounded output");
+
     if too_large {
         return Err(invalid(format!(
             "YARA output exceeded the {} MiB output limit",
