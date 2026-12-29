@@ -1653,6 +1653,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let mut relocation_count = 0_u64;
     let mut relocation_preview = Vec::new();
     let mut needed = Vec::new();
+    let mut saw_dynamic_section = false;
     for section in &sections {
         if section.section_type == 2 || section.section_type == 11 {
             let symbol_width = if is_64 { 24_usize } else { 16_usize };
@@ -1771,6 +1772,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 note_errors.push(format!("relocation table at {} is outside file bounds", hex(section.offset)));
             }
         } else if section.section_type == 6 && (section.link as usize) < sections.len() {
+            saw_dynamic_section = true;
             let strings_section = &sections[section.link as usize];
             let strings = usize::try_from(strings_section.size)
                 .ok()
@@ -1821,6 +1823,64 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             }
         }
     }
+    if needed.is_empty() {
+        for (_, dynamic_offset, _, dynamic_size, _) in segments.iter().filter(|(kind, _, _, _, _)| *kind == 2).take(4) {
+            let entry_width = if is_64 { 16_usize } else { 8_usize };
+            let table_size = usize::try_from((*dynamic_size).min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            let Some(dynamic) = read_at(file, file_size, *dynamic_offset, table_size)? else {
+                continue;
+            };
+            let mut string_table_address = 0_u64;
+            let mut string_table_size = 0_u64;
+            let mut needed_offsets = Vec::new();
+            for at in (0..dynamic.len()).step_by(entry_width) {
+                if at + entry_width > dynamic.len() {
+                    break;
+                }
+                let tag = if is_64 {
+                    u64_at(&dynamic, at, little).unwrap_or(0)
+                } else {
+                    u64::from(u32_at(&dynamic, at, little).unwrap_or(0))
+                };
+                let value = if is_64 {
+                    u64_at(&dynamic, at + 8, little).unwrap_or(0)
+                } else {
+                    u64::from(u32_at(&dynamic, at + 4, little).unwrap_or(0))
+                };
+                match tag {
+                    0 => break,
+                    1 => needed_offsets.push(value),
+                    5 => string_table_address = value,
+                    10 => string_table_size = value,
+                    _ => {}
+                }
+            }
+            if string_table_address == 0 || string_table_size == 0 {
+                continue;
+            }
+            let Some(string_offset) = elf_virtual_to_file_offset(
+                &segments,
+                string_table_address,
+                string_table_size.min(MAX_TABLE_BYTES as u64),
+                file_size,
+            ) else {
+                continue;
+            };
+            let string_length = usize::try_from(string_table_size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            let Some(strings) = read_at(file, file_size, string_offset, string_length)? else {
+                continue;
+            };
+            for needed_offset in needed_offsets.into_iter().take(128) {
+                if needed_offset >= strings.len() as u64 {
+                    continue;
+                }
+                let tail = &strings[needed_offset as usize..];
+                let end = tail.iter().position(|byte| *byte == 0).unwrap_or(tail.len());
+                needed.push(String::from_utf8_lossy(&tail[..end]).into_owned());
+            }
+        }
+    }
+
     fields.push((
         "symbol tables",
         if symbol_tables.is_empty() {
@@ -1934,7 +1994,10 @@ fn elf_note_report<R: Read + Seek>(
         };
         let description = &bytes[description_start..description_end];
         if name == "GNU" && note_type == 3 {
-            lines.push(format!("GNU build ID: {}", bytes_to_hex(description)));
+            lines.push(format!(
+                "GNU build ID: {}",
+                bytes_to_hex(&description[..description.len().min(64)])
+            ));
         } else if name == "GNU" && note_type == 1 && description.len() >= 16 {
             let os = u32_at(description, 0, little).unwrap_or(0);
             let major = u32_at(description, 4, little).unwrap_or(0);
