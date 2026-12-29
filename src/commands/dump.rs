@@ -27,7 +27,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Err(invalid(format!(
             "minidump exceeds the {} MiB inspection limit",
             MAX_DUMP_BYTES / (1024 * 1024)
-        )));
+        )).into());
     }
     let bytes = fs::read(path)?;
     let summary = parse_minidump(&bytes)?;
@@ -151,17 +151,17 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
 
 fn parse_minidump(bytes: &[u8]) -> Result<DumpSummary, Box<dyn Error>> {
     if bytes.len() < 32 {
-        return Err(invalid("minidump header is truncated"));
+        return Err(invalid("minidump header is truncated").into());
     }
     if u32_at(bytes, 0)? != MINIDUMP_SIGNATURE {
-        return Err(invalid("input does not have the MDMP signature"));
+        return Err(invalid("input does not have the MDMP signature").into());
     }
     let stream_count = u32_at(bytes, 8)? as usize;
     let directory_rva = u32_at(bytes, 12)? as usize;
     if stream_count > MAX_STREAMS {
         return Err(invalid(format!(
             "minidump stream count exceeds limit {MAX_STREAMS}"
-        )));
+        )).into());
     }
     let directory_size = stream_count
         .checked_mul(12)
@@ -198,7 +198,7 @@ fn parse_system_info(
     if size < 32 {
         return Err(invalid(
             "minidump system-info stream is shorter than 32 bytes",
-        ));
+        ).into());
     }
     let stream = range(bytes, rva, size, "system-info stream")?;
     summary.architecture = Some(match u16_at(stream, 0)? {
@@ -228,13 +228,13 @@ fn parse_thread_list(
 ) -> Result<(), Box<dyn Error>> {
     let stream = range(bytes, rva, size, "thread-list stream")?;
     if stream.len() < 4 {
-        return Err(invalid("minidump thread-list stream is truncated"));
+        return Err(invalid("minidump thread-list stream is truncated").into());
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump thread count exceeds limit {MAX_ITEMS}"
-        )));
+        )).into());
     }
     let required = 4_usize
         .checked_add(
@@ -244,7 +244,7 @@ fn parse_thread_list(
         )
         .ok_or_else(|| invalid("thread-list range overflows"))?;
     if required > stream.len() {
-        return Err(invalid("minidump thread records exceed stream bounds"));
+        return Err(invalid("minidump thread records exceed stream bounds").into());
     }
     for index in 0..count {
         let record = 4 + index * 48;
@@ -282,13 +282,13 @@ fn parse_module_list(
 ) -> Result<(), Box<dyn Error>> {
     let stream = range(bytes, rva, size, "module-list stream")?;
     if stream.len() < 4 {
-        return Err(invalid("minidump module-list stream is truncated"));
+        return Err(invalid("minidump module-list stream is truncated").into());
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump module count exceeds limit {MAX_ITEMS}"
-        )));
+        )).into());
     }
     let required = 4_usize
         .checked_add(
@@ -298,7 +298,7 @@ fn parse_module_list(
         )
         .ok_or_else(|| invalid("module-list range overflows"))?;
     if required > stream.len() {
-        return Err(invalid("minidump module records exceed stream bounds"));
+        return Err(invalid("minidump module records exceed stream bounds").into());
     }
     for index in 0..count {
         let record = 4 + index * 108;
@@ -324,13 +324,13 @@ fn parse_memory_list(
 ) -> Result<(), Box<dyn Error>> {
     let stream = range(bytes, rva, size, "memory-list stream")?;
     if stream.len() < 4 {
-        return Err(invalid("minidump memory-list stream is truncated"));
+        return Err(invalid("minidump memory-list stream is truncated").into());
     }
     let count = u32_at(stream, 0)? as usize;
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump memory range count exceeds limit {MAX_ITEMS}"
-        )));
+        )).into());
     }
     let required = 4_usize
         .checked_add(
@@ -340,7 +340,7 @@ fn parse_memory_list(
         )
         .ok_or_else(|| invalid("memory-list range overflows"))?;
     if required > stream.len() {
-        return Err(invalid("minidump memory descriptors exceed stream bounds"));
+        return Err(invalid("minidump memory descriptors exceed stream bounds").into());
     }
     for index in 0..count {
         let record = 4 + index * 16;
@@ -362,7 +362,7 @@ fn parse_memory64_list(
 ) -> Result<(), Box<dyn Error>> {
     let stream = range(bytes, rva, size, "memory64-list stream")?;
     if stream.len() < 16 {
-        return Err(invalid("minidump memory64-list stream is truncated"));
+        return Err(invalid("minidump memory64-list stream is truncated").into());
     }
     let count = u64_at(stream, 0)?;
     let base_rva = u64_at(stream, 8)?;
@@ -371,7 +371,7 @@ fn parse_memory64_list(
     if count > MAX_ITEMS {
         return Err(invalid(format!(
             "minidump memory64 range count exceeds limit {MAX_ITEMS}"
-        )));
+        )).into());
     }
     let required = 16_usize
         .checked_add(
@@ -383,7 +383,7 @@ fn parse_memory64_list(
     if required > stream.len() {
         return Err(invalid(
             "minidump memory64 descriptors exceed stream bounds",
-        ));
+        ).into());
     }
     let mut payload_size = 0_u64;
     for index in 0..count {
@@ -431,7 +431,7 @@ fn minidump_string(bytes: &[u8], rva: usize) -> Result<String, Box<dyn Error>> {
     if byte_length > MAX_NAME_BYTES || byte_length % 2 != 0 {
         return Err(invalid(
             "minidump UTF-16 string length is invalid or exceeds limit",
-        ));
+        ).into());
     }
     let start = rva
         .checked_add(4)
