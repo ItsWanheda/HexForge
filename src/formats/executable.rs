@@ -1,10 +1,12 @@
+use super::model::{AddressMap, AddressMapping, FileOffset, RelativeVirtualAddress, ResourceLimits};
 use super::StructureReport;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 
-const MAX_TABLE_ENTRIES: usize = 4096;
-const MAX_STRING_BYTES: usize = 4096;
-const MAX_TABLE_BYTES: usize = 16 * 1024 * 1024;
+const LIMITS: ResourceLimits = ResourceLimits { max_table_entries: 4096, max_table_bytes: 16 * 1024 * 1024, max_string_bytes: 4096, max_macho_architectures: 128 };
+const MAX_TABLE_ENTRIES: usize = LIMITS.max_table_entries;
+const MAX_STRING_BYTES: usize = LIMITS.max_string_bytes;
+const MAX_TABLE_BYTES: usize = LIMITS.max_table_bytes;
 
 #[derive(Clone, Debug)]
 struct PeSection {
@@ -241,23 +243,20 @@ fn inspect_pe(file: &mut File, file_size: u64) -> io::Result<StructureReport> {
     }
     fields.push(("data directories", if directories.is_empty() { "none advertised".to_string() } else { directories.join("\n") }));
 
+    let address_map = AddressMap::new(
+        u64::from(size_headers),
+        file_size,
+        sections.iter().map(|section| AddressMapping {
+            virtual_start: u64::from(section.virtual_address),
+            memory_size: u64::from(section.virtual_size.max(section.raw_size)),
+            file_start: FileOffset(u64::from(section.raw_offset)),
+            file_size: u64::from(section.raw_size),
+        }).collect(),
+    );
     let map_rva = |rva: u32, length: usize| -> Option<u64> {
-        let end = u64::from(rva).checked_add(length as u64)?;
-        if rva < size_headers && end <= u64::from(size_headers) && end <= file_size {
-            return Some(u64::from(rva));
-        }
-        for section in &sections {
-            let start = u64::from(section.virtual_address);
-            let raw_end = start.checked_add(u64::from(section.raw_size))?;
-            if u64::from(rva) >= start && end <= raw_end {
-                let delta = u64::from(rva) - start;
-                let offset = u64::from(section.raw_offset).checked_add(delta)?;
-                if offset.checked_add(length as u64)? <= file_size {
-                    return Some(offset);
-                }
-            }
-        }
-        None
+        address_map
+            .rva_to_file_offset(RelativeVirtualAddress(u64::from(rva)), length as u64)
+            .map(|offset| offset.0)
     };
 
     let mut import_lines = Vec::new();
