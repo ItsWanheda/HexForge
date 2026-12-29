@@ -41,7 +41,8 @@ pub fn run(
     if !(1..=MAX_RUNTIME_SECONDS).contains(&timeout_seconds) {
         return Err(invalid(format!(
             "emulator timeout must be between 1 and {MAX_RUNTIME_SECONDS} seconds"
-        )).into());
+        ))
+        .into());
     }
     let file = canonical_file(file, "ELF executable")?;
     let target = detect_elf_target(&file)?;
@@ -88,11 +89,38 @@ pub fn run(
         } else {
             println!("HexForge - QEMU User-Mode Plan");
             println!("ELF: {}", file.display());
-            println!("Class: {}", if target.class == 1 { "ELF32" } else { "ELF64" });
-            println!("Endianness: {}", if target.endian == 1 { "little" } else { "big" });
-            println!("Emulator: {qemu_name} ({})", if qemu_available { "available" } else { "not installed" });
-            println!("Bubblewrap: {}", if bwrap_available { "available" } else { "not installed" });
-            println!("prlimit: {}", if prlimit_available { "available" } else { "not installed" });
+            println!(
+                "Class: {}",
+                if target.class == 1 { "ELF32" } else { "ELF64" }
+            );
+            println!(
+                "Endianness: {}",
+                if target.endian == 1 { "little" } else { "big" }
+            );
+            println!(
+                "Emulator: {qemu_name} ({})",
+                if qemu_available {
+                    "available"
+                } else {
+                    "not installed"
+                }
+            );
+            println!(
+                "Bubblewrap: {}",
+                if bwrap_available {
+                    "available"
+                } else {
+                    "not installed"
+                }
+            );
+            println!(
+                "prlimit: {}",
+                if prlimit_available {
+                    "available"
+                } else {
+                    "not installed"
+                }
+            );
             println!("Guest sysroot: {sysroot_label}");
             println!("QEMU arguments: {}", display_args(&plan));
             println!("Execution: not requested. No target code was run.");
@@ -113,16 +141,21 @@ pub fn run(
     #[cfg(target_os = "linux")]
     {
         let sysroot = sysroot.ok_or_else(|| {
-            invalid("--sysroot is required with --execute; choose a guest root filesystem explicitly")
+            invalid(
+                "--sysroot is required with --execute; choose a guest root filesystem explicitly",
+            )
         })?;
         let sysroot = canonical_directory(sysroot, "guest sysroot")?;
-        let qemu = find_program(qemu_name).ok_or_else(|| invalid(format!(
-            "QEMU user-mode emulator '{qemu_name}' is not installed"
-        )))?;
+        let qemu = find_program(qemu_name).ok_or_else(|| {
+            invalid(format!(
+                "QEMU user-mode emulator '{qemu_name}' is not installed"
+            ))
+        })?;
         let bwrap = find_program("bwrap")
             .ok_or_else(|| invalid("bubblewrap ('bwrap') is required for sandboxed execution"))?;
-        let prlimit = find_program("prlimit")
-            .ok_or_else(|| invalid("prlimit is required to cap guest CPU, memory, and file size"))?;
+        let prlimit = find_program("prlimit").ok_or_else(|| {
+            invalid("prlimit is required to cap guest CPU, memory, and file size")
+        })?;
 
         if !qemu.starts_with("/usr/") || !prlimit.starts_with("/usr/") {
             return Err(invalid(
@@ -153,14 +186,26 @@ pub fn run(
                     ("stderr", JsonValue::string(stderr)),
                     ("execution_requested", JsonValue::Bool(true)),
                     ("sandbox", sandbox_policy()),
-                    ("limits", JsonValue::object([
-                        ("wall_clock_seconds", JsonValue::U64(timeout_seconds)),
-                        ("cpu_seconds", JsonValue::U64(10)),
-                        ("address_space_bytes", JsonValue::U64(MAX_GUEST_MEMORY_BYTES)),
-                        ("file_size_bytes", JsonValue::U64(MAX_GUEST_FILE_BYTES)),
-                        ("temporary_filesystem_bytes", JsonValue::U64(GUEST_TMPFS_BYTES)),
-                        ("output_bytes_per_stream", JsonValue::U64(MAX_OUTPUT_BYTES as u64)),
-                    ])),
+                    (
+                        "limits",
+                        JsonValue::object([
+                            ("wall_clock_seconds", JsonValue::U64(timeout_seconds)),
+                            ("cpu_seconds", JsonValue::U64(10)),
+                            (
+                                "address_space_bytes",
+                                JsonValue::U64(MAX_GUEST_MEMORY_BYTES)
+                            ),
+                            ("file_size_bytes", JsonValue::U64(MAX_GUEST_FILE_BYTES)),
+                            (
+                                "temporary_filesystem_bytes",
+                                JsonValue::U64(GUEST_TMPFS_BYTES)
+                            ),
+                            (
+                                "output_bytes_per_stream",
+                                JsonValue::U64(MAX_OUTPUT_BYTES as u64)
+                            ),
+                        ])
+                    ),
                 ])
                 .to_json()
             );
@@ -196,7 +241,10 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
     }
     let file_type = read_u16(&bytes, 16, endian)?;
     if !matches!(file_type, 2 | 3) {
-        return Err(invalid("QEMU user-mode requires an ELF executable or PIE/shared-object image").into());
+        return Err(invalid(
+            "QEMU user-mode requires an ELF executable or PIE/shared-object image",
+        )
+        .into());
     }
     let machine = read_u16(&bytes, 18, endian)?;
     let emulator = match (machine, class, endian) {
@@ -217,11 +265,18 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
             "no QEMU user-mode mapping for ELF machine {machine}, class {class}, byte order {endian}"
         )).into()),
     };
-    Ok(ElfTarget { class, endian, machine, emulator })
+    Ok(ElfTarget {
+        class,
+        endian,
+        machine,
+        emulator,
+    })
 }
 
 fn read_u16(bytes: &[u8], offset: usize, endian: u8) -> Result<u16, Box<dyn Error>> {
-    let value = bytes.get(offset..offset + 2).ok_or_else(|| invalid("truncated ELF header field"))?;
+    let value = bytes
+        .get(offset..offset + 2)
+        .ok_or_else(|| invalid("truncated ELF header field"))?;
     Ok(if endian == 1 {
         u16::from_le_bytes([value[0], value[1]])
     } else {
@@ -240,11 +295,23 @@ fn build_qemu_args(sysroot: &str, sample: &str) -> Vec<OsString> {
 
 fn sandbox_policy() -> JsonValue {
     JsonValue::object([
-        ("network_namespace", JsonValue::string("unshared / disabled")),
-        ("host_tool_mounts", JsonValue::string("read-only /usr, /lib, /lib64")),
-        ("guest_sysroot", JsonValue::string("read-only bind at /sysroot")),
+        (
+            "network_namespace",
+            JsonValue::string("unshared / disabled"),
+        ),
+        (
+            "host_tool_mounts",
+            JsonValue::string("read-only /usr, /lib, /lib64"),
+        ),
+        (
+            "guest_sysroot",
+            JsonValue::string("read-only bind at /sysroot"),
+        ),
         ("sample", JsonValue::string("read-only bind at /sample")),
-        ("temporary_directory", JsonValue::string("16 MiB tmpfs at /tmp")),
+        (
+            "temporary_directory",
+            JsonValue::string("16 MiB tmpfs at /tmp"),
+        ),
         ("shell", JsonValue::Bool(false)),
         ("automatic_execution", JsonValue::Bool(false)),
     ])
@@ -267,7 +334,10 @@ fn find_program(name: &str) -> Option<PathBuf> {
 
 fn canonical_file(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
     let canonical = path.canonicalize().map_err(|error| {
-        io::Error::new(error.kind(), format!("cannot access {label} '{}': {error}", path.display()))
+        io::Error::new(
+            error.kind(),
+            format!("cannot access {label} '{}': {error}", path.display()),
+        )
     })?;
     if !canonical.is_file() {
         return Err(invalid(format!("{label} must be a regular file")).into());
@@ -277,7 +347,10 @@ fn canonical_file(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
 
 fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
     let canonical = path.canonicalize().map_err(|error| {
-        io::Error::new(error.kind(), format!("cannot access {label} '{}': {error}", path.display()))
+        io::Error::new(
+            error.kind(),
+            format!("cannot access {label} '{}': {error}", path.display()),
+        )
     })?;
     if !canonical.is_dir() {
         return Err(invalid(format!("{label} must be a directory")).into());
@@ -294,20 +367,37 @@ fn build_sandbox_args(
     timeout_seconds: u64,
 ) -> Result<Vec<OsString>, Box<dyn Error>> {
     let mut args = Vec::new();
-    push_args(&mut args, [
-        "--unshare-all", "--die-with-parent", "--new-session",
-        "--ro-bind", "/usr", "/usr",
-    ]);
+    push_args(
+        &mut args,
+        [
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+        ],
+    );
     for directory in ["/lib", "/lib64"] {
         if Path::new(directory).exists() {
             push_args(&mut args, ["--ro-bind", directory, directory]);
         }
     }
-    push_args(&mut args, [
-        "--dev", "/dev", "--proc", "/proc",
-        "--size", &GUEST_TMPFS_BYTES.to_string(), "--tmpfs", "/tmp",
-        "--dir", "/etc",
-    ]);
+    push_args(
+        &mut args,
+        [
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--size",
+            &GUEST_TMPFS_BYTES.to_string(),
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/etc",
+        ],
+    );
     for config in ["/etc/ld.so.cache", "/etc/ld.so.conf"] {
         if Path::new(config).is_file() {
             push_args(&mut args, ["--ro-bind", config, config]);
@@ -321,14 +411,26 @@ fn build_sandbox_args(
         file.as_os_str().to_os_string(),
         OsString::from("/sample"),
     ]);
-    push_args(&mut args, [
-        "--chdir", "/tmp",
-        "--setenv", "HOME", "/tmp",
-        "--setenv", "TMPDIR", "/tmp",
-        "--setenv", "PATH", "/usr/bin:/bin",
-        "--setenv", "LC_ALL", "C",
-        "--",
-    ]);
+    push_args(
+        &mut args,
+        [
+            "--chdir",
+            "/tmp",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "TMPDIR",
+            "/tmp",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "LC_ALL",
+            "C",
+            "--",
+        ],
+    );
     args.extend([
         prlimit.as_os_str().to_os_string(),
         OsString::from(format!("--cpu={}", timeout_seconds.min(10))),
@@ -376,8 +478,14 @@ fn run_bounded(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let stdout = child.stdout.take().ok_or_else(|| invalid("sandbox stdout pipe unavailable"))?;
-    let stderr = child.stderr.take().ok_or_else(|| invalid("sandbox stderr pipe unavailable"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| invalid("sandbox stdout pipe unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| invalid("sandbox stderr pipe unavailable"))?;
     let mut stdout_reader = Some(spawn_reader(stdout));
     let mut stderr_reader = Some(spawn_reader(stderr));
     let deadline = Instant::now() + timeout;
@@ -386,18 +494,26 @@ fn run_bounded(
     let status = loop {
         collect_finished(&mut stdout_reader, &mut stdout_result)?;
         collect_finished(&mut stderr_reader, &mut stderr_result)?;
-        if stdout_result.as_ref().is_some_and(|(_, _, too_large)| *too_large)
-            || stderr_result.as_ref().is_some_and(|(_, _, too_large)| *too_large)
+        if stdout_result
+            .as_ref()
+            .is_some_and(|(_, _, too_large)| *too_large)
+            || stderr_result
+                .as_ref()
+                .is_some_and(|(_, _, too_large)| *too_large)
         {
             terminate(&mut child);
             return Err(invalid("sandbox output exceeded 1 MiB per stream").into());
         }
         if let Some(status) = child.try_wait()? {
             if stdout_result.is_none() {
-                stdout_result = Some(join_reader(stdout_reader.take().expect("stdout reader present"))?);
+                stdout_result = Some(join_reader(
+                    stdout_reader.take().expect("stdout reader present"),
+                )?);
             }
             if stderr_result.is_none() {
-                stderr_result = Some(join_reader(stderr_reader.take().expect("stderr reader present"))?);
+                stderr_result = Some(join_reader(
+                    stderr_reader.take().expect("stderr reader present"),
+                )?);
             }
             break status;
         }
@@ -444,14 +560,18 @@ fn collect_finished(
     result: &mut Option<ReadResult>,
 ) -> Result<(), Box<dyn Error>> {
     if result.is_none() && reader.as_ref().is_some_and(|handle| handle.is_finished()) {
-        *result = Some(join_reader(reader.take().expect("finished reader handle is present"))?);
+        *result = Some(join_reader(
+            reader.take().expect("finished reader handle is present"),
+        )?);
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 fn join_reader(reader: ReaderHandle) -> Result<ReadResult, Box<dyn Error>> {
-    reader.join().map_err(|_| invalid("sandbox output reader panicked").into())
+    reader
+        .join()
+        .map_err(|_| invalid("sandbox output reader panicked").into())
 }
 
 #[cfg(target_os = "linux")]
@@ -482,10 +602,8 @@ mod tests {
 
     fn elf_fixture(class: u8, endian: u8, machine: u16) -> PathBuf {
         let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hexforge-emulate-{}-{id}.elf",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("hexforge-emulate-{}-{id}.elf", std::process::id()));
         let mut bytes = vec![0_u8; 64];
         bytes[..4].copy_from_slice(b"\x7FELF");
         bytes[4] = class;
@@ -538,8 +656,14 @@ mod tests {
     #[test]
     fn builds_separate_qemu_arguments_for_paths_with_spaces() {
         let args = build_qemu_args("/opt/guest sysroot", "/tmp/sample file");
-        let args = args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>();
-        assert_eq!(args, vec!["-L", "/opt/guest sysroot", "-strace", "/tmp/sample file"]);
+        let args = args
+            .iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            args,
+            vec!["-L", "/opt/guest sysroot", "-strace", "/tmp/sample file"]
+        );
     }
 
     #[test]

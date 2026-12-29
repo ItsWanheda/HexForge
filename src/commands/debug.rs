@@ -28,7 +28,8 @@ pub fn run(
     if !(1..=MAX_TIMEOUT_SECONDS).contains(&timeout_seconds) {
         return Err(invalid(format!(
             "debugger timeout must be between 1 and {MAX_TIMEOUT_SECONDS} seconds"
-        )).into());
+        ))
+        .into());
     }
     if let Some(path) = engine_path {
         validate_input(path, "debugger executable")?;
@@ -88,12 +89,16 @@ pub fn run(
         if let Some(status) = child.try_wait()? {
             if stdout_result.is_none() {
                 stdout_result = Some(join_reader(
-                    stdout_reader.take().expect("stdout reader remains available"),
+                    stdout_reader
+                        .take()
+                        .expect("stdout reader remains available"),
                 )?);
             }
             if stderr_result.is_none() {
                 stderr_result = Some(join_reader(
-                    stderr_reader.take().expect("stderr reader remains available"),
+                    stderr_reader
+                        .take()
+                        .expect("stderr reader remains available"),
                 )?);
             }
             break status;
@@ -307,7 +312,10 @@ mod tests {
             Path::new("program with spaces"),
             Path::new("core dump"),
         );
-        let args = args.iter().map(|value| value.to_string_lossy()).collect::<Vec<_>>();
+        let args = args
+            .iter()
+            .map(|value| value.to_string_lossy())
+            .collect::<Vec<_>>();
         assert!(args.contains(&"--batch".into()));
         assert!(args.contains(&"--nx".into()));
         assert!(args.contains(&"program with spaces".into()));
@@ -323,10 +331,15 @@ mod tests {
             Path::new("program"),
             Path::new("core.dmp"),
         );
-        let args = args.iter().map(|value| value.to_string_lossy()).collect::<Vec<_>>();
+        let args = args
+            .iter()
+            .map(|value| value.to_string_lossy())
+            .collect::<Vec<_>>();
         assert!(args.contains(&"--no-lldbinit".into()));
         assert!(args.contains(&"--core".into()));
         assert!(args.contains(&"thread backtrace all".into()));
-        assert!(!args.iter().any(|value| value == "run" || value == "process launch"));
+        assert!(!args
+            .iter()
+            .any(|value| value == "run" || value == "process launch"));
     }
 }

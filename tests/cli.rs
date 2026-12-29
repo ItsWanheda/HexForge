@@ -388,7 +388,10 @@ fn emulator_defaults_to_a_qemu_plan_without_executing_the_sample() {
     assert_eq!(report["command"], "emulate");
     assert_eq!(report["qemu"], "qemu-x86_64");
     assert_eq!(report["execution_requested"], false);
-    assert_eq!(report["sandbox_policy"]["network_namespace"], "unshared / disabled");
+    assert_eq!(
+        report["sandbox_policy"]["network_namespace"],
+        "unshared / disabled"
+    );
     fs::remove_file(input).unwrap();
 }
 
