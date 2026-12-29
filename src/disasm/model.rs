@@ -694,3 +694,42 @@ fn escape_dot(value: &str) -> String {
         .replace('"', "\\\"")
         .replace('\n', "\\n")
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::{DisasmArchitecture, Function};
+
+    fn function(source: &str) -> Function {
+        Function {
+            address: 0x1000,
+            name: "test_function".to_string(),
+            source: source.to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            declared_size: None,
+            blocks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn labels_function_discovery_confidence_by_evidence_source() {
+        for source in ["entry-point", "symbol", "symbol-call", "user-entry"] {
+            assert_eq!(function(source).discovery_confidence(), "high");
+        }
+        for source in ["direct-call", "indirect-register-call"] {
+            assert_eq!(function(source).discovery_confidence(), "medium");
+        }
+        assert_eq!(
+            function("prologue-heuristic").discovery_confidence(),
+            "low"
+        );
+        assert_eq!(function("unclassified").discovery_confidence(), "unknown");
+    }
+
+    #[test]
+    fn json_report_exposes_low_confidence_for_heuristic_functions() {
+        let json = function("prologue-heuristic").json().to_json();
+        assert!(json.contains("\\"confidence\\":\\"low\\""));
+        assert!(json.contains("\\"discovery\\":\\"prologue-heuristic\\""));
+    }
+}

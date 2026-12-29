@@ -307,6 +307,10 @@ fn discover_prologue_seeds(
                         valid_sequence = false;
                         break;
                     };
+                    if decoded.instruction.flow != FlowKind::Normal {
+                        valid_sequence = false;
+                        break;
+                    }
                     let Some(next_address) = decoded.instruction.next_address() else {
                         valid_sequence = false;
                         break;

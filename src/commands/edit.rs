@@ -399,7 +399,7 @@ mod tests {
     fn applies_unaligned_bit_edits_and_preserves_surrounding_bits() {
         assert_eq!(
             apply_bit_sequence(&[0b1010_1010, 0b0101_0101], 3, "11100"),
-            vec![0b1011_1000, 0b0101_0101]
+            vec![0b1011_1100, 0b0101_0101]
         );
     }
 
