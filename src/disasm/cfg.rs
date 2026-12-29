@@ -434,8 +434,14 @@ fn resolve_indirect_register_target(
 }
 
 fn is_numeric_operand_token(value: &str) -> bool {
-    let value = value.strip_prefix('-').or_else(|| value.strip_prefix('+')).unwrap_or(value);
-    if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+    let value = value
+        .strip_prefix('-')
+        .or_else(|| value.strip_prefix('+'))
+        .unwrap_or(value);
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
         !hex.is_empty() && hex.chars().all(|character| character.is_ascii_hexdigit())
     } else {
         !value.is_empty() && value.chars().all(|character| character.is_ascii_digit())
@@ -445,7 +451,8 @@ fn is_numeric_operand_token(value: &str) -> bool {
 fn normalize_register_operand(value: &str) -> Option<String> {
     let token = value.trim().trim_start_matches('*').trim_start_matches('%');
     let token = token.strip_prefix(char::from(36)).unwrap_or(token);
-    let token = token.trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')' | '{' | '}'));
+    let token = token
+        .trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')' | '{' | '}'));
     if token.is_empty()
         || token.chars().any(char::is_whitespace)
         || is_numeric_operand_token(token)
@@ -463,13 +470,12 @@ fn update_register_constants(
     architecture: DisasmArchitecture,
     constants: &mut HashMap<String, u64>,
 ) {
+    let previous_constants = constants.clone();
     for register in &instruction.registers_written {
         if let Some(register) = normalize_register_operand(register) {
             constants.remove(&register);
         }
     }
-
-    let previous_constants = constants.clone();
     let operands = instruction
         .operands
         .split(',')
@@ -493,60 +499,51 @@ fn update_register_constants(
         .and_then(|value| parse_signed_immediate_cfg(value));
 
     let value = match architecture {
-        DisasmArchitecture::X86_16
-        | DisasmArchitecture::X86_32
-        | DisasmArchitecture::X86_64 => match mnemonic.as_str() {
-            "mov" | "movabs" => {
-                immediate.and_then(|number| u64::try_from(number).ok()).or_else(|| {
-                    source_constant
-                })
+        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64 => {
+            match mnemonic.as_str() {
+                "mov" | "movabs" => immediate
+                    .and_then(|number| u64::try_from(number).ok())
+                    .or(source_constant),
+                _ => None,
             }
-            _ => None,
         },
         DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => match mnemonic.as_str() {
             "lui" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
             "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
-            "addiu" | "addi" => source_register
-                .and_then(|source| constants.get(&source).copied())
+            "addiu" | "addi" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| add_signed_cfg(base, number)),
-            "move" | "addu" => source_register.and_then(|source| constants.get(&source).copied()),
+            "move" | "addu" => source_constant,
             _ => None,
         },
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => match mnemonic.as_str() {
             "lis" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
             "addis" => {
-                let base = source_constant
-                    .or_else(|| {
-                        source_register
-                            .as_deref()
-                            .filter(|source| matches!(*source, "r0" | "0"))
-                            .map(|_| 0)
-                    });
-                base.zip(immediate).and_then(|(base, number)| {
-                    add_signed_cfg(base, number.saturating_mul(1 << 16))
-                })
+                let base = source_constant.or_else(|| {
+                    source_register
+                        .as_deref()
+                        .filter(|source| matches!(*source, "r0" | "0"))
+                        .map(|_| 0)
+                });
+                base.zip(immediate)
+                    .and_then(|(base, number)| add_signed_cfg(base, number.saturating_mul(1 << 16)))
             }
             "addi" => {
-                let base = source_register
-                    .as_ref()
-                    .and_then(|source| constants.get(source).copied())
-                    .or_else(|| {
-                        source_register
-                            .as_deref()
-                            .filter(|source| matches!(*source, "r0" | "0"))
-                            .map(|_| 0)
-                    });
+                let base = source_constant.or_else(|| {
+                    source_register
+                        .as_deref()
+                        .filter(|source| matches!(*source, "r0" | "0"))
+                        .map(|_| 0)
+                });
                 base.zip(immediate)
                     .and_then(|(base, number)| add_signed_cfg(base, number))
             }
-            "ori" => source_register
-                .and_then(|source| constants.get(&source).copied())
+            "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
-            "mr" | "or" => source_register.and_then(|source| constants.get(&source).copied()),
+            "mr" | "or" => source_constant,
             "mtctr" => {
                 let source = normalize_register_operand(instruction.operands.trim());
                 let value = source.and_then(|source| previous_constants.get(&source).copied());
@@ -562,11 +559,10 @@ fn update_register_constants(
             "auipc" => immediate.and_then(|number| {
                 add_signed_cfg(instruction.address, number.saturating_mul(1 << 12))
             }),
-            "addi" => source_register
-                .and_then(|source| constants.get(&source).copied())
+            "addi" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| add_signed_cfg(base, number)),
-            "mv" => source_register.and_then(|source| constants.get(&source).copied()),
+            "mv" => source_constant,
             _ => None,
         },
         _ => None,

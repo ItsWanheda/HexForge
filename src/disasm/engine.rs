@@ -743,10 +743,7 @@ mod tests {
         assert_eq!(decoded.data_references, vec![0x100]);
 
         let based_lw = [0x00, 0x01, 0x02, 0x8D]; // lw v0, 0x100(t0)
-        let decoded = decoder
-            .decode_one(&based_lw, 0, 0x1000)
-            .unwrap()
-            .unwrap();
+        let decoded = decoder.decode_one(&based_lw, 0, 0x1000).unwrap().unwrap();
         assert!(decoded.data_references.is_empty());
     }
 
@@ -761,10 +758,7 @@ mod tests {
         assert_eq!(decoded.data_references, vec![0x100]);
 
         let based_lwz = [0x80, 0x64, 0x01, 0x00]; // lwz r3, 0x100(r4)
-        let decoded = decoder
-            .decode_one(&based_lwz, 0, 0x1000)
-            .unwrap()
-            .unwrap();
+        let decoded = decoder.decode_one(&based_lwz, 0, 0x1000).unwrap().unwrap();
         assert!(decoded.data_references.is_empty());
     }
 
