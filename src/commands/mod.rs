@@ -128,6 +128,8 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             max_blocks,
             max_instructions,
             dot,
+            asm,
+            call_graph_dot,
         } => disasm::run(
             &file,
             arch,
@@ -142,6 +144,8 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             max_instructions,
             json,
             dot,
+            asm,
+            call_graph_dot,
         ),
     }
 }
