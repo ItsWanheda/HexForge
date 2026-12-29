@@ -1,4 +1,4 @@
-use crate::formats::model::Endianness;
+pub use crate::formats::model::Endianness;
 use crate::output::JsonValue;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
