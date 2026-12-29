@@ -203,7 +203,11 @@ fn classify_flow(mnemonic: &str, groups: &[String]) -> FlowKind {
 
 fn parse_direct_target(operands: &str) -> Option<u64> {
     // Memory-indirect operands must never be mistaken for their displacement.
-    if operands.contains(['[', ']', '(', ')', '*']) || operands.to_ascii_lowercase().contains("ptr") {
+    if operands
+        .chars()
+        .any(|character| matches!(character, '[' | ']' | '(' | ')' | '*'))
+        || operands.to_ascii_lowercase().contains("ptr")
+    {
         return None;
     }
     for token in operands
