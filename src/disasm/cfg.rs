@@ -506,7 +506,7 @@ fn update_register_constants(
                     .or(source_constant),
                 _ => None,
             }
-        },
+        }
         DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => match mnemonic.as_str() {
             "lui" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
             "ori" => source_constant

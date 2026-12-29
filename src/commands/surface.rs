@@ -194,9 +194,17 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     }
     println!(
         "Recognized formats: {}",
-        analysis.formats.iter().copied().collect::<Vec<_>>().join(", ")
+        analysis
+            .formats
+            .iter()
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ")
     );
-    println!("Imported symbols inspected: {}", analysis.imported_symbols.len());
+    println!(
+        "Imported symbols inspected: {}",
+        analysis.imported_symbols.len()
+    );
     println!(
         "Permission metadata available: {}",
         analysis.permission_regions_available
@@ -221,7 +229,10 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
 fn analyze_reports(reports: &[StructureReport]) -> SurfaceAnalysis {
     let mut analysis = SurfaceAnalysis::default();
     for report in reports {
-        if matches!(report.format, "PE" | "ELF" | "Mach-O 32-bit" | "Mach-O 64-bit") {
+        if matches!(
+            report.format,
+            "PE" | "ELF" | "Mach-O 32-bit" | "Mach-O 64-bit"
+        ) {
             analysis.formats.insert(report.format);
         }
         for (field, value) in &report.fields {
@@ -255,9 +266,9 @@ fn analyze_reports(reports: &[StructureReport]) -> SurfaceAnalysis {
 
 fn imported_symbols(value: &str) -> BTreeSet<String> {
     let mut symbols = BTreeSet::new();
-    for token in value.split(|character: char| {
-        !character.is_ascii_alphanumeric() && character != '_'
-    }) {
+    for token in
+        value.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+    {
         let normalized = normalize_symbol(token);
         if normalized.len() > 2
             && normalized
@@ -284,7 +295,12 @@ fn normalize_symbol(symbol: &str) -> String {
 fn collect_writable_executable_regions(report: &StructureReport, analysis: &mut SurfaceAnalysis) {
     let format = report.format;
     let (field_name, write_mask, execute_mask, permission_name) = match format {
-        "PE" => ("sections", 0x8000_0000, 0x2000_0000, "section characteristics"),
+        "PE" => (
+            "sections",
+            0x8000_0000,
+            0x2000_0000,
+            "section characteristics",
+        ),
         "ELF" => ("segments", 0x2, 0x1, "program-header flags"),
         "Mach-O 32-bit" | "Mach-O 64-bit" => (
             "segments and sections",
@@ -312,11 +328,7 @@ fn collect_writable_executable_regions(report: &StructureReport, analysis: &mut 
                 .findings
                 .entry("writable-executable-memory")
                 .or_default()
-                .insert(format!(
-                    "{} {permission_name}: {}",
-                    format,
-                    line.trim()
-                ));
+                .insert(format!("{} {permission_name}: {}", format, line.trim()));
         }
     }
 }
@@ -330,7 +342,9 @@ fn parse_hex_marker(value: &str, marker: &str) -> Option<u64> {
             character.is_ascii_hexdigit() || matches!(*character, 'x' | 'X')
         })
         .collect::<String>();
-    let digits = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X"))?;
+    let digits = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))?;
     u64::from_str_radix(digits, 16).ok()
 }
 
@@ -358,7 +372,9 @@ mod tests {
         };
         let analysis = analyze_reports(&[report]);
         assert_eq!(analysis.imported_symbols.len(), 3);
-        assert!(analysis.findings.contains_key("process-memory-manipulation"));
+        assert!(analysis
+            .findings
+            .contains_key("process-memory-manipulation"));
         assert!(analysis.findings.contains_key("filesystem-modification"));
         assert!(analysis.findings.contains_key("writable-executable-memory"));
     }

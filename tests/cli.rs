@@ -448,7 +448,6 @@ fn edit_expected_bytes_guard_and_dry_run_never_write_files() {
     fs::remove_file(input).unwrap();
 }
 
-
 #[test]
 fn spoof_alias_uses_the_same_guarded_copy_only_edit_contract() {
     let input = fixture(&[0x41, 0x42, 0x43]);
