@@ -685,7 +685,7 @@ impl AnalysisReport {
             for block in &function.blocks {
                 for successor in &block.successors {
                     output.push_str(&format!(
-                        "  n{:X} -> n{:X} [label=\"{}\";\n",
+                        "  n{:X} -> n{:X} [label=\"{}\"];\n",
                         block.start,
                         successor,
                         block.edge_kind(*successor)
