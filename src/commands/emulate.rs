@@ -130,10 +130,10 @@ pub fn run(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (file, sysroot, qemu_name, timeout_seconds, json);
-        return Err(invalid(
+        Err(invalid(
             "sandboxed QEMU execution is currently available only on Linux with bubblewrap and prlimit; use the default plan mode on this platform",
         )
-        .into());
+        .into())
     }
 
     #[cfg(target_os = "linux")]
