@@ -1143,12 +1143,9 @@ fn build_function(
                         .annotations
                         .push(format!("calls imported {}", import.name));
                 } else {
-                    result.diagnostics.push(format!(
-                        "indirect call at 0x{address:X}; target is unresolved by static analysis"
-                    ));
                     instruction
                         .annotations
-                        .push("indirect call target unresolved".to_string());
+                        .push("indirect call target pending CFG constant propagation".to_string());
                 }
                 schedule(
                     next,
@@ -1185,12 +1182,9 @@ fn build_function(
                         &mut scheduled,
                     );
                 } else {
-                    result.diagnostics.push(format!(
-                        "indirect conditional branch at 0x{address:X}; target is unresolved"
-                    ));
                     instruction
                         .annotations
-                        .push("conditional branch target unresolved".to_string());
+                        .push("conditional branch target pending CFG constant propagation".to_string());
                 }
                 schedule(
                     next,
@@ -1262,12 +1256,9 @@ fn build_function(
                         import.name
                     ));
                 } else {
-                    result.diagnostics.push(format!(
-                        "indirect jump at 0x{address:X}; target is unresolved by static analysis"
-                    ));
                     instruction
                         .annotations
-                        .push("indirect jump target unresolved".to_string());
+                        .push("indirect jump target pending CFG constant propagation".to_string());
                 }
             }
             FlowKind::Normal => {
@@ -1292,6 +1283,180 @@ fn build_function(
             result.limits_reached = true;
             break;
         }
+    }
+
+    let (incoming_constants, dataflow_limited) =
+        propagate_register_constants(&result.instructions, seed.address, current_architecture);
+    if dataflow_limited {
+        result.diagnostics.push(format!(
+            "register-constant dataflow budget exhausted while analyzing '{}'; unresolved indirect targets remain low-confidence",
+            seed.name
+        ));
+        result.limits_reached = true;
+    }
+
+    let instruction_addresses = result.instructions.keys().copied().collect::<Vec<_>>();
+    for address in instruction_addresses {
+        let Some(mut instruction) = result.instructions.remove(&address) else {
+            continue;
+        };
+        let constants = incoming_constants.get(&address).cloned().unwrap_or_default();
+
+        if let Some(target) = resolve_indirect_memory_data_reference_from_constants(
+            &instruction,
+            &constants,
+            current_architecture,
+        ) {
+            if !result.cross_references.iter().any(|reference| {
+                reference.from == address && reference.to == target && reference.kind == XrefKind::Data
+            }) {
+                let symbol = data_symbols.iter().find(|symbol| symbol.address == target);
+                result.cross_references.push(CrossReference {
+                    from: address,
+                    to: target,
+                    kind: XrefKind::Data,
+                    target_name: symbol.map(|symbol| symbol.name.clone()),
+                });
+                instruction.annotations.push(match symbol {
+                    Some(symbol) => format!("memory reference inferred across CFG -> {}", symbol.name),
+                    None => format!("memory reference inferred across CFG -> 0x{target:X}"),
+                });
+            }
+        }
+
+        if instruction.target.is_none()
+            && matches!(
+                instruction.flow,
+                FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+            )
+        {
+            if let Some(raw_target) = resolve_indirect_register_target_from_constants(
+                &instruction,
+                &constants,
+                current_architecture,
+            ) {
+                let target = normalize_code_target(raw_target, current_architecture);
+                let current_function_target = target >= seed.address
+                    && result.instructions.contains_key(&target);
+                let admissible = find_region(regions, target).is_some()
+                    && match instruction.flow {
+                        FlowKind::Call => true,
+                        FlowKind::ConditionalJump => current_function_target,
+                        FlowKind::Jump => {
+                            known_function_starts.contains(&target) || current_function_target
+                        }
+                        _ => false,
+                    };
+
+                if admissible {
+                    instruction.target = Some(target);
+                    instruction.annotations.retain(|annotation| {
+                        !annotation.contains("pending CFG constant propagation")
+                    });
+                    match instruction.flow {
+                        FlowKind::Call => {
+                            let symbol = symbols.iter().find(|symbol| symbol.address == target);
+                            result.cross_references.push(CrossReference {
+                                from: address,
+                                to: target,
+                                kind: XrefKind::Call,
+                                target_name: symbol.map(|symbol| symbol.name.clone()),
+                            });
+                            instruction.annotations.push(format!(
+                                "indirect call target inferred by CFG constant propagation -> 0x{target:X}"
+                            ));
+                            if call_targets.insert(target) {
+                                result.call_seeds.push(FunctionSeed {
+                                    address: target,
+                                    name: symbol
+                                        .map(|symbol| symbol.name.clone())
+                                        .unwrap_or_else(|| format!("sub_{target:X}")),
+                                    source: if symbol.is_some() {
+                                        "symbol-indirect-call".to_string()
+                                    } else {
+                                        "cfg-constant-indirect-call".to_string()
+                                    },
+                                    declared_size: symbol.and_then(|symbol| symbol.size),
+                                    architecture: symbol
+                                        .and_then(|symbol| symbol.architecture)
+                                        .or(Some(current_architecture)),
+                                });
+                            }
+                        }
+                        FlowKind::ConditionalJump => {
+                            result.cross_references.push(CrossReference {
+                                from: address,
+                                to: target,
+                                kind: XrefKind::Branch,
+                                target_name: None,
+                            });
+                            instruction.annotations.push(format!(
+                                "indirect conditional branch target inferred by CFG constant propagation -> 0x{target:X}"
+                            ));
+                        }
+                        FlowKind::Jump => {
+                            let is_tail_call =
+                                target != seed.address && known_function_starts.contains(&target);
+                            result.cross_references.push(CrossReference {
+                                from: address,
+                                to: target,
+                                kind: if is_tail_call { XrefKind::TailCall } else { XrefKind::Branch },
+                                target_name: symbols
+                                    .iter()
+                                    .find(|symbol| symbol.address == target)
+                                    .map(|symbol| symbol.name.clone()),
+                            });
+                            instruction.annotations.push(if is_tail_call {
+                                format!("indirect tail-call target inferred by CFG constant propagation -> 0x{target:X}")
+                            } else {
+                                format!("indirect branch target inferred by CFG constant propagation -> 0x{target:X}")
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        if instruction.target.is_none() {
+            let import_reference = result.cross_references.iter().any(|reference| {
+                reference.from == address
+                    && matches!(reference.kind, XrefKind::Import | XrefKind::TailCall)
+            });
+            if !import_reference {
+                match instruction.flow {
+                    FlowKind::Call => {
+                        result.diagnostics.push(format!(
+                            "indirect call at 0x{address:X}; target unresolved after CFG constant propagation"
+                        ));
+                        instruction.annotations.retain(|annotation| {
+                            !annotation.contains("pending CFG constant propagation")
+                        });
+                        instruction.annotations.push("indirect call target unresolved".to_string());
+                    }
+                    FlowKind::ConditionalJump => {
+                        result.diagnostics.push(format!(
+                            "indirect conditional branch at 0x{address:X}; target unresolved after CFG constant propagation"
+                        ));
+                        instruction.annotations.retain(|annotation| {
+                            !annotation.contains("pending CFG constant propagation")
+                        });
+                        instruction.annotations.push("conditional branch target unresolved".to_string());
+                    }
+                    FlowKind::Jump => {
+                        result.diagnostics.push(format!(
+                            "indirect jump at 0x{address:X}; target unresolved after CFG constant propagation"
+                        ));
+                        instruction.annotations.retain(|annotation| {
+                            !annotation.contains("pending CFG constant propagation")
+                        });
+                        instruction.annotations.push("indirect jump target unresolved".to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        result.instructions.insert(address, instruction);
     }
     result
 }
