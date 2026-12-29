@@ -7,6 +7,7 @@ pub mod png;
 pub mod zip;
 
 use crate::io_utils::{open_read, read_up_to};
+use model::{Diagnostic, DiagnosticSeverity, FileOffset};
 use std::io;
 use std::path::Path;
 
@@ -14,6 +15,66 @@ use std::path::Path;
 pub struct StructureReport {
     pub format: &'static str,
     pub fields: Vec<(&'static str, String)>,
+}
+
+impl StructureReport {
+    /// Convert parser validation notes into stable, machine-readable diagnostics.
+    ///
+    /// The human-readable fields remain unchanged for compatibility. Diagnostics are
+    /// intentionally conservative: they describe parser evidence, not file safety.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.fields
+            .iter()
+            .filter(|(name, _)| name.to_ascii_lowercase().contains("validation"))
+            .filter_map(|(_, message)| {
+                let normalized = message.to_ascii_lowercase();
+                if normalized.trim().is_empty()
+                    || normalized.contains("passed basic bounds checks")
+                    || normalized == "none"
+                {
+                    return None;
+                }
+
+                let is_truncated = normalized.contains("truncated");
+                let is_out_of_bounds = normalized.contains("outside file")
+                    || normalized.contains("outside the file")
+                    || normalized.contains("exceeds file bounds")
+                    || normalized.contains("out of bounds");
+                let is_overflow = normalized.contains("overflow");
+                let is_limit = normalized.contains("parser limit")
+                    || normalized.contains("exceeds limit")
+                    || normalized.contains("exceeds the limit");
+                let is_invalid = normalized.contains("invalid")
+                    || normalized.contains("malformed")
+                    || normalized.contains("missing")
+                    || normalized.contains("not found");
+
+                let code = if is_limit {
+                    "PARSER_RESOURCE_LIMIT"
+                } else if is_truncated {
+                    "FORMAT_TRUNCATED"
+                } else if is_out_of_bounds || is_overflow {
+                    "FORMAT_RANGE_INVALID"
+                } else if is_invalid {
+                    "FORMAT_STRUCTURE_INVALID"
+                } else {
+                    "FORMAT_VALIDATION_NOTE"
+                };
+                let severity = if is_truncated || is_out_of_bounds || is_overflow || is_invalid {
+                    DiagnosticSeverity::Error
+                } else {
+                    DiagnosticSeverity::Warning
+                };
+
+                Some(Diagnostic {
+                    code,
+                    severity,
+                    file_offset: None,
+                    message: message.clone(),
+                })
+            })
+            .collect()
+    }
 }
 
 pub fn inspect(path: &Path) -> io::Result<Vec<StructureReport>> {
@@ -77,4 +138,53 @@ pub(crate) fn read_u64(bytes: &[u8], offset: usize, little: bool) -> Option<u64>
     } else {
         u64::from_be_bytes(part)
     })
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::StructureReport;
+    use crate::formats::model::DiagnosticSeverity;
+
+    #[test]
+    fn converts_truncation_into_a_stable_error_diagnostic() {
+        let report = StructureReport {
+            format: "PE",
+            fields: vec![(
+                "validation",
+                "PE/COFF header is outside the file or truncated".to_string(),
+            )],
+        };
+        let diagnostics = report.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "FORMAT_TRUNCATED");
+        assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Error);
+        assert_eq!(diagnostics[0].file_offset, None);
+    }
+
+    #[test]
+    fn keeps_resource_limits_as_warnings() {
+        let report = StructureReport {
+            format: "ELF",
+            fields: vec![(
+                "section header validation",
+                "section header count exceeds parser limit 4096".to_string(),
+            )],
+        };
+        let diagnostics = report.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "PARSER_RESOURCE_LIMIT");
+        assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Warning);
+    }
+
+    #[test]
+    fn does_not_report_successful_validation_as_a_finding() {
+        let report = StructureReport {
+            format: "Mach-O",
+            fields: vec![(
+                "validation",
+                "load-command and section boundaries passed basic bounds checks".to_string(),
+            )],
+        };
+        assert!(report.diagnostics().is_empty());
+    }
 }
