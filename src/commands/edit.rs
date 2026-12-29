@@ -776,7 +776,23 @@ fn invalid(message: impl Into<String>) -> Box<dyn Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_bit_sequence, parse_bits, parse_hex_bytes};
+    use super::{apply_bit_sequence, parse_bits, parse_hex_bytes, resolve_spoof_field};
+    use crate::cli::SpoofField;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    fn write_fixture(bytes: &[u8], name: &str) -> PathBuf {
+        let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "hexforge-{name}-{}-{id}.bin",
+            std::process::id()
+        ));
+        fs::write(&path, bytes).unwrap();
+        path
+    }
 
     #[test]
     fn parses_compact_and_separated_hex_bytes() {
@@ -831,6 +847,117 @@ mod tests {
             encode_text("A", EditTextEncoding::Utf16Be),
             vec![0x00, 0x41]
         );
+    }
+
+    #[test]
+    fn resolves_pe_timestamp_subsystem_and_dll_characteristics_fields() {
+        let mut bytes = vec![0_u8; 0x300];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+        bytes[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+        bytes[0x98..0x9A].copy_from_slice(&0x20B_u16.to_le_bytes());
+
+        let path = write_fixture(&bytes, "spoof-pe");
+        let mut file = fs::File::open(&path).unwrap();
+
+        let (timestamp_offset, timestamp) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::PeTimestamp,
+            "123456",
+        )
+        .unwrap();
+        assert_eq!(timestamp_offset, 0x88);
+        assert_eq!(timestamp, 123456_u32.to_le_bytes());
+
+        let (subsystem_offset, subsystem) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::PeSubsystem,
+            "3",
+        )
+        .unwrap();
+        assert_eq!(subsystem_offset, 0x98 + 68);
+        assert_eq!(subsystem, 3_u16.to_le_bytes());
+
+        let (dll_offset, dll_characteristics) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::PeDllCharacteristics,
+            "0x160",
+        )
+        .unwrap();
+        assert_eq!(dll_offset, 0x98 + 70);
+        assert_eq!(dll_characteristics, 0x160_u16.to_le_bytes());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn resolves_elf_osabi_and_abi_version_fields() {
+        let mut bytes = vec![0_u8; 64];
+        bytes[..4].copy_from_slice(b"\\x7FELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        let path = write_fixture(&bytes, "spoof-elf");
+        let mut file = fs::File::open(&path).unwrap();
+
+        let (osabi_offset, osabi) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::ElfOsAbi,
+            "3",
+        )
+        .unwrap();
+        assert_eq!(osabi_offset, 7);
+        assert_eq!(osabi, vec![3]);
+
+        let (version_offset, version) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::ElfAbiVersion,
+            "2",
+        )
+        .unwrap();
+        assert_eq!(version_offset, 8);
+        assert_eq!(version, vec![2]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn resolves_thin_macho_uuid_and_rejects_universal_uuid_guessing() {
+        let mut bytes = vec![0_u8; 56];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&24_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&0x1B_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&24_u32.to_le_bytes());
+        let path = write_fixture(&bytes, "spoof-macho");
+        let mut file = fs::File::open(&path).unwrap();
+
+        let uuid_hex = "00112233445566778899AABBCCDDEEFF";
+        let (uuid_offset, uuid) = resolve_spoof_field(
+            &mut file,
+            bytes.len() as u64,
+            SpoofField::MachoUuid,
+            uuid_hex,
+        )
+        .unwrap();
+        assert_eq!(uuid_offset, 40);
+        assert_eq!(
+            uuid,
+            vec![
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB,
+                0xCC, 0xDD, 0xEE, 0xFF
+            ]
+        );
+        fs::remove_file(path).unwrap();
+
+        let fat = write_fixture(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 0], "spoof-fat-macho");
+        let mut file = fs::File::open(&fat).unwrap();
+        assert!(resolve_spoof_field(&mut file, 8, SpoofField::MachoUuid, uuid_hex).is_err());
+        fs::remove_file(fat).unwrap();
     }
 
     #[test]
