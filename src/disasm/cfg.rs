@@ -245,7 +245,7 @@ fn discover_prologue_seeds(
         vec![image.entrypoint_architecture.unwrap_or(image.architecture)]
     };
     let mut seeds = Vec::new();
-    let mut candidates = BTreeSet::new();
+    let mut candidates = BTreeMap::new();
     let mut remaining_scan_bytes = MAX_PROLOGUE_SCAN_BYTES;
 
     'regions: for region in &image.regions {
@@ -315,7 +315,7 @@ fn discover_prologue_seeds(
                         .is_some()
                 });
                 if valid_sequence {
-                    candidates.insert((address, *architecture));
+                    candidates.entry(address).or_insert(*architecture);
                 }
                 offset = offset.saturating_add(alignment);
             }
