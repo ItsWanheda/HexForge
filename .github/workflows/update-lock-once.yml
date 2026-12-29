@@ -25,9 +25,6 @@ jobs:
         id: tests
         continue-on-error: true
         run: cargo test --all-targets
-      - name: Record test outcome
-        if: always()
-        run: echo "Cargo test outcome: ${{ steps.tests.outcome }}"
       - name: Remove one-shot dependency workflow
         if: always()
         run: rm .github/workflows/update-lock-once.yml
