@@ -3829,4 +3829,143 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn resolves_elf_extended_program_section_and_string_table_counts() {
+        let mut bytes = vec![0_u8; 0x200];
+        bytes[..4].copy_from_slice(b"\x7FELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
+        bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        bytes[40..48].copy_from_slice(&0x120_u64.to_le_bytes());
+        bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&0xFFFF_u16.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[60..62].copy_from_slice(&0_u16.to_le_bytes());
+        bytes[62..64].copy_from_slice(&0xFFFF_u16.to_le_bytes());
+
+        // Section header zero carries the true table counts and string-table index.
+        bytes[0x120 + 32..0x120 + 40].copy_from_slice(&2_u64.to_le_bytes());
+        bytes[0x120 + 40..0x120 + 44].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x120 + 44..0x120 + 48].copy_from_slice(&1_u32.to_le_bytes());
+
+        // A single, empty PT_LOAD program header.
+        bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[68..72].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[72..80].copy_from_slice(&0_u64.to_le_bytes());
+        bytes[80..88].copy_from_slice(&0x400000_u64.to_le_bytes());
+        bytes[96..104].copy_from_slice(&0_u64.to_le_bytes());
+        bytes[104..112].copy_from_slice(&0_u64.to_le_bytes());
+        bytes[112..120].copy_from_slice(&1_u64.to_le_bytes());
+
+        // Section one is the string table referenced by e_shstrndx.
+        let section_one = 0x120 + 64;
+        bytes[section_one + 4..section_one + 8].copy_from_slice(&3_u32.to_le_bytes());
+        bytes[section_one + 24..section_one + 32].copy_from_slice(&0x1C0_u64.to_le_bytes());
+        bytes[section_one + 32..section_one + 40].copy_from_slice(&1_u64.to_le_bytes());
+        bytes[0x1C0] = 0;
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "program headers" && value.starts_with("1 entries")
+        }));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "section headers" && value.starts_with("2 entries")
+        }));
+        assert!(!report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("extended numbering")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn maps_pe_import_descriptors_across_noncontiguous_section_raw_ranges() {
+        let mut bytes = vec![0_u8; 0x900];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        bytes[0x86..0x88].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+
+        let optional = 0x98;
+        bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
+        bytes[optional + 24..optional + 32]
+            .copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x3000_u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 108..optional + 112].copy_from_slice(&16_u32.to_le_bytes());
+        let import_directory = optional + 112 + 8;
+        bytes[import_directory..import_directory + 4].copy_from_slice(&0x11EC_u32.to_le_bytes());
+        bytes[import_directory + 4..import_directory + 8].copy_from_slice(&60_u32.to_le_bytes());
+
+        let section_table = optional + 240;
+        bytes[section_table..section_table + 8].copy_from_slice(b".one\0\0\0\0");
+        bytes[section_table + 8..section_table + 12].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 12..section_table + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[section_table + 16..section_table + 20].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 20..section_table + 24].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 36..section_table + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+
+        let second_section = section_table + 40;
+        bytes[second_section..second_section + 8].copy_from_slice(b".two\0\0\0\0");
+        bytes[second_section + 8..second_section + 12].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[second_section + 12..second_section + 16].copy_from_slice(&0x1200_u32.to_le_bytes());
+        bytes[second_section + 16..second_section + 20].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[second_section + 20..second_section + 24].copy_from_slice(&0x600_u32.to_le_bytes());
+        bytes[second_section + 36..second_section + 40].copy_from_slice(&0x40000040_u32.to_le_bytes());
+
+        // First descriptor ends exactly at the first section's virtual boundary.
+        bytes[0x3EC + 12..0x3EC + 16].copy_from_slice(&0x1230_u32.to_le_bytes());
+        bytes[0x3EC + 16..0x3EC + 20].copy_from_slice(&0x1238_u32.to_le_bytes());
+        // Second descriptor must be remapped into the noncontiguous second raw range.
+        bytes[0x600 + 12..0x600 + 16].copy_from_slice(&0x1240_u32.to_le_bytes());
+        bytes[0x600 + 16..0x600 + 20].copy_from_slice(&0x1248_u32.to_le_bytes());
+        bytes[0x630..0x63A].copy_from_slice(b"first.dll\0");
+        bytes[0x640..0x64B].copy_from_slice(b"second.dll\0");
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "imports" && value.contains("first.dll") && value.contains("second.dll")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_undersized_macho_segment_load_command() {
+        let mut bytes = vec![0_u8; 40];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&8_u32.to_le_bytes());
+
+        let prefix = bytes[..bytes.len().min(64)].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("shorter than its 56-byte header")
+        }));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
 }
