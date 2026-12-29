@@ -104,11 +104,14 @@ This roadmap describes the intended capability surface. A capability is not cons
 
 ## Current implementation status
 
-Work is active on `feat/hexforge-reverse-engineering-platform`; `main` remains unchanged.
+Implementation is active on `feat/hexforge-reverse-engineering-platform`; `main` remains unchanged.
 
-- **Phase A — complete:** shared file/RVA/VA/range types, architecture and endianness enums, parser resource-limit defaults, generic seekable-reader entry points, stable structured parser diagnostics in `structure --json`, truncation/resource-limit regression coverage, exhaustive small-domain reference tests for byte ranges and RVA mapping, a parser fuzz target with automated bounded smoke runs, and cross-platform CI. The streaming-search benchmark is compiled on all supported CI platforms and executed in release mode on Linux. Its throughput is reported for comparison, not enforced as a hardware-independent threshold.
-- **Phase B — in progress:** PE headers/sections/data directories, imports/exports, RVA mapping, resource-tree previews, base-relocation previews, certificate metadata, CodeView/PDB references, TLS callback metadata, and selected load-configuration fields. ELF headers/segments/sections, symbol import/export previews, relocation previews, dynamic dependencies, notes/build IDs and ABI tags. Mach-O thin/fat metadata, load commands, sections, dylibs, symbols, imports/exports, relocation previews, export-trie entries, UUID/build-version and CodeDirectory metadata. This phase is not marked complete until malformed-input tests, representative fixtures, full CI, and documented limitations are all green.
-- **Phases C–E — not started:** disassembly/CFG, advanced analysis/adapters, and workbench/session interfaces remain future implementation targets.
+- **Phase A — complete:** shared file/RVA/VA/range models; checked address mapping; architecture and endianness primitives; stable schema-versioned JSON diagnostics; bounded parser-read helpers and resource limits; exhaustive small-domain range/mapping tests; malformed-input tests; generic seekable-reader parser entry points; fuzz-target integration; cross-platform CI; and a reproducible streaming-search benchmark baseline.
+- **Phase B — in progress:** PE headers/sections/data directories; per-entry RVA mapping; imports, exports and ordinals; resource trees; base relocations; certificates and CodeView; TLS/load configuration; bound/delay imports and IAT; x64 runtime-function metadata; CLR header; Rich header and overlay estimate. ELF32/ELF64 in both byte orders; extended numbering; program/section headers; static/dynamic symbols; imports/exports; REL/RELA previews; dynamic dependencies; notes/build IDs and ABI tags. Mach-O thin/universal files; checked fat-slice bounds/alignment/overlap; nested thin-slice parsing through a bounded reader; load commands, segments/sections, dylibs, symbols, relocations, export tries, UUID/build version and CodeDirectory metadata.
+- **Phase B exit gates still open:** independently generated PE/ELF/Mach-O fixtures from real toolchains/loaders; regression and fuzz coverage for all expanded directory/load-command paths; full strict CI on Linux, Windows and macOS plus MSRV and dependency audit; review of format-specific edge cases and documented remaining unsupported structures. Metadata-only signature inspection is not signature verification.
+- **Phases C–E — not started:** disassembly and control-flow analysis; higher-level static analysis and debugger/emulator adapters; and workbench/session interfaces remain subsequent phases.
+
+See [Executable Format Analysis](EXECUTABLE_ANALYSIS.md) for implemented scope, limitations, and the Phase B checklist.
 
 ## Definition of done
 
