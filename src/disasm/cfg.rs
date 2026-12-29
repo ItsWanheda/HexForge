@@ -29,11 +29,6 @@ pub fn analyze_image(
 ) -> Result<AnalysisReport, String> {
     let decoder = Decoder::new(image.architecture, image.endianness)
         .map_err(|error| error.to_string())?;
-    let symbol_map = image
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.address, symbol.clone()))
-        .collect::<HashMap<_, _>>();
     let mut seeds = VecDeque::new();
     if let Some(entrypoint) = image.entrypoint {
         seeds.push_back(FunctionSeed {
@@ -95,7 +90,7 @@ pub fn analyze_image(
         let build = build_function(
             &decoder,
             &image.regions,
-            region,
+            &image.symbols,
             &seed,
             remaining_instructions,
         );
@@ -177,7 +172,7 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
 fn build_function(
     decoder: &Decoder,
     regions: &[CodeRegion],
-    initial_region: &CodeRegion,
+    symbols: &[FunctionSymbol],
     seed: &FunctionSeed,
     instruction_budget: usize,
 ) -> FunctionBuild {
@@ -254,16 +249,12 @@ fn build_function(
                         kind: XrefKind::Call,
                     });
                     if find_region(regions, target).is_some() && call_targets.insert(target) {
-                        let target_symbol = regions
-                            .iter()
-                            .filter(|region| region.contains(target))
-                            .find_map(|_| None::<FunctionSeed>);
-                        let _ = target_symbol;
+                        let symbol = symbols.iter().find(|symbol| symbol.address == target);
                         result.call_seeds.push(FunctionSeed {
                             address: target,
-                            name: format!("sub_{target:X}"),
-                            source: "direct-call".to_string(),
-                            declared_size: None,
+                            name: symbol.map(|symbol| symbol.name.clone()).unwrap_or_else(|| format!("sub_{target:X}")),
+                            source: if symbol.is_some() { "symbol-call".to_string() } else { "direct-call".to_string() },
+                            declared_size: symbol.and_then(|symbol| symbol.size),
                         });
                     }
                 } else {
@@ -328,7 +319,6 @@ fn build_function(
             break;
         }
     }
-    let _ = initial_region;
     result
 }
 
