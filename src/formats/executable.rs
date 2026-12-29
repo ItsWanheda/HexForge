@@ -4577,14 +4577,14 @@ mod tests {
         // Bound-import descriptor, null terminator, then its module-name string.
         bytes[0x400..0x404].copy_from_slice(&0x11111111_u32.to_le_bytes());
         bytes[0x404..0x406].copy_from_slice(&16_u16.to_le_bytes());
-        bytes[0x410..0x419].copy_from_slice(b"bound.dll\0");
+        bytes[0x410..0x41A].copy_from_slice(b"bound.dll\0");
 
         // Delay-import descriptor with RVA-based name and INT/IAT references.
         bytes[0x500..0x504].copy_from_slice(&1_u32.to_le_bytes());
         bytes[0x504..0x508].copy_from_slice(&0x1340_u32.to_le_bytes());
         bytes[0x50C..0x510].copy_from_slice(&0x1360_u32.to_le_bytes());
         bytes[0x510..0x514].copy_from_slice(&0x1350_u32.to_le_bytes());
-        bytes[0x540..0x549].copy_from_slice(b"delay.dll\0");
+        bytes[0x540..0x54A].copy_from_slice(b"delay.dll\0");
         bytes[0x550..0x558].copy_from_slice(&0x1380_u64.to_le_bytes());
         bytes[0x580..0x582].copy_from_slice(&7_u16.to_le_bytes());
         bytes[0x582..0x58C].copy_from_slice(b"DelayFunc\0");
