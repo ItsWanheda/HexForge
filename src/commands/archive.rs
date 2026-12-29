@@ -668,6 +668,60 @@ mod tests {
         assert!(state.entries.iter().any(|entry| entry.detected_format == Some("ELF")));
     }
 
+    fn first_central_entry(bytes: &[u8]) -> usize {
+        bytes
+            .windows(4)
+            .position(|window| window == b"PK\\x01\\x02")
+            .expect("central directory entry exists")
+    }
+
+    #[test]
+    fn rejects_deflate_size_mismatch_and_local_name_mismatch() {
+        let mut size_mismatch = deflated_zip("member.bin", b"bounded deflate payload");
+        let central = first_central_entry(&size_mismatch);
+        let declared = u32::from_le_bytes(
+            size_mismatch[central + 24..central + 28]
+                .try_into()
+                .unwrap(),
+        );
+        size_mismatch[central + 24..central + 28]
+            .copy_from_slice(&(declared + 1).to_le_bytes());
+        let mut state = ScanState::default();
+        assert!(scan_zip(&size_mismatch, "", 0, &mut state).is_err());
+
+        let mut name_mismatch = deflated_zip("member.bin", b"payload");
+        name_mismatch[30] = b'X';
+        let mut state = ScanState::default();
+        assert!(scan_zip(&name_mismatch, "", 0, &mut state).is_err());
+    }
+
+    #[test]
+    fn does_not_follow_nested_archive_after_crc_mismatch() {
+        let inner = stored_zip("nested.bin", b"\\x7FELFsample");
+        let mut outer = deflated_zip("inner.zip", &inner);
+        let central = first_central_entry(&outer);
+        outer[central + 16] ^= 0x80;
+        let mut state = ScanState::default();
+        scan_zip(&outer, "", 0, &mut state).unwrap();
+        assert_eq!(state.entries.len(), 1);
+        assert_eq!(state.entries[0].crc_status, "mismatch");
+        assert!(!state.entries[0].nested_archive);
+        assert!(state.diagnostics.iter().any(|message| message.contains("CRC32 mismatch")));
+    }
+
+    #[test]
+    fn skips_entries_that_exceed_the_declared_uncompressed_limit() {
+        let mut zip = deflated_zip("large.bin", b"tiny");
+        let central = first_central_entry(&zip);
+        zip[central + 24..central + 28]
+            .copy_from_slice(&((MAX_ENTRY_BYTES + 1) as u32).to_le_bytes());
+        let mut state = ScanState::default();
+        scan_zip(&zip, "", 0, &mut state).unwrap();
+        assert_eq!(state.entries.len(), 1);
+        assert_eq!(state.entries[0].crc_status, "not_checked");
+        assert!(state.diagnostics.iter().any(|message| message.contains("content inspection limit")));
+    }
+
     #[test]
     fn rejects_truncated_zip_and_central_directory_ranges() {
         let mut state = ScanState::default();
