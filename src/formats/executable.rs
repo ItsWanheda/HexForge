@@ -362,7 +362,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
     ];
     let mut directories = Vec::new();
     let mut directory_values = Vec::new();
-    for index in 0..directory_count {
+    for (index, directory_name) in directory_names.iter().enumerate().take(directory_count) {
         let at = directory_offset + index * 8;
         let address = u32_at(&optional, at, true).unwrap_or(0);
         let size = u32_at(&optional, at + 4, true).unwrap_or(0);
@@ -370,7 +370,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
             directory_values.push((address, size));
             directories.push(format!(
                 "{}: {} / {} bytes",
-                directory_names[index],
+                directory_name,
                 hex(u64::from(address)),
                 size
             ));
