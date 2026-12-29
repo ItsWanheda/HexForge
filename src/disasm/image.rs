@@ -309,7 +309,6 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             &section_maps,
         ) {
             if let Some(directory) = data.get(export_offset..export_offset + 40) {
-                let ordinal_base = u32le(directory, 16).unwrap_or(0);
                 let function_count = u32le(directory, 20).unwrap_or(0);
                 let name_count = u32le(directory, 24).unwrap_or(0).min(MAX_SYMBOLS as u32);
                 let functions_rva = u32le(directory, 28).unwrap_or(0);
@@ -386,7 +385,6 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                     if symbols.len() >= MAX_SYMBOLS {
                         break;
                     }
-                    let _ = ordinal_base;
                 }
             }
         }
@@ -412,24 +410,19 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 }
 
 fn pe_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
-    match machine {
-        0x014C => Some(if is_64 {
-            DisasmArchitecture::X86_64
-        } else {
-            DisasmArchitecture::X86_32
-        }),
-        0x8664 => Some(DisasmArchitecture::X86_64),
-        0x01C0 | 0x01C4 => Some(DisasmArchitecture::Arm),
-        0xAA64 => Some(DisasmArchitecture::Aarch64),
-        0x5032 => Some(DisasmArchitecture::RiscV32),
-        0x5064 => Some(DisasmArchitecture::RiscV64),
-        0x0166 => Some(if is_64 {
-            DisasmArchitecture::Mips64
-        } else {
-            DisasmArchitecture::Mips32
-        }),
-        0x01F0 => Some(DisasmArchitecture::PowerPc32),
-        0x01F2 => Some(DisasmArchitecture::PowerPc64),
+    match (machine, is_64) {
+        (0x014C, false) => Some(DisasmArchitecture::X86_32),
+        (0x8664, true) => Some(DisasmArchitecture::X86_64),
+        (0x01C0, false) => Some(DisasmArchitecture::Arm),
+        (0x01C2 | 0x01C4, false) => Some(DisasmArchitecture::Thumb),
+        (0xAA64, true) => Some(DisasmArchitecture::Aarch64),
+        (0x5032, false) => Some(DisasmArchitecture::RiscV32),
+        (0x5064, true) => Some(DisasmArchitecture::RiscV64),
+        (0x0166, false) => Some(DisasmArchitecture::Mips32),
+        (0x01F0 | 0x01F1, false) => Some(DisasmArchitecture::PowerPc32),
+        // ARM64EC, MIPS16, PowerPC64 PE, and mixed-mode images need
+        // architecture-specific mode selection that PE headers alone cannot
+        // safely provide. Refuse to guess rather than silently misdecode.
         _ => None,
     }
 }
@@ -759,27 +752,19 @@ struct ElfSection {
 }
 
 fn elf_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
-    match machine {
-        3 => Some(if is_64 {
-            DisasmArchitecture::X86_64
-        } else {
-            DisasmArchitecture::X86_32
-        }),
-        40 => Some(DisasmArchitecture::Arm),
-        62 => Some(DisasmArchitecture::X86_64),
-        183 => Some(DisasmArchitecture::Aarch64),
-        8 => Some(if is_64 {
-            DisasmArchitecture::Mips64
-        } else {
-            DisasmArchitecture::Mips32
-        }),
-        20 => Some(DisasmArchitecture::PowerPc32),
-        21 => Some(DisasmArchitecture::PowerPc64),
-        243 => Some(if is_64 {
-            DisasmArchitecture::RiscV64
-        } else {
-            DisasmArchitecture::RiscV32
-        }),
+    match (machine, is_64) {
+        (3, false) => Some(DisasmArchitecture::X86_32),
+        // EM_X86_64 also identifies the x32 ABI (ELFCLASS32) which uses
+        // the 64-bit instruction set with a 32-bit data model.
+        (62, _) => Some(DisasmArchitecture::X86_64),
+        (40, false) => Some(DisasmArchitecture::Arm),
+        (183, true) => Some(DisasmArchitecture::Aarch64),
+        (8, false) => Some(DisasmArchitecture::Mips32),
+        (8, true) => Some(DisasmArchitecture::Mips64),
+        (20, false) => Some(DisasmArchitecture::PowerPc32),
+        (21, true) => Some(DisasmArchitecture::PowerPc64),
+        (243, false) => Some(DisasmArchitecture::RiscV32),
+        (243, true) => Some(DisasmArchitecture::RiscV64),
         _ => None,
     }
 }
@@ -1237,6 +1222,31 @@ mod tests {
             &ImageOptions::default(),
         );
         assert!(result.unwrap_err().contains("shorter than its 72-byte header"));
+    }
+
+
+
+    #[test]
+    fn rejects_inconsistent_executable_machine_and_class_combinations() {
+        use super::{elf_architecture, pe_architecture};
+        use crate::disasm::model::DisasmArchitecture;
+
+        assert_eq!(pe_architecture(0x014C, false), Some(DisasmArchitecture::X86_32));
+        assert_eq!(pe_architecture(0x014C, true), None);
+        assert_eq!(pe_architecture(0x8664, true), Some(DisasmArchitecture::X86_64));
+        assert_eq!(pe_architecture(0x8664, false), None);
+        assert_eq!(pe_architecture(0x01C2, false), Some(DisasmArchitecture::Thumb));
+        assert_eq!(pe_architecture(0xAA64, false), None);
+        assert_eq!(pe_architecture(0x01F2, true), None);
+
+        assert_eq!(elf_architecture(3, false), Some(DisasmArchitecture::X86_32));
+        assert_eq!(elf_architecture(3, true), None);
+        assert_eq!(elf_architecture(62, true), Some(DisasmArchitecture::X86_64));
+        assert_eq!(elf_architecture(40, true), None);
+        assert_eq!(elf_architecture(183, false), None);
+        assert_eq!(elf_architecture(183, true), Some(DisasmArchitecture::Aarch64));
+        assert_eq!(elf_architecture(20, true), None);
+        assert_eq!(elf_architecture(21, false), None);
     }
 
 
