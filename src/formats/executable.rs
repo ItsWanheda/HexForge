@@ -674,7 +674,7 @@ fn inspect_macho(file: &mut File, prefix: &[u8], file_size: u64) -> io::Result<S
                         let (address, section_size, offset, relocations, section_flags) = if command == 0x19 {
                             (u64_at(cmd, at + 32, little).unwrap_or(0), u64_at(cmd, at + 40, little).unwrap_or(0), u64::from(u32_at(cmd, at + 48, little).unwrap_or(0)), u32_at(cmd, at + 60, little).unwrap_or(0), u32_at(cmd, at + 64, little).unwrap_or(0))
                         } else {
-                            (u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)), u32_at(cmd, at + 集52, little).unwrap_or(0), u32_at(cmd, at + 56, little).unwrap_or(0))
+                            (u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)), u32_at(cmd, at + 52, little).unwrap_or(0), u32_at(cmd, at + 56, little).unwrap_or(0))
                         };
                         segment_lines.push(format!("  {section_segment},{section_name}: VA {} | size {} | file {} | relocations {} | flags {}", hex(address), section_size, hex(offset), relocations, hex(u64::from(section_flags))));
                         section_count += 1;
