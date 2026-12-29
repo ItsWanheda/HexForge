@@ -1,4 +1,4 @@
-name: Resolve new dependency and test feature branch once
+name: Resolve DEFLATE dependency once
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  resolve-and-test:
+  resolve:
     runs-on: ubuntu-latest
     steps:
       - name: Check out feature branch
@@ -19,22 +19,20 @@ jobs:
           persist-credentials: true
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - name: Format Rust source
         run: cargo fmt --all
-      - name: Resolve lockfile and run full test suite
-        id: tests
-        continue-on-error: true
+      - name: Resolve lockfile and test
         run: cargo test --all-targets
       - name: Remove one-shot dependency workflow
-        if: always()
         run: rm .github/workflows/update-lock-once.yml
-      - name: Commit formatted source and resolved lockfile
-        if: always()
+      - name: Commit Cargo.lock and formatted source
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet; then
             git add -A
-            git commit -m "build: lock DEFLATE backend and format Phase D tests"
+            git commit -m "build: lock DEFLATE decoder and test Phase D"
             git push origin HEAD:feat/hexforge-reverse-engineering-platform
           fi
