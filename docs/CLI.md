@@ -223,6 +223,54 @@ hexforge export <FILE> --output <DESTINATION> [--analysis <TYPE>] [--format <FOR
 
 Writes the original file-level analysis report to a new JSON or plain-text file. Existing destinations are rejected rather than overwritten. Analysis choices are all, stats, entropy, or signatures. Focused analysis commands can emit versioned JSON to standard output with `--json`; their command-specific reports are not included in the aggregate export-file schema.
 
+## similarity
+
+~~~text
+hexforge similarity <ORIGINAL> <MODIFIED> [--json]
+~~~
+
+Calculates an explainable binary similarity score from SHA-256 equality, byte-histogram cosine similarity, deterministically sampled four-byte shingle Jaccard similarity, and parsed structure-feature Jaccard similarity when both inputs have supported executable metadata. JSON exposes each component and the weights used. Similarity is a triage score; it is not proof of common authorship, shared behavior, or malware identity.
+
+## archive
+
+~~~text
+hexforge archive <ZIP_FILE> [--json]
+~~~
+
+Inspects ZIP central-directory metadata and recursively follows stored and DEFLATE members without extracting files. It checks local/central filenames, bounds, compression sizes, decoded sizes, and CRC32 before identifying or following embedded content. Limits are 128 MiB input, 4,096 entries, four nested levels, 64 MiB per decoded member, and 256 MiB aggregate declared output. Encrypted members, multi-disk archives, ZIP64, and compression methods other than stored/DEFLATE are reported as unsupported. Unsafe traversal paths are flagged. Nothing is extracted or executed.
+
+## trace
+
+~~~text
+hexforge trace <TRACE_JSON_OR_JSONL> [--json]
+~~~
+
+Summarizes user-supplied Chrome Trace Event JSON/JSONL: event names, categories, phases, timestamp range, duration totals, process/thread IDs, and address values recorded in event arguments. Input is capped at 128 MiB and two million events; only a bounded event preview is returned. Trace data is evidence supplied by the user, not independent proof of process provenance.
+
+## dump
+
+~~~text
+hexforge dump <WINDOWS_MINIDUMP> [--json]
+~~~
+
+Parses a Windows MDMP minidump offline and summarizes stream directories, architecture/OS metadata, thread IDs, module names, memory ranges, and exception details. Stream counts, memory descriptors, string lengths, file size, and every RVA are checked. The crashed process is not launched and no live process is attached.
+
+## yara
+
+~~~text
+hexforge yara <FILE> --rules <RULES_FILE> [--engine <YARA_EXECUTABLE>] [--json]
+~~~
+
+Runs an explicitly selected external YARA CLI against a file and ruleset. YARA is optional and must be installed separately. The adapter uses argument arrays (not a shell), caps runtime at 30 seconds and output at 2 MiB per run, and returns matched rule names. The target file is scanned, never executed by HexForge.
+
+## debug
+
+~~~text
+hexforge debug <EXECUTABLE> --core <CORE_FILE> [--engine gdb|lldb] [--engine-path <PATH>] [--timeout-seconds 30] [--json]
+~~~
+
+Runs GDB or LLDB in batch mode against an existing core/minidump with the supplied executable for symbols. It requests thread lists, backtraces, and register state. The adapter caps runtime at 60 seconds and each output stream at 2 MiB. The target executable is not started and no live PID is attached. GDB/LLDB must be installed separately; debugger support for core formats varies by platform and debugger build.
+
 ## Exit behavior and input handling
 
 - File-open, seek, read, and export errors are reported to standard error and return a non-zero exit status.
