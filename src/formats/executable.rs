@@ -439,6 +439,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
 
     let mut import_lines = Vec::new();
     let mut import_total = 0_usize;
+    let mut import_budget = 8192_usize;
     if let Some((import_rva, import_size)) = directory_values.get(1).copied() {
         if import_rva != 0 && import_size != 0 {
             if let Some(import_offset) = map_rva(import_rva, 20) {
@@ -469,7 +470,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                     let width = if is_64 { 8 } else { 4 };
                     let mut names = Vec::new();
                     if let Some(mut thunk_offset) = map_rva(thunk_rva, width) {
-                        for _ in 0..2048 {
+                        for _ in 0..2048.min(import_budget) {
                             let Some(thunk) = read_at(file, file_size, thunk_offset, width)? else {
                                 break;
                             };
@@ -499,6 +500,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                                 }
                             }
                             import_total += 1;
+                            import_budget = import_budget.saturating_sub(1);
                             thunk_offset = match thunk_offset.checked_add(width as u64) {
                                 Some(value) => value,
                                 None => break,
@@ -1650,10 +1652,11 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let mut symbol_tables = Vec::new();
     let mut symbol_count = 0_u64;
     let mut symbol_preview = Vec::new();
+    let mut dynamic_imports = Vec::new();
+    let mut dynamic_exports = Vec::new();
     let mut relocation_count = 0_u64;
     let mut relocation_preview = Vec::new();
     let mut needed = Vec::new();
-    let mut saw_dynamic_section = false;
     for section in &sections {
         if section.section_type == 2 || section.section_type == 11 {
             let symbol_width = if is_64 { 24_usize } else { 16_usize };
@@ -1693,7 +1696,28 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                             .unwrap_or(tail.len());
                         let name = String::from_utf8_lossy(&tail[..end]).into_owned();
                         if !name.is_empty() {
-                            symbol_preview.push(name);
+                            symbol_preview.push(name.clone());
+                            if section.section_type == 11 {
+                                let (symbol_info, section_index, symbol_value) = if is_64 {
+                                    (
+                                        bytes.get(at + 4).copied().unwrap_or(0),
+                                        u16_at(&bytes, at + 6, little).unwrap_or(0),
+                                        u64_at(&bytes, at + 8, little).unwrap_or(0),
+                                    )
+                                } else {
+                                    (
+                                        bytes.get(at + 12).copied().unwrap_or(0),
+                                        u16_at(&bytes, at + 14, little).unwrap_or(0),
+                                        u64::from(u32_at(&bytes, at + 4, little).unwrap_or(0)),
+                                    )
+                                };
+                                let binding = symbol_info >> 4;
+                                if section_index == 0 && (binding == 1 || binding == 2) {
+                                    dynamic_imports.push(name);
+                                } else if section_index != 0 && (binding == 1 || binding == 2) {
+                                    dynamic_exports.push(format!("{name} @ {}", hex(symbol_value)));
+                                }
+                            }
                         }
                     }
                 }
@@ -1772,7 +1796,6 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 note_errors.push(format!("relocation table at {} is outside file bounds", hex(section.offset)));
             }
         } else if section.section_type == 6 && (section.link as usize) < sections.len() {
-            saw_dynamic_section = true;
             let strings_section = &sections[section.link as usize];
             let strings = usize::try_from(strings_section.size)
                 .ok()
@@ -1892,6 +1915,22 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 symbol_count,
                 symbol_preview.join(", ")
             )
+        },
+    ));
+    fields.push((
+        "dynamic imports",
+        if dynamic_imports.is_empty() {
+            "none parsed".to_string()
+        } else {
+            dynamic_imports.iter().take(128).cloned().collect::<Vec<_>>().join(", ")
+        },
+    ));
+    fields.push((
+        "dynamic exports",
+        if dynamic_exports.is_empty() {
+            "none parsed".to_string()
+        } else {
+            dynamic_exports.iter().take(128).cloned().collect::<Vec<_>>().join(", ")
         },
     ));
     fields.push((
@@ -2669,9 +2708,9 @@ fn inspect_macho<R: Read + Seek>(
                                         (
                                             raw_address & 0x00FF_FFFF,
                                             0,
-                                            ((raw_address >> 28) & 0x0F) as u8,
+                                            ((raw_address >> 24) & 0x0F) as u8,
                                             raw_address & (1 << 30) != 0,
-                                            ((raw_address >> 25) & 0x03) as u8,
+                                            ((raw_address >> 28) & 0x03) as u8,
                                             false,
                                         )
                                     } else {
@@ -2863,10 +2902,19 @@ fn inspect_macho<R: Read + Seek>(
             (string_size as usize).min(MAX_TABLE_BYTES),
         )?;
         let mut names = Vec::new();
+        let mut imports = Vec::new();
+        let mut exports = Vec::new();
         if let (Some(symbols), Some(strings)) = (symbols, strings) {
-            for index in 0..count.min(128) {
+            for index in 0..count.min(256) {
                 let at = index * width;
                 let name_index = u32_at(&symbols, at, little).unwrap_or(0) as usize;
+                let symbol_type = symbols.get(at + 4).copied().unwrap_or(0);
+                let section_index = symbols.get(at + 5).copied().unwrap_or(0);
+                let value = if is_64 {
+                    u64_at(&symbols, at + 8, little).unwrap_or(0)
+                } else {
+                    u64::from(u32_at(&symbols, at + 8, little).unwrap_or(0))
+                };
                 if name_index == 0 || name_index >= strings.len() {
                     continue;
                 }
@@ -2876,14 +2924,30 @@ fn inspect_macho<R: Read + Seek>(
                     .position(|byte| *byte == 0)
                     .unwrap_or(tail.len());
                 let name = String::from_utf8_lossy(&tail[..end]).into_owned();
-                if !name.is_empty() {
-                    names.push(name);
+                if name.is_empty() {
+                    continue;
+                }
+                names.push(name.clone());
+                let is_external = symbol_type & 0x01 != 0;
+                let basic_type = symbol_type & 0x0e;
+                if is_external && basic_type == 0 && imports.len() < 128 {
+                    imports.push(name);
+                } else if is_external && basic_type != 0 && exports.len() < 128 {
+                    exports.push(format!("{name} @ {}", hex(value)));
                 }
             }
         }
         fields.push((
             "symbol table",
             format!("{symbol_count} symbols; names: {}", names.join(", ")),
+        ));
+        fields.push((
+            "symbol imports",
+            if imports.is_empty() { "none parsed".to_string() } else { imports.join(", ") },
+        ));
+        fields.push((
+            "symbol exports",
+            if exports.is_empty() { "none parsed".to_string() } else { exports.join(", ") },
         ));
     } else {
         fields.push(("symbol table", "LC_SYMTAB not present".to_string()));
