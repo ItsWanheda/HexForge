@@ -60,6 +60,7 @@ def write_minimal_aarch64_exit(path: Path) -> None:
     if len(header) != ELF_HEADER_SIZE or len(program_header) != PROGRAM_HEADER_SIZE:
         raise RuntimeError("internal ELF fixture layout size mismatch")
     path.write_bytes(image)
+    path.chmod(0o755)
 
 
 def run_json(executable: Path, arguments: list[str], label: str) -> dict:
