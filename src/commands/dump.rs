@@ -51,7 +51,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
             .module_names
             .iter()
             .take(256)
-            .map(|name| JsonValue::string(name));
+            .map(JsonValue::string);
         let exception = summary
             .exception
             .map(|(thread, code, address)| {
