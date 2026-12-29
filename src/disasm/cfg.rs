@@ -86,6 +86,12 @@ pub fn analyze_image(
                     &covered,
                     limits.max_functions.saturating_sub(functions.len()).min(128),
                 );
+                if !candidates.is_empty() {
+                    diagnostics.push(format!(
+                        "{} additional function candidates came from architecture-specific prologue heuristics; validate these lower-confidence boundaries",
+                        candidates.len()
+                    ));
+                }
                 for candidate in candidates {
                     known_function_starts.insert(candidate.address);
                     seeds.push_back(candidate);
@@ -213,6 +219,168 @@ fn seed_from_symbol(
         declared_size: symbol.size,
         architecture: symbol.architecture.or(Some(image_architecture)),
     }
+}
+
+
+const MAX_PROLOGUE_SCAN_BYTES: usize = 64 * 1024 * 1024;
+
+fn discover_prologue_seeds(
+    image: &ExecutableImage,
+    known_function_starts: &HashSet<u64>,
+    covered_ranges: &[(u64, u64)],
+    max_seeds: usize,
+) -> Vec<FunctionSeed> {
+    if max_seeds == 0 {
+        return Vec::new();
+    }
+    let architectures: Vec<DisasmArchitecture> = if image.architecture == DisasmArchitecture::Arm {
+        vec![DisasmArchitecture::Arm, DisasmArchitecture::Thumb]
+    } else {
+        vec![image.entrypoint_architecture.unwrap_or(image.architecture)]
+    };
+    let mut seeds = Vec::new();
+    let mut candidates = BTreeSet::new();
+    let mut remaining_scan_bytes = MAX_PROLOGUE_SCAN_BYTES;
+
+    'regions: for region in &image.regions {
+        let scan_length = region.bytes.len().min(remaining_scan_bytes);
+        if scan_length == 0 {
+            break;
+        }
+        remaining_scan_bytes = remaining_scan_bytes.saturating_sub(scan_length);
+        let bytes = &region.bytes[..scan_length];
+
+        for architecture in &architectures {
+            let alignment = match architecture {
+                DisasmArchitecture::X86_16
+                | DisasmArchitecture::X86_32
+                | DisasmArchitecture::X86_64 => 1,
+                DisasmArchitecture::Thumb => 2,
+                _ => 4,
+            };
+            let Ok(decoder) = Decoder::new(*architecture, image.endianness) else {
+                continue;
+            };
+            let mut offset = 0_usize;
+            while offset < bytes.len() {
+                if candidates.len() >= max_seeds.saturating_mul(8).max(64) {
+                    break 'regions;
+                }
+                let candidate_bytes = &bytes[offset..];
+                if !looks_like_prologue(*architecture, candidate_bytes, image.endianness) {
+                    offset = offset.saturating_add(alignment);
+                    continue;
+                }
+                let Some(address) = region.virtual_address.checked_add(offset as u64) else {
+                    offset = offset.saturating_add(alignment);
+                    continue;
+                };
+                if known_function_starts.contains(&address)
+                    || covered_ranges
+                        .iter()
+                        .any(|(start, end)| address >= *start && address < *end)
+                {
+                    offset = offset.saturating_add(alignment);
+                    continue;
+                }
+
+                let first = decoder.decode_one(
+                    candidate_bytes,
+                    region.file_offset.saturating_add(offset as u64),
+                    address,
+                );
+                let valid_sequence = first.ok().flatten().is_some_and(|decoded| {
+                    let Some(next) = decoded.instruction.next_address() else {
+                        return false;
+                    };
+                    let next_offset = usize::try_from(next.saturating_sub(region.virtual_address))
+                        .unwrap_or(usize::MAX);
+                    let Some(next_bytes) = bytes.get(next_offset..) else {
+                        return false;
+                    };
+                    decoder
+                        .decode_one(
+                            next_bytes,
+                            region.file_offset.saturating_add(next_offset as u64),
+                            next,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
+                if valid_sequence {
+                    candidates.insert((address, *architecture));
+                }
+                offset = offset.saturating_add(alignment);
+            }
+        }
+        if remaining_scan_bytes == 0 {
+            break;
+        }
+    }
+
+    for (address, architecture) in candidates.into_iter().take(max_seeds) {
+        seeds.push(FunctionSeed {
+            address,
+            name: format!("sub_{address:X}"),
+            source: "prologue-heuristic".to_string(),
+            declared_size: None,
+            architecture: Some(architecture),
+        });
+    }
+    seeds
+}
+
+fn looks_like_prologue(
+    architecture: DisasmArchitecture,
+    bytes: &[u8],
+    endianness: Endianness,
+) -> bool {
+    match architecture {
+        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 => {
+            bytes.starts_with(&[0x55, 0x89, 0xE5])
+                || bytes.starts_with(&[0x55, 0x8B, 0xEC])
+                || bytes.starts_with(&[0xF3, 0x0F, 0x1E, 0xFB, 0x55])
+        }
+        DisasmArchitecture::X86_64 => {
+            bytes.starts_with(&[0x55, 0x48, 0x89, 0xE5])
+                || bytes.starts_with(&[0x55, 0x48, 0x8B, 0xEC])
+                || bytes.starts_with(&[0xF3, 0x0F, 0x1E, 0xFA, 0x55])
+        }
+        DisasmArchitecture::Arm => read_word(bytes, endianness)
+            .is_some_and(|word| word & 0xFFFF_0000 == 0xE92D_0000),
+        DisasmArchitecture::Thumb => read_halfword(bytes, endianness)
+            .is_some_and(|halfword| halfword & 0xFE00 == 0xB400),
+        DisasmArchitecture::Aarch64 => read_word(bytes, endianness)
+            .is_some_and(|word| word & 0xFFC0_7FFF == 0xA980_7BFD),
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
+            read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0x27BD_0000)
+        }
+        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
+            read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0x9421_0000)
+        }
+        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => {
+            read_word(bytes, endianness).is_some_and(|word| {
+                word & 0x000F_FFFF == 0x0001_0113 && word & 0x8000_0000 != 0
+            })
+        }
+    }
+}
+
+fn read_word(bytes: &[u8], endianness: Endianness) -> Option<u32> {
+    let value: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
+    Some(match endianness {
+        Endianness::Little => u32::from_le_bytes(value),
+        Endianness::Big => u32::from_be_bytes(value),
+    })
+}
+
+fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
+    let value: [u8; 2] = bytes.get(..2)?.try_into().ok()?;
+    Some(match endianness {
+        Endianness::Little => u16::from_le_bytes(value),
+        Endianness::Big => u16::from_be_bytes(value),
+    })
 }
 
 fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
