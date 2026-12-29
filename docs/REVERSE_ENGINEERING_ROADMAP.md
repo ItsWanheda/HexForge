@@ -8,7 +8,7 @@ This roadmap describes the intended capability surface. A capability is not cons
 
 ## Engineering principles
 
-- **Read-only by default:** analysis never modifies the input artifact. Any future patching or rewriting operation must be explicit, separately named, and write to a new output unless the user opts in.
+- **Source-preserving analysis, explicit editing:** inspection and analysis never modify the input artifact. Editing and spoofing are explicit operations that write a verified copy to a new output path and never overwrite an existing destination.
 - **Offline-first:** core analysis must work without network access. No telemetry or remote submission of samples.
 - **Layered architecture:** format parsing, analysis engines, orchestration, and presentation remain separate modules.
 - **Defensive parsing:** treat every input as untrusted; enforce bounds, checked arithmetic, resource limits, and graceful errors.

@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn json_report_exposes_low_confidence_for_heuristic_functions() {
         let json = function("prologue-heuristic").json().to_json();
-        assert!(json.contains("\\"confidence\\":\\"low\\""));
-        assert!(json.contains("\\"discovery\\":\\"prologue-heuristic\\""));
+        assert!(json.contains("\"confidence\":\"low\""));
+        assert!(json.contains("\"discovery\":\"prologue-heuristic\""));
     }
 }
