@@ -88,7 +88,9 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         return Err(invalid("--bit-offset is only valid with --bits"));
     }
     if fill_byte.is_some() != fill_count.is_some() {
-        return Err(invalid("--fill-byte and --fill-count must be supplied together"));
+        return Err(invalid(
+            "--fill-byte and --fill-count must be supplied together",
+        ));
     }
     if fill_byte.is_some_and(|value| value > u8::MAX as u64) {
         return Err(invalid("--fill-byte must be between 0 and 255"));
@@ -122,10 +124,17 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         if replacement.is_empty() {
             return Err(invalid("--bytes must contain at least one byte"));
         }
-        ("bytes", offset.unwrap_or(0), replacement.clone(), replacement.len())
+        (
+            "bytes",
+            offset.unwrap_or(0),
+            replacement.clone(),
+            replacement.len(),
+        )
     } else if let Some(bit_payload) = bits {
         if offset.is_some() {
-            return Err(invalid("--offset is not valid with --bits; use --bit-offset"));
+            return Err(invalid(
+                "--offset is not valid with --bits; use --bit-offset",
+            ));
         }
         let bit_string = parse_bits(bit_payload)?;
         if bit_string.is_empty() {
@@ -160,7 +169,12 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
             return Err(invalid("--bit-offset is only valid with --bits"));
         }
         let replacement = encode_integer(value, integer_type, endian)?;
-        ("integer", offset.unwrap_or(0), replacement.clone(), replacement.len())
+        (
+            "integer",
+            offset.unwrap_or(0),
+            replacement.clone(),
+            replacement.len(),
+        )
     } else if let Some(value) = text {
         if bit_offset.is_some() {
             return Err(invalid("--bit-offset is only valid with --bits"));
@@ -169,15 +183,27 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         if replacement.is_empty() {
             return Err(invalid("--text must encode to at least one byte"));
         }
-        ("text", offset.unwrap_or(0), replacement.clone(), replacement.len())
+        (
+            "text",
+            offset.unwrap_or(0),
+            replacement.clone(),
+            replacement.len(),
+        )
     } else if let Some(field) = field {
         if bit_offset.is_some() || offset.is_some() {
-            return Err(invalid("byte and bit offsets cannot be combined with --field"));
+            return Err(invalid(
+                "byte and bit offsets cannot be combined with --field",
+            ));
         }
         let value = field_value.ok_or_else(|| invalid("--field requires --value"))?;
         let (field_offset, replacement) =
             resolve_spoof_field(&mut input_file, file_length, field, value)?;
-        ("spoof", field_offset, replacement.clone(), replacement.len())
+        (
+            "spoof",
+            field_offset,
+            replacement.clone(),
+            replacement.len(),
+        )
     } else {
         if bit_offset.is_some() {
             return Err(invalid("--bit-offset is only valid with --bits"));
@@ -386,7 +412,8 @@ fn parse_signed_integer(input: &str) -> Result<i128, Box<dyn Error>> {
         digits.parse::<u128>()
     }
     .map_err(|_| invalid("invalid signed integer value"))?;
-    let magnitude = i128::try_from(magnitude).map_err(|_| invalid("signed integer value overflows"))?;
+    let magnitude =
+        i128::try_from(magnitude).map_err(|_| invalid("signed integer value overflows"))?;
     if negative {
         magnitude
             .checked_neg()
@@ -399,17 +426,10 @@ fn parse_signed_integer(input: &str) -> Result<i128, Box<dyn Error>> {
 fn encode_text(value: &str, encoding: EditTextEncoding) -> Vec<u8> {
     match encoding {
         EditTextEncoding::Utf8 => value.as_bytes().to_vec(),
-        EditTextEncoding::Utf16Le => value
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect(),
-        EditTextEncoding::Utf16Be => value
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect(),
+        EditTextEncoding::Utf16Le => value.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        EditTextEncoding::Utf16Be => value.encode_utf16().flat_map(u16::to_be_bytes).collect(),
     }
 }
-
 
 fn resolve_spoof_field(
     file: &mut File,
@@ -418,25 +438,31 @@ fn resolve_spoof_field(
     value: &str,
 ) -> Result<(u64, Vec<u8>), Box<dyn Error>> {
     match field {
-        SpoofField::PeTimestamp
-        | SpoofField::PeSubsystem
-        | SpoofField::PeDllCharacteristics => {
+        SpoofField::PeTimestamp | SpoofField::PeSubsystem | SpoofField::PeDllCharacteristics => {
             let dos_header = read_range(file, 0, 64)?;
             if dos_header.get(..2) != Some(b"MZ") {
-                return Err(invalid("selected PE metadata field requires an MZ/PE executable"));
+                return Err(invalid(
+                    "selected PE metadata field requires an MZ/PE executable",
+                ));
             }
             let pe_offset = u64::from(u32::from_le_bytes(
-                dos_header[0x3C..0x40].try_into().expect("fixed DOS header range"),
+                dos_header[0x3C..0x40]
+                    .try_into()
+                    .expect("fixed DOS header range"),
             ));
             let signature = read_range(file, pe_offset, 4)?;
             if signature.as_slice() != b"PE\0\0" {
-                return Err(invalid("selected PE metadata field requires a valid PE signature"));
+                return Err(invalid(
+                    "selected PE metadata field requires a valid PE signature",
+                ));
             }
 
             match field {
                 SpoofField::PeTimestamp => {
-                    let timestamp = u32::try_from(parse_unsigned_integer(value)?)
-                        .map_err(|_| invalid("PE timestamp must fit in an unsigned 32-bit value"))?;
+                    let timestamp =
+                        u32::try_from(parse_unsigned_integer(value)?).map_err(|_| {
+                            invalid("PE timestamp must fit in an unsigned 32-bit value")
+                        })?;
                     Ok((pe_offset + 8, timestamp.to_le_bytes().to_vec()))
                 }
                 SpoofField::PeSubsystem | SpoofField::PeDllCharacteristics => {
@@ -458,9 +484,10 @@ fn resolve_spoof_field(
                     ) {
                         return Err(invalid("unsupported PE optional-header magic"));
                     }
-                    let replacement = u16::try_from(parse_unsigned_integer(value)?).map_err(|_| {
-                        invalid("PE metadata value must fit in an unsigned 16-bit value")
-                    })?;
+                    let replacement =
+                        u16::try_from(parse_unsigned_integer(value)?).map_err(|_| {
+                            invalid("PE metadata value must fit in an unsigned 16-bit value")
+                        })?;
                     let field_offset = optional
                         + match field {
                             SpoofField::PeSubsystem => 68,
@@ -475,7 +502,9 @@ fn resolve_spoof_field(
         SpoofField::ElfOsAbi | SpoofField::ElfAbiVersion => {
             let ident = read_range(file, 0, 16)?;
             if ident.get(..4) != Some(b"\x7FELF") {
-                return Err(invalid("selected ELF metadata field requires an ELF header"));
+                return Err(invalid(
+                    "selected ELF metadata field requires an ELF header",
+                ));
             }
             let replacement = u8::try_from(parse_unsigned_integer(value)?)
                 .map_err(|_| invalid("ELF identification value must fit in an unsigned byte"))?;
@@ -509,7 +538,9 @@ fn resolve_spoof_field(
             };
             let replacement = parse_hex_bytes(value)?;
             if replacement.len() != 16 {
-                return Err(invalid("Mach-O UUID replacement must contain exactly 16 bytes"));
+                return Err(invalid(
+                    "Mach-O UUID replacement must contain exactly 16 bytes",
+                ));
             }
 
             let header_size = if is_64 { 32_u64 } else { 28_u64 };
@@ -517,7 +548,9 @@ fn resolve_spoof_field(
             let command_count = read_u32_endian(&counts[..4], little)? as usize;
             let command_bytes = read_u32_endian(&counts[4..8], little)? as u64;
             if command_count > 4096 || command_bytes > 16 * 1024 * 1024 {
-                return Err(invalid("Mach-O load-command table exceeds spoof parser limits"));
+                return Err(invalid(
+                    "Mach-O load-command table exceeds spoof parser limits",
+                ));
             }
             let command_end = header_size
                 .checked_add(command_bytes)
@@ -534,18 +567,22 @@ fn resolve_spoof_field(
             let mut cursor = 0_usize;
             for index in 0..command_count {
                 let command = read_u32_endian(
-                    commands
-                        .get(cursor..cursor + 4)
-                        .ok_or_else(|| invalid(format!("Mach-O load command {index} is truncated")))?,
+                    commands.get(cursor..cursor + 4).ok_or_else(|| {
+                        invalid(format!("Mach-O load command {index} is truncated"))
+                    })?,
                     little,
                 )?;
                 let size = read_u32_endian(
-                    commands
-                        .get(cursor + 4..cursor + 8)
-                        .ok_or_else(|| invalid(format!("Mach-O load command {index} is truncated")))?,
+                    commands.get(cursor + 4..cursor + 8).ok_or_else(|| {
+                        invalid(format!("Mach-O load command {index} is truncated"))
+                    })?,
                     little,
                 )? as usize;
-                if size < 8 || cursor.checked_add(size).is_none_or(|end| end > commands.len()) {
+                if size < 8
+                    || cursor
+                        .checked_add(size)
+                        .is_none_or(|end| end > commands.len())
+                {
                     return Err(invalid(format!(
                         "Mach-O load command {index} has an invalid size"
                     )));
