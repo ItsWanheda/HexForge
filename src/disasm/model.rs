@@ -695,7 +695,6 @@ fn escape_dot(value: &str) -> String {
         .replace('\n', "\\n")
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{DisasmArchitecture, Function};
@@ -719,10 +718,7 @@ mod tests {
         for source in ["direct-call", "indirect-register-call"] {
             assert_eq!(function(source).discovery_confidence(), "medium");
         }
-        assert_eq!(
-            function("prologue-heuristic").discovery_confidence(),
-            "low"
-        );
+        assert_eq!(function("prologue-heuristic").discovery_confidence(), "low");
         assert_eq!(function("unclassified").discovery_confidence(), "unknown");
     }
 
