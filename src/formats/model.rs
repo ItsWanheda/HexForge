@@ -273,11 +273,11 @@ mod tests {
                     for candidate_size in 0..12_u64 {
                         let expected =
                             match (range_end, candidate_offset.checked_add(candidate_size)) {
-                            (Some(end), Some(candidate_end)) => {
-                                candidate_offset >= range_offset && candidate_end <= end
-                            }
-                            _ => false,
-                        };
+                                (Some(end), Some(candidate_end)) => {
+                                    candidate_offset >= range_offset && candidate_end <= end
+                                }
+                                _ => false,
+                            };
 
                         assert_eq!(
                             range.contains(FileOffset(candidate_offset), candidate_size),
