@@ -137,12 +137,27 @@ impl Decoder {
             }
         }
         let flow = classify_flow(self.architecture, &mnemonic, &operands, &groups);
-        let operand_details = detail
-            .arch_detail()
-            .operands()
-            .iter()
-            .map(|operand| format!("{operand:?}"))
-            .collect::<Vec<_>>();
+        let operand_details = if matches!(
+            self.architecture,
+            DisasmArchitecture::X86_16
+                | DisasmArchitecture::X86_32
+                | DisasmArchitecture::X86_64
+        ) {
+            detail
+                .arch_detail()
+                .operands()
+                .iter()
+                .map(|operand| format!("{operand:?}"))
+                .collect::<Vec<_>>()
+        } else if operands.is_empty() {
+            Vec::new()
+        } else {
+            // Capstone 0.14's ARM64 operand wrapper can panic when decoding an
+            // unknown operand enum from malformed bytes. Retain the textual
+            // operands for non-x86 architectures until a fallible decoder API
+            // is available instead of calling that infallible wrapper.
+            vec![operands.clone()]
+        };
         let registers_read = detail
             .regs_read()
             .iter()
@@ -459,6 +474,14 @@ mod tests {
             .unwrap();
         assert_eq!(call.instruction.flow, FlowKind::Call);
         assert_eq!(call.instruction.target, Some(0x402000));
+    }
+
+    #[test]
+    fn malformed_aarch64_operand_metadata_does_not_panic() {
+        let decoder = Decoder::new(DisasmArchitecture::Aarch64, Endianness::Little).unwrap();
+        let malformed = [0xF5, 0x01, 0x01, 0xD5, 0x3D];
+        let result = decoder.decode_one(&malformed, 0, 0x1000);
+        assert!(result.is_ok());
     }
 
     #[test]
