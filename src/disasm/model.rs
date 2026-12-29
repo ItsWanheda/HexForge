@@ -340,6 +340,134 @@ impl AnalysisReport {
         output
     }
 
+    pub fn assembly(&self) -> String {
+        let mut output = String::new();
+        output.push_str("# HexForge static disassembly listing\n");
+        output.push_str(&format!("# File: {}\n", self.path));
+        output.push_str(&format!(
+            "# Architecture: {} | Endianness: {:?}\n\n",
+            self.architecture.label(),
+            self.endianness
+        ));
+        if matches!(
+            self.architecture,
+            DisasmArchitecture::X86_16
+                | DisasmArchitecture::X86_32
+                | DisasmArchitecture::X86_64
+        ) {
+            output.push_str(".intel_syntax noprefix\n");
+        } else if matches!(
+            self.architecture,
+            DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+        ) {
+            output.push_str(".syntax unified\n");
+        }
+        output.push_str(".section .text\n\n");
+
+        for function in &self.functions {
+            let function_label = assembly_label(&function.name, function.address);
+            output.push_str(&format!(".globl {function_label}\n{function_label}:\n"));
+            let block_labels = function
+                .blocks
+                .iter()
+                .map(|block| (block.start, format!(".Lhexforge_{:X}", block.start)))
+                .collect::<BTreeMap<_, _>>();
+            for block in &function.blocks {
+                let label = block_labels
+                    .get(&block.start)
+                    .cloned()
+                    .unwrap_or_else(|| format!(".Lhexforge_{:X}", block.start));
+                output.push_str(&format!("{label}:\n"));
+                for instruction in &block.instructions {
+                    let mut operands = instruction.operands.clone();
+                    if let Some(target) = instruction.target {
+                        if let Some(label) = block_labels.get(&target) {
+                            operands = operands.replace(
+                                &format!("0x{target:x}"),
+                                label,
+                            );
+                            operands = operands.replace(
+                                &format!("0x{target:X}"),
+                                label,
+                            );
+                        }
+                    }
+                    if operands.is_empty() {
+                        output.push_str(&format!("    {}\n", instruction.mnemonic));
+                    } else {
+                        output.push_str(&format!(
+                            "    {} {}\n",
+                            instruction.mnemonic, operands
+                        ));
+                    }
+                }
+            }
+            output.push('\n');
+        }
+        output
+    }
+
+    pub fn call_graph_dot(&self) -> String {
+        let mut output = String::from(
+            "digraph HexForgeCallGraph {\n  graph [rankdir=LR];\n  node [fontname=\"monospace\"];\n",
+        );
+        let function_by_address = self
+            .functions
+            .iter()
+            .map(|function| (function.address, function))
+            .collect::<BTreeMap<_, _>>();
+        for function in &self.functions {
+            output.push_str(&format!(
+                "  f{:X} [shape=box,label=\"{}\\n0x{:X}\"];\n",
+                function.address,
+                escape_dot(&function.name),
+                function.address
+            ));
+        }
+
+        let mut external_targets = BTreeSet::new();
+        let mut edges = BTreeSet::new();
+        for xref in self
+            .cross_references
+            .iter()
+            .filter(|xref| xref.kind == XrefKind::Call)
+        {
+            let source = self.functions.iter().find(|function| {
+                function.blocks.iter().any(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .any(|instruction| instruction.address == xref.from)
+                })
+            });
+            let Some(source) = source else {
+                continue;
+            };
+            if function_by_address.contains_key(&xref.to) {
+                edges.insert((source.address, xref.to));
+            } else {
+                external_targets.insert(xref.to);
+                edges.insert((source.address, xref.to));
+            }
+        }
+
+        for target in external_targets {
+            output.push_str(&format!(
+                "  ext{:X} [shape=diamond,label=\"external\\n0x{:X}\"];\n",
+                target, target
+            ));
+        }
+        for (source, target) in edges {
+            if function_by_address.contains_key(&target) {
+                output.push_str(&format!("  f{:X} -> f{:X};\n", source, target));
+            } else {
+                output.push_str(&format!("  f{:X} -> ext{:X};\n", source, target));
+            }
+        }
+        output.push_str("}\n");
+        output
+    }
+
     pub fn dot(&self) -> String {
         let mut output = String::from("digraph HexForgeCFG {\n  graph [rankdir=TB];\n  node [shape=box,fontname=\"monospace\"];\n");
         for function in &self.functions {
@@ -362,6 +490,31 @@ impl AnalysisReport {
         }
         output.push_str("}\n");
         output
+    }
+}
+
+
+fn assembly_label(name: &str, address: u64) -> String {
+    let mut label = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | ' -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+}
+) {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if label.is_empty() || label.as_bytes()[0].is_ascii_digit() {
+        label.insert(0, '_');
+    }
+    if label == "_" {
+        format!("sub_{address:X}")
+    } else {
+        label
     }
 }
 
