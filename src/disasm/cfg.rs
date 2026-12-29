@@ -71,13 +71,13 @@ pub fn analyze_image(
         if !seen_seeds.insert(seed.address) {
             continue;
         }
-        let Some(region) = find_region(&image.regions, seed.address) else {
+        if find_region(&image.regions, seed.address).is_none() {
             diagnostics.push(format!(
                 "function seed '{}' at 0x{:X} is outside selected executable regions",
                 seed.name, seed.address
             ));
             continue;
-        };
+        }
         if instruction_total >= limits.max_instructions {
             diagnostics.push(format!(
                 "instruction limit reached: {}",
