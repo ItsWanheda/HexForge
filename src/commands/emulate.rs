@@ -2,16 +2,25 @@ use crate::output::JsonValue;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
+#[cfg(target_os = "linux")]
+use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Child, Command, Stdio};
+#[cfg(target_os = "linux")]
 use std::thread::{self, JoinHandle};
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 const MAX_RUNTIME_SECONDS: u64 = 30;
+#[cfg(target_os = "linux")]
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+#[cfg(target_os = "linux")]
 const MAX_GUEST_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "linux")]
 const MAX_GUEST_FILE_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(target_os = "linux")]
 const GUEST_TMPFS_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,7 +54,7 @@ pub fn run(
         let sysroot_label = sysroot
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "<provide --sysroot>".to_string());
-        let plan = build_qemu_args(qemu_name, &sysroot_label, "/sample");
+        let plan = build_qemu_args(&sysroot_label, "/sample");
         let requirements = [
             ("qemu", qemu_available),
             ("bubblewrap", bwrap_available),
@@ -220,7 +229,7 @@ fn read_u16(bytes: &[u8], offset: usize, endian: u8) -> Result<u16, Box<dyn Erro
     })
 }
 
-fn build_qemu_args(emulator: &str, sysroot: &str, sample: &str) -> Vec<OsString> {
+fn build_qemu_args(sysroot: &str, sample: &str) -> Vec<OsString> {
     vec![
         OsString::from("-L"),
         OsString::from(sysroot),
@@ -523,7 +532,7 @@ mod tests {
 
     #[test]
     fn builds_separate_qemu_arguments_for_paths_with_spaces() {
-        let args = build_qemu_args("qemu-x86_64", "/opt/guest sysroot", "/tmp/sample file");
+        let args = build_qemu_args("/opt/guest sysroot", "/tmp/sample file");
         let args = args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>();
         assert_eq!(args, vec!["-L", "/opt/guest sysroot", "-strace", "/tmp/sample file"]);
     }
