@@ -1,7 +1,8 @@
 #![no_main]
 
 use hexforge::binary::{parse_binary_pattern, parse_hex_pattern, search_bytes};
-use hexforge::formats::{elf, macho, png, zip};
+use hexforge::formats::{elf, executable, macho, png, zip};
+use std::io::Cursor;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -24,4 +25,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = macho::inspect(data);
     let _ = png::inspect(data);
     let _ = zip::inspect(data);
+
+    let mut reader = Cursor::new(data);
+    let prefix = &data[..data.len().min(64)];
+    let _ = executable::inspect(&mut reader, prefix, data.len() as u64);
 });
