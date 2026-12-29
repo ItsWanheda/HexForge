@@ -129,6 +129,7 @@ def validate_elf_compiler_object(
     fixture: Path,
     expected_machine: str,
     expected_byte_order: str,
+    expected_class: str = "32-bit (ELF32)",
 ) -> None:
     report = validate_structure(hexforge, fixture, "ELF")
     elf_reports = [
@@ -140,7 +141,7 @@ def validate_elf_compiler_object(
         )
     fields = elf_reports[0].get("fields", {})
     expected_fields = {
-        "class": "32-bit (ELF32)",
+        "class": expected_class,
         "byte order": expected_byte_order,
     }
     for field, expected in expected_fields.items():
@@ -183,7 +184,7 @@ def validate_elf_compiler_object(
         )
     print(
         f"Validated compiler ELF object: {fixture.name} | "
-        f"ELF32 | {expected_byte_order} | {expected_machine} | {section_count} sections"
+        f"{expected_class} | {expected_byte_order} | {expected_machine} | {section_count} sections"
     )
 
 
@@ -327,16 +328,23 @@ def main() -> int:
                 )
 
         if sys.platform == "linux":
-            elf32_fixtures = (
-                ("hexforge-elf32-i386.o", "x86", "little-endian"),
-                ("hexforge-elf32-mipsel.o", "MIPS", "little-endian"),
-                ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian"),
+            elf_fixtures = (
+                ("hexforge-elf32-i386.o", "x86", "little-endian", "32-bit (ELF32)"),
+                ("hexforge-elf32-mipsel.o", "MIPS", "little-endian", "32-bit (ELF32)"),
+                ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian", "32-bit (ELF32)"),
+                ("hexforge-elf32-arm.o", "ARM", "little-endian", "32-bit (ELF32)"),
+                ("hexforge-elf64-mipsel.o", "MIPS", "little-endian", "64-bit (ELF64)"),
+                ("hexforge-elf64-powerpc.o", "PowerPC", "big-endian", "64-bit (ELF64)"),
+                ("hexforge-elf64-riscv.o", "RISC-V", "little-endian", "64-bit (ELF64)"),
+                ("hexforge-elf64-aarch64.o", "AArch64", "little-endian", "64-bit (ELF64)"),
             )
-            for filename, machine, byte_order in elf32_fixtures:
+            for filename, machine, byte_order, elf_class in elf_fixtures:
                 object_file = temporary_root / filename
                 if not object_file.is_file():
                     raise RuntimeError(f"cross-architecture ELF fixture not found: {object_file}")
-                validate_elf_compiler_object(hexforge, object_file, machine, byte_order)
+                validate_elf_compiler_object(
+                    hexforge, object_file, machine, byte_order, elf_class
+                )
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
