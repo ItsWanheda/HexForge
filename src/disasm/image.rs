@@ -1019,7 +1019,21 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
         }
     }
 
-    let (offset, end, descriptor_cpu, _subtype, _) = slices[slice_index];
+    // The fat header describes each slice by its exact CPU type/subtype pair.
+    // Validate every member, not only the selected slice, so an invalid descriptor
+    // cannot be hidden by choosing a different --slice-index.
+    for (offset, end, descriptor_cpu, descriptor_subtype, index) in &slices {
+        let start = usize::try_from(*offset)
+            .map_err(|_| format!("Mach-O slice {index} offset does not fit this platform"))?;
+        let finish = usize::try_from(*end)
+            .map_err(|_| format!("Mach-O slice {index} end does not fit this platform"))?;
+        let slice = data
+            .get(start..finish)
+            .ok_or_else(|| format!("universal Mach-O slice {index} exceeds file bounds"))?;
+        validate_macho_slice_header(slice, *descriptor_cpu, *descriptor_subtype, *index)?;
+    }
+
+    let (offset, end, descriptor_cpu, _descriptor_subtype, _) = slices[slice_index];
     let start =
         usize::try_from(offset).map_err(|_| "Mach-O slice offset does not fit this platform")?;
     let finish = usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
@@ -1038,6 +1052,52 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
     }
     Ok(image)
 }
+fn validate_macho_slice_header(
+    slice: &[u8],
+    descriptor_cpu: u32,
+    descriptor_subtype: u32,
+    slice_index: usize,
+) -> Result<(), String> {
+    let magic = slice
+        .get(..4)
+        .ok_or_else(|| format!("universal Mach-O slice {slice_index} has a truncated header"))?;
+    let is_little_endian =
+        matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
+    let is_64_bit = matches!(magic, [0xCF, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCF]);
+    if !matches!(
+        magic,
+        [0xCE, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCE]
+            | [0xCF, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCF]
+    ) {
+        return Err(format!(
+            "universal Mach-O slice {slice_index} does not contain a thin Mach-O header"
+        ));
+    }
+    let header_size = if is_64_bit { 32 } else { 28 };
+    if slice.len() < header_size {
+        return Err(format!(
+            "universal Mach-O slice {slice_index} has a truncated {header_size}-byte thin header"
+        ));
+    }
+    let thin_cpu = read_u32(slice, 4, is_little_endian)
+        .ok_or_else(|| format!("universal Mach-O slice {slice_index} has no CPU type"))?;
+    let thin_subtype = read_u32(slice, 8, is_little_endian)
+        .ok_or_else(|| format!("universal Mach-O slice {slice_index} has no CPU subtype"))?;
+    if thin_cpu != descriptor_cpu {
+        return Err(format!(
+            "universal Mach-O slice {slice_index} CPU type descriptor (0x{descriptor_cpu:X}) does not match thin header (0x{thin_cpu:X})"
+        ));
+    }
+    if thin_subtype != descriptor_subtype {
+        return Err(format!(
+            "universal Mach-O slice {slice_index} CPU subtype descriptor (0x{descriptor_subtype:X}) does not match thin header (0x{thin_subtype:X})"
+        ));
+    }
+    Ok(())
+}
+
 fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<ExecutableImage, String> {
     let magic = data.get(..4).ok_or("truncated Mach-O magic")?;
     let little = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
@@ -1416,6 +1476,76 @@ mod tests {
         assert_eq!(image.regions.len(), 1);
         assert_eq!(image.regions[0].name, ".text");
         std::fs::remove_file(file).unwrap();
+    }
+
+    fn universal_macho_with_subtypes(descriptor_subtype: u32, thin_subtype: u32) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 64];
+        bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
+        bytes[4..8].copy_from_slice(&1_u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&0x0100_0007_u32.to_be_bytes());
+        bytes[12..16].copy_from_slice(&descriptor_subtype.to_be_bytes());
+        bytes[16..20].copy_from_slice(&32_u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&32_u32.to_be_bytes());
+        bytes[24..28].copy_from_slice(&2_u32.to_be_bytes());
+
+        bytes[32..36].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[36..40].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+        bytes[40..44].copy_from_slice(&thin_subtype.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn validates_universal_macho_cpu_type_and_subtype_against_thin_header() {
+        let bytes = universal_macho_with_subtypes(3, 3);
+        let image = load_image_from_bytes(
+            Path::new("matching-universal-macho"),
+            &bytes,
+            &ImageOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(image.architecture, DisasmArchitecture::X86_64);
+
+        let mismatched_subtype = universal_macho_with_subtypes(8, 3);
+        let error = load_image_from_bytes(
+            Path::new("mismatched-universal-macho"),
+            &mismatched_subtype,
+            &ImageOptions::default(),
+        )
+        .unwrap_err();
+        assert!(error.contains("CPU subtype descriptor"));
+    }
+
+    #[test]
+    fn validates_unselected_universal_macho_slice_descriptors() {
+        let mut bytes = vec![0_u8; 96];
+        bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
+        bytes[4..8].copy_from_slice(&2_u32.to_be_bytes());
+
+        for index in 0..2 {
+            let at = 8 + index * 20;
+            bytes[at..at + 4].copy_from_slice(&0x0100_0007_u32.to_be_bytes());
+            let subtype = if index == 0 { 3_u32 } else { 8_u32 };
+            bytes[at + 4..at + 8].copy_from_slice(&subtype.to_be_bytes());
+            let offset = if index == 0 { 48_u32 } else { 72_u32 };
+            bytes[at + 8..at + 12].copy_from_slice(&offset.to_be_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&24_u32.to_be_bytes());
+            bytes[at + 16..at + 20].copy_from_slice(&3_u32.to_be_bytes());
+
+            let start = offset as usize;
+            bytes[start..start + 4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+            bytes[start + 4..start + 8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+            bytes[start + 8..start + 12].copy_from_slice(&3_u32.to_le_bytes());
+        }
+
+        let mut options = ImageOptions::default();
+        options.slice_index = 0;
+        let error = load_image_from_bytes(
+            Path::new("invalid-unselected-universal-macho"),
+            &bytes,
+            &options,
+        )
+        .unwrap_err();
+        assert!(error.contains("slice 1 CPU subtype descriptor"));
     }
 
     #[test]
