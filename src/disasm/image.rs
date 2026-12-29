@@ -1388,8 +1388,9 @@ fn read_u64(bytes: &[u8], offset: usize, little: bool) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_image, ImageOptions};
-    use crate::disasm::model::DisasmArchitecture;
+    use super::{load_image, load_image_from_bytes, ImageOptions};
+    use crate::disasm::model::{AnalysisLimits, DisasmArchitecture, XrefKind};
+    use crate::disasm::cfg::analyze_image;
     use std::path::Path;
 
     #[test]
@@ -1475,5 +1476,78 @@ mod tests {
         assert_eq!(elf_architecture(21, false), None);
     }
 
+
+
+    #[test]
+    fn resolves_pe_import_names_through_iat_and_disassembly_cross_references() {
+        let mut bytes = vec![0_u8; 0x700];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        bytes[0x86..0x88].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+
+        let optional = 0x98;
+        bytes[optional..optional + 2].copy_from_slice(&0x20B_u16.to_le_bytes());
+        bytes[optional + 16..optional + 20].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 24..optional + 32].copy_from_slice(&0x140000000_u64.to_le_bytes());
+        bytes[optional + 32..optional + 36].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[optional + 36..optional + 40].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 56..optional + 60].copy_from_slice(&0x3000_u32.to_le_bytes());
+        bytes[optional + 60..optional + 64].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[optional + 108..optional + 112].copy_from_slice(&16_u32.to_le_bytes());
+        let import_directory = optional + 112 + 8;
+        bytes[import_directory..import_directory + 4].copy_from_slice(&0x2000_u32.to_le_bytes());
+        bytes[import_directory + 4..import_directory + 8].copy_from_slice(&40_u32.to_le_bytes());
+
+        let section_table = optional + 240;
+        bytes[section_table..section_table + 8].copy_from_slice(b".text\0\0\0");
+        bytes[section_table + 8..section_table + 12].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 12..section_table + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
+        bytes[section_table + 16..section_table + 20].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 20..section_table + 24].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[section_table + 36..section_table + 40].copy_from_slice(&0x60000020_u32.to_le_bytes());
+
+        let idata = section_table + 40;
+        bytes[idata..idata + 8].copy_from_slice(b".idata\0\0");
+        bytes[idata + 8..idata + 12].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[idata + 12..idata + 16].copy_from_slice(&0x2000_u32.to_le_bytes());
+        bytes[idata + 16..idata + 20].copy_from_slice(&0x200_u32.to_le_bytes());
+        bytes[idata + 20..idata + 24].copy_from_slice(&0x400_u32.to_le_bytes());
+        bytes[idata + 36..idata + 40].copy_from_slice(&0xC0000040_u32.to_le_bytes());
+
+        // x86-64: call qword ptr [rip + 0x104A], targeting IAT slot 0x140002050.
+        bytes[0x200..0x206].copy_from_slice(&[0xFF, 0x15, 0x4A, 0x10, 0x00, 0x00]);
+        bytes[0x206] = 0xC3;
+
+        // Import descriptor: OriginalFirstThunk 0x2040, DLL name 0x2060, IAT 0x2050.
+        bytes[0x400..0x404].copy_from_slice(&0x2040_u32.to_le_bytes());
+        bytes[0x40C..0x410].copy_from_slice(&0x2060_u32.to_le_bytes());
+        bytes[0x410..0x414].copy_from_slice(&0x2050_u32.to_le_bytes());
+        bytes[0x440..0x448].copy_from_slice(&0x2070_u64.to_le_bytes());
+        bytes[0x450..0x458].copy_from_slice(&0x2070_u64.to_le_bytes());
+        bytes[0x460..0x46D].copy_from_slice(b"KERNEL32.dll\0");
+        bytes[0x470..0x472].copy_from_slice(&7_u16.to_le_bytes());
+        bytes[0x472..0x47E].copy_from_slice(b"CreateFileW\0");
+
+        let image = load_image_from_bytes(
+            Path::new("imported-pe.exe"),
+            &bytes,
+            &ImageOptions::default(),
+        )
+        .unwrap();
+        assert!(image.data_symbols.iter().any(|symbol| {
+            symbol.address == 0x140002050 && symbol.name == "KERNEL32.dll!CreateFileW"
+        }));
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert!(report.cross_references.iter().any(|xref| {
+            xref.kind == XrefKind::Import
+                && xref.to == 0x140002050
+                && xref.target_name.as_deref() == Some("KERNEL32.dll!CreateFileW")
+        }));
+        assert!(report.call_graph_dot().contains("KERNEL32.dll!CreateFileW"));
+    }
 
 }
