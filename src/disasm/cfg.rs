@@ -30,6 +30,15 @@ pub fn analyze_image(
     user_entries: &[u64],
     limits: AnalysisLimits,
 ) -> Result<AnalysisReport, String> {
+    analyze_image_ref(&image, user_entries, limits)
+}
+
+/// Borrowed-image variant used by library clients to avoid cloning executable regions.
+pub fn analyze_image_ref(
+    image: &ExecutableImage,
+    user_entries: &[u64],
+    limits: AnalysisLimits,
+) -> Result<AnalysisReport, String> {
     let mut seeds = VecDeque::new();
     if let Some(entrypoint) = image.entrypoint {
         seeds.push_back(FunctionSeed {
@@ -202,8 +211,8 @@ pub fn analyze_image(
     functions.sort_by_key(|function| function.address);
 
     Ok(AnalysisReport {
-        path: image.path,
-        format: image.format,
+        path: image.path.clone(),
+        format: image.format.clone(),
         architecture: image.architecture,
         endianness: image.endianness,
         entrypoint: image.entrypoint,

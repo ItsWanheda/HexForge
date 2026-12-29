@@ -5,7 +5,8 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 ## Project structure
 
 - src/main.rs: application entry point, process exit-code mapping, and top-level error handling.
-- src/lib.rs: public library surface shared by the CLI and fuzz targets.
+- src/lib.rs: crate entry point shared by the CLI, library consumers, and fuzz targets.
+- src/api/: public workbench contracts for loaders, architecture providers, disassemblers, analysis pipelines, reports, and copy-only patching.
 - src/io_utils.rs: read-only file opening, interrupted-read retry, and short-read filling.
 - src/cli.rs: Clap command definitions, enums, and numeric argument parsing.
 - src/binary.rs: reusable pattern parsing and bounded-memory byte search.
@@ -13,6 +14,12 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 - src/formats/: bounded format readers for ELF, PE, Mach-O, PNG, and ZIP, plus PDF header recognition. executable.rs performs detailed read-only executable table analysis; model.rs contains shared address, range, architecture, endianness, diagnostic, and resource-limit types.
 - src/output.rs: versioned JSON serialization and text rendering for aggregate file-level reports.
 - tests/: command integration tests and binary-analysis regression tests.
+
+## Public library API
+
+The `hexforge::api` module is the supported high-level library entry point. Its loader and architecture-provider traits feed an ordered analysis pipeline; the built-in Capstone pass uses the same CFG/function/xref analyser as the CLI. Shared executable, instruction, function, block, and cross-reference models are re-exported through `api::model`. Reports expose versioned JSON and text serialization.
+
+The patch API accepts bounded same-length replacements, checks optional expected bytes, writes only to a new path, and verifies the resulting copy with SHA-256. It never writes to the source artifact. See [API.md](API.md) for usage and the E1 completion boundary.
 
 ## Read-only input model
 

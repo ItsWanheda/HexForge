@@ -88,6 +88,12 @@ cargo install --git https://github.com/ItsWanheda/HexForge.git --branch v0.2.0
 
 Release downloads will be published by the tag-driven workflow when a version tag is created. No stable `v0.2.0` release is being claimed by this development branch.
 
+## Rust library API
+
+HexForge also exposes a reusable Rust API for executable-image loading, architecture resolution, disassembly, composable analysis passes, structured reports, and verified copy-only patching. The API uses the same bounded parsers and analysis engines as the CLI.
+
+See [the Library API guide](docs/API.md) for path-based and in-memory analysis examples, extension traits, report schemas, and guarded patch workflows.
+
 ## Command examples
 
 ### Inspect bytes

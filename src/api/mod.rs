@@ -1,0 +1,48 @@
+//! Stable, reusable Rust interfaces for HexForge's local reverse-engineering engines.
+//!
+//! The API shares the same bounded parsers and Capstone-backed CFG analysis used by
+//! the CLI. Inspection is source-preserving; explicit patch operations only write
+//! a verified copy to a new path.
+
+/// Current public library API major version.
+pub const API_VERSION: u32 = 1;
+
+pub mod analysis;
+pub mod architecture;
+pub mod disassembly;
+pub mod error;
+pub mod loader;
+pub mod patch;
+pub mod report;
+
+/// Shared file, address, executable-image, instruction, CFG, function, and xref models.
+pub mod model {
+    pub use crate::disasm::model::{
+        AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, DataSymbol,
+        DisasmArchitecture, ExecutableImage, FlowKind, Function, FunctionSymbol, Instruction,
+        XrefKind,
+    };
+    pub use crate::formats::model::{
+        AddressMap, AddressMapping, ByteRange, Diagnostic, DiagnosticSeverity, Endianness,
+        FileOffset, RelativeVirtualAddress, ResourceLimits, VirtualAddress,
+    };
+}
+
+pub use analysis::{
+    AnalysisContext, AnalysisPass, AnalysisPipeline, AnalysisRequest, AnalysisResult,
+    DisassemblyPass, Workbench,
+};
+pub use architecture::{
+    ArchitectureProfile, ArchitectureProvider, ImageMetadataArchitectureProvider,
+};
+pub use disassembly::{CapstoneDisassembler, Disassembler};
+pub use error::WorkbenchError;
+pub use loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
+pub use patch::{
+    apply_patch_copy, PatchError, PatchOperation, PatchReport, PatchSet,
+};
+pub use report::WorkbenchReport;
+
+/// Parse supported executable structures using the same implementation as the CLI.
+pub use crate::formats::inspect as inspect_structures;
+pub use crate::formats::StructureReport;
