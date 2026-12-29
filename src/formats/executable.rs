@@ -33,6 +33,7 @@ struct ElfSection {
     offset: u64,
     size: u64,
     link: u32,
+    info: u32,
     entry_size: u64,
 }
 
@@ -336,6 +337,35 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
             "none".to_string()
         } else {
             section_lines.join("\n")
+        },
+    ));
+
+    let mut note_ranges = segments
+        .iter()
+        .filter(|(kind, _, _, file_bytes, _)| *kind == 4 && *file_bytes > 0)
+        .map(|(_, offset, _, file_bytes, _)| (*offset, *file_bytes))
+        .collect::<Vec<_>>();
+    if note_ranges.is_empty() {
+        note_ranges.extend(
+            sections
+                .iter()
+                .filter(|section| section.section_type == 7 && section.size > 0)
+                .map(|section| (section.offset, section.size)),
+        );
+    }
+    let mut notes = Vec::new();
+    let mut note_errors = Vec::new();
+    for (offset, size) in note_ranges.into_iter().take(32) {
+        let (parsed, errors) = elf_note_report(file, file_size, offset, size, little)?;
+        notes.extend(parsed);
+        note_errors.extend(errors);
+    }
+    fields.push((
+        "notes and build IDs",
+        if notes.is_empty() {
+            "no note records parsed".to_string()
+        } else {
+            notes.join("\\n")
         },
     ));
 
@@ -1528,12 +1558,13 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             if let Some(table) = read_at(file, file_size, shoff, table_len)? {
                 for index in 0..shnum {
                     let at = index * shentsize;
-                    let (address, offset, size, link, entry_size) = if is_64 {
+                    let (address, offset, size, link, info, entry_size) = if is_64 {
                         (
                             u64_at(&table, at + 16, little).unwrap_or(0),
                             u64_at(&table, at + 24, little).unwrap_or(0),
                             u64_at(&table, at + 32, little).unwrap_or(0),
                             u32_at(&table, at + 40, little).unwrap_or(0),
+                            u32_at(&table, at + 44, little).unwrap_or(0),
                             u64_at(&table, at + 56, little).unwrap_or(0),
                         )
                     } else {
@@ -1542,6 +1573,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                             u64::from(u32_at(&table, at + 16, little).unwrap_or(0)),
                             u64::from(u32_at(&table, at + 20, little).unwrap_or(0)),
                             u32_at(&table, at + 24, little).unwrap_or(0),
+                            u32_at(&table, at + 28, little).unwrap_or(0),
                             u64::from(u32_at(&table, at + 36, little).unwrap_or(0)),
                         )
                     };
@@ -1552,6 +1584,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                         offset,
                         size,
                         link,
+                        info,
                         entry_size,
                     });
                 }
@@ -1618,6 +1651,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let mut symbol_count = 0_u64;
     let mut symbol_preview = Vec::new();
     let mut relocation_count = 0_u64;
+    let mut relocation_preview = Vec::new();
     let mut needed = Vec::new();
     for section in &sections {
         if section.section_type == 2 || section.section_type == 11 {
@@ -1674,9 +1708,67 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 }
             ));
         } else if section.section_type == 4 || section.section_type == 9 {
-            let width = usize::try_from(section.entry_size).unwrap_or(0);
-            if width > 0 {
-                relocation_count = relocation_count.saturating_add(section.size / width as u64);
+            let with_addend = section.section_type == 4;
+            let expected_width = match (is_64, with_addend) {
+                (true, true) => 24_usize,
+                (true, false) => 16_usize,
+                (false, true) => 12_usize,
+                (false, false) => 8_usize,
+            };
+            let width = usize::try_from(section.entry_size).unwrap_or(expected_width);
+            if width < expected_width {
+                continue;
+            }
+            let count = section.size / width as u64;
+            relocation_count = relocation_count.saturating_add(count);
+            let table_bytes = usize::try_from(section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            if let Some(relocations) = read_at(file, file_size, section.offset, table_bytes)? {
+                for index in 0..count.min(64) {
+                    let at = index as usize * width;
+                    if at + expected_width > relocations.len() {
+                        break;
+                    }
+                    let (target, info) = if is_64 {
+                        (
+                            u64_at(&relocations, at, little).unwrap_or(0),
+                            u64_at(&relocations, at + 8, little).unwrap_or(0),
+                        )
+                    } else {
+                        (
+                            u64::from(u32_at(&relocations, at, little).unwrap_or(0)),
+                            u64::from(u32_at(&relocations, at + 4, little).unwrap_or(0)),
+                        )
+                    };
+                    let symbol_index = if is_64 { info >> 32 } else { info >> 8 };
+                    let relocation_type = if is_64 { info as u32 } else { (info & 0xFF) as u32 };
+                    let target_section = sections
+                        .get(section.info as usize)
+                        .map(|target| section_name(target.name_offset))
+                        .unwrap_or_else(|| "<unknown target section>".to_string());
+                    let addend = if with_addend {
+                        if is_64 {
+                            format!(", addend {}", u64_at(&relocations, at + 16, little).unwrap_or(0) as i64)
+                        } else {
+                            format!(", addend {}", u32_at(&relocations, at + 8, little).unwrap_or(0) as i32)
+                        }
+                    } else {
+                        String::new()
+                    };
+                    if relocation_preview.len() < 64 {
+                        relocation_preview.push(format!(
+                            "{} -> {} at {}: type {} ({}), symbol #{}{}",
+                            section_name(section.name_offset),
+                            target_section,
+                            hex(target),
+                            relocation_type,
+                            elf_relocation_type(machine, relocation_type),
+                            symbol_index,
+                            addend
+                        ));
+                    }
+                }
+            } else {
+                note_errors.push(format!("relocation table at {} is outside file bounds", hex(section.offset)));
             }
         } else if section.section_type == 6 && (section.link as usize) < sections.len() {
             let strings_section = &sections[section.link as usize];
@@ -1744,7 +1836,14 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     ));
     fields.push((
         "relocations",
-        format!("{relocation_count} relocation entries across REL/RELA sections"),
+        format!(
+            "{relocation_count} relocation entries across REL/RELA sections{}",
+            if relocation_preview.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", relocation_preview.join("\n"))
+            }
+        ),
     ));
     fields.push((
         "shared-library dependencies",
@@ -1778,6 +1877,7 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             ));
         }
     }
+    validation.extend(note_errors);
     fields.push((
         "validation",
         if validation.is_empty() {
@@ -1791,6 +1891,121 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         format: "ELF",
         fields,
     })
+}
+
+
+fn elf_note_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    offset: u64,
+    size: u64,
+    little: bool,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let read_size = usize::try_from(size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+    let Some(bytes) = read_at(file, file_size, offset, read_size)? else {
+        errors.push("ELF note region is outside file bounds".to_string());
+        return Ok((lines, errors));
+    };
+    let mut cursor = 0_usize;
+    let mut notes = 0_usize;
+    while cursor.checked_add(12).is_some_and(|end| end <= bytes.len()) && notes < 256 {
+        let name_size = u32_at(&bytes, cursor, little).unwrap_or(0) as usize;
+        let description_size = u32_at(&bytes, cursor + 4, little).unwrap_or(0) as usize;
+        let note_type = u32_at(&bytes, cursor + 8, little).unwrap_or(0);
+        cursor += 12;
+        let name_end = cursor.checked_add(name_size);
+        let Some(name_end) = name_end.filter(|end| *end <= bytes.len()) else {
+            errors.push("ELF note name exceeds note region".to_string());
+            break;
+        };
+        let name = String::from_utf8_lossy(&bytes[cursor..name_end])
+            .trim_end_matches('\0')
+            .to_string();
+        let Some(description_start) = name_end.checked_add(3).map(|value| value & !3) else {
+            errors.push("ELF note description offset overflow".to_string());
+            break;
+        };
+        let description_end = description_start.checked_add(description_size);
+        let Some(description_end) = description_end.filter(|end| *end <= bytes.len()) else {
+            errors.push("ELF note description exceeds note region".to_string());
+            break;
+        };
+        let description = &bytes[description_start..description_end];
+        if name == "GNU" && note_type == 3 {
+            lines.push(format!("GNU build ID: {}", bytes_to_hex(description)));
+        } else if name == "GNU" && note_type == 1 && description.len() >= 16 {
+            let os = u32_at(description, 0, little).unwrap_or(0);
+            let major = u32_at(description, 4, little).unwrap_or(0);
+            let minor = u32_at(description, 8, little).unwrap_or(0);
+            let patch = u32_at(description, 12, little).unwrap_or(0);
+            lines.push(format!("GNU ABI tag: OS {os}, version {major}.{minor}.{patch}"));
+        } else {
+            lines.push(format!(
+                "note: owner {name:?}, type {}, description {} bytes",
+                hex(u64::from(note_type)),
+                description_size
+            ));
+        }
+        let Some(next) = description_end.checked_add(3).map(|value| value & !3) else {
+            errors.push("ELF note cursor overflow".to_string());
+            break;
+        };
+        if next <= cursor {
+            errors.push("ELF note parser made no forward progress".to_string());
+            break;
+        }
+        cursor = next;
+        notes += 1;
+    }
+    if notes == 256 {
+        errors.push("ELF note traversal reached 256-entry limit".to_string());
+    }
+    if size > MAX_TABLE_BYTES as u64 {
+        errors.push(format!("ELF note region truncated to {} bytes by parser limit", MAX_TABLE_BYTES));
+    }
+    Ok((lines, errors))
+}
+
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn elf_virtual_to_file_offset(
+    segments: &[(u32, u64, u64, u64, u64)],
+    address: u64,
+    length: u64,
+    file_size: u64,
+) -> Option<u64> {
+    let end = address.checked_add(length)?;
+    for (kind, offset, virtual_address, file_size_segment, _) in segments {
+        if *kind != 1 {
+            continue;
+        }
+        let segment_end = virtual_address.checked_add(*file_size_segment)?;
+        if address < *virtual_address || end > segment_end {
+            continue;
+        }
+        let delta = address.checked_sub(*virtual_address)?;
+        let file_offset = offset.checked_add(delta)?;
+        if file_offset.checked_add(length)? <= file_size {
+            return Some(file_offset);
+        }
+    }
+    None
+}
+
+
+fn elf_relocation_type(machine: u16, value: u32) -> &'static str {
+    match machine {
+        3 => match value { 1 => "R_386_32", 2 => "R_386_PC32", 6 => "R_386_GLOB_DAT", 7 => "R_386_JMP_SLOT", 8 => "R_386_RELATIVE", _ => "R_386_OTHER" },
+        62 => match value { 1 => "R_X86_64_64", 2 => "R_X86_64_PC32", 6 => "R_X86_64_GLOB_DAT", 7 => "R_X86_64_JUMP_SLOT", 8 => "R_X86_64_RELATIVE", 10 => "R_X86_64_32", 11 => "R_X86_64_32S", _ => "R_X86_64_OTHER" },
+        40 => match value { 2 => "R_ARM_ABS32", 3 => "R_ARM_REL32", 21 => "R_ARM_GLOB_DAT", 22 => "R_ARM_JUMP_SLOT", 23 => "R_ARM_RELATIVE", _ => "R_ARM_OTHER" },
+        183 => match value { 257 => "R_AARCH64_ABS64", 258 => "R_AARCH64_ABS32", 260 => "R_AARCH64_PREL64", 1025 => "R_AARCH64_GLOB_DAT", 1026 => "R_AARCH64_JUMP_SLOT", 1027 => "R_AARCH64_RELATIVE", _ => "R_AARCH64_OTHER" },
+        243 => match value { 1 => "R_RISCV_32", 2 => "R_RISCV_64", 3 => "R_RISCV_RELATIVE", 5 => "R_RISCV_JUMP_SLOT", _ => "R_RISCV_OTHER" },
+        _ => "architecture-specific relocation",
+    }
 }
 
 fn elf_type(value: u16) -> &'static str {
