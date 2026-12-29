@@ -1,4 +1,5 @@
 pub mod elf;
+pub mod executable;
 pub mod macho;
 pub mod pe;
 pub mod png;
@@ -21,13 +22,8 @@ pub fn inspect(path: &Path) -> io::Result<Vec<StructureReport>> {
     let header = &prefix[..count];
 
     let mut reports = Vec::new();
-    if let Some(report) = elf::inspect(header) {
-        reports.push(report);
-    }
-    if let Some(report) = macho::inspect(header) {
-        reports.push(report);
-    }
-    if let Some(report) = pe::inspect(&mut file, header)? {
+    let file_size = file.metadata()?.len();
+    if let Some(report) = executable::inspect(&mut file, header, file_size)? {
         reports.push(report);
     }
     if let Some(report) = png::inspect(header) {
