@@ -784,52 +784,105 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
         }
         return parse_macho_thin(path, data, 0);
     }
+
     let little = matches!(magic, [0xBE, 0xBA, 0xFE, 0xCA] | [0xBF, 0xBA, 0xFE, 0xCA]);
     let fat64 = matches!(magic, [0xCA, 0xFE, 0xBA, 0xBF] | [0xBF, 0xBA, 0xFE, 0xCA]);
     let count = read_u32(data, 4, little).unwrap_or(0) as usize;
-    if count > 128 || slice_index >= count {
+    if count == 0 || count > 128 || slice_index >= count {
         return Err(format!(
             "universal Mach-O slice index {slice_index} is invalid (slice count {count})"
         ));
     }
-    let width = if fat64 { 32 } else { 20 };
+    let width = if fat64 { 32_usize } else { 20_usize };
+    let table_bytes = count
+        .checked_mul(width)
+        .ok_or("fat architecture table size overflow")?;
     let table_end = 8_usize
-        .checked_add(
-            count
-                .checked_mul(width)
-                .ok_or("fat architecture table overflow")?,
-        )
+        .checked_add(table_bytes)
         .ok_or("fat architecture table end overflow")?;
-    if table_end > data.len() {
-        return Err("universal Mach-O architecture table is truncated".to_string());
+    let table = data
+        .get(8..table_end)
+        .ok_or("universal Mach-O architecture table is truncated")?;
+
+    let mut slices = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = index * width;
+        let cpu = read_u32(table, at, little).unwrap_or(0);
+        let subtype = read_u32(table, at + 4, little).unwrap_or(0);
+        let (offset, size, alignment) = if fat64 {
+            (
+                read_u64(table, at + 8, little).unwrap_or(0),
+                read_u64(table, at + 16, little).unwrap_or(0),
+                read_u32(table, at + 24, little).unwrap_or(u32::MAX),
+            )
+        } else {
+            (
+                u64::from(read_u32(table, at + 8, little).unwrap_or(0)),
+                u64::from(read_u32(table, at + 12, little).unwrap_or(0)),
+                read_u32(table, at + 16, little).unwrap_or(u32::MAX),
+            )
+        };
+        if alignment >= 64 {
+            return Err(format!(
+                "universal Mach-O slice {index} has invalid alignment exponent {alignment}"
+            ));
+        }
+        let alignment_bytes = 1_u64 << alignment;
+        if offset % alignment_bytes != 0 {
+            return Err(format!(
+                "universal Mach-O slice {index} offset 0x{offset:X} violates {alignment_bytes}-byte alignment"
+            ));
+        }
+        if offset < table_end as u64 {
+            return Err(format!(
+                "universal Mach-O slice {index} overlaps its architecture table"
+            ));
+        }
+        if size < 4 {
+            return Err(format!("universal Mach-O slice {index} is empty or too short"));
+        }
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| format!("universal Mach-O slice {index} range overflows"))?;
+        if end > data.len() as u64 {
+            return Err(format!(
+                "universal Mach-O slice {index} exceeds file bounds"
+            ));
+        }
+        slices.push((offset, end, cpu, subtype, index));
     }
-    let at = 8 + slice_index * width;
-    let (offset, size) = if fat64 {
-        (
-            read_u64(data, at + 8, little).unwrap_or(0),
-            read_u64(data, at + 16, little).unwrap_or(0),
-        )
-    } else {
-        (
-            u64::from(read_u32(data, at + 8, little).unwrap_or(0)),
-            u64::from(read_u32(data, at + 12, little).unwrap_or(0)),
-        )
-    };
-    if offset < table_end as u64 {
-        return Err("universal Mach-O slice overlaps its architecture table".to_string());
+
+    let mut ordered = slices.clone();
+    ordered.sort_unstable_by_key(|slice| slice.0);
+    for pair in ordered.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            return Err(format!(
+                "universal Mach-O slices {} and {} overlap",
+                pair[0].4, pair[1].4
+            ));
+        }
     }
-    let start =
-        usize::try_from(offset).map_err(|_| "Mach-O slice offset does not fit this platform")?;
-    let end = offset
-        .checked_add(size)
-        .ok_or("Mach-O slice range overflow")?;
-    let finish = usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
+
+    let (offset, end, descriptor_cpu, _subtype, _) = slices[slice_index];
+    let start = usize::try_from(offset)
+        .map_err(|_| "Mach-O slice offset does not fit this platform")?;
+    let finish =
+        usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
     let slice = data
         .get(start..finish)
         .ok_or("universal Mach-O slice exceeds file bounds")?;
-    parse_macho_thin(path, slice, offset)
+    let image = parse_macho_thin(path, slice, offset)?;
+    let expected_architecture = macho_architecture(descriptor_cpu)
+        .ok_or_else(|| format!("unsupported universal Mach-O CPU type 0x{descriptor_cpu:X}"))?;
+    if image.architecture != expected_architecture {
+        return Err(format!(
+            "universal Mach-O slice {slice_index} CPU descriptor ({}) does not match thin image architecture ({})",
+            expected_architecture.label(),
+            image.architecture.label()
+        ));
+    }
+    Ok(image)
 }
-
 fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<ExecutableImage, String> {
     let magic = data.get(..4).ok_or("truncated Mach-O magic")?;
     let little = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
