@@ -218,6 +218,45 @@ pub enum Commands {
         file: PathBuf,
     },
 
+    /// Analyze executable code with recursive disassembly, function discovery, CFGs, and cross-references.
+    Disasm {
+        /// Executable or raw binary file to analyze.
+        file: PathBuf,
+        /// Override or define the instruction-set architecture for raw input.
+        #[arg(long, value_enum)]
+        arch: Option<DisasmArch>,
+        /// Override byte order for raw input or an executable image.
+        #[arg(long, value_enum)]
+        endian: Option<Endian>,
+        /// Base virtual address for raw input. Defaults to its selected file offset.
+        #[arg(long, value_parser = parse_number)]
+        base_address: Option<u64>,
+        /// Additional function entry address; may be supplied more than once.
+        #[arg(long = "entry", value_parser = parse_number, action = clap::ArgAction::Append)]
+        entries: Vec<u64>,
+        /// Start file offset for raw or executable input.
+        #[arg(long, value_parser = parse_number)]
+        offset: Option<u64>,
+        /// Maximum input range in bytes.
+        #[arg(long, value_parser = parse_number)]
+        length: Option<u64>,
+        /// Architecture slice index for a universal Mach-O binary.
+        #[arg(long, default_value_t = 0)]
+        slice_index: usize,
+        /// Maximum functions to discover.
+        #[arg(long, default_value_t = 512)]
+        max_functions: usize,
+        /// Maximum basic blocks to retain.
+        #[arg(long, default_value_t = 8192)]
+        max_blocks: usize,
+        /// Maximum instructions to decode.
+        #[arg(long, default_value_t = 250000)]
+        max_instructions: usize,
+        /// Emit a Graphviz DOT control-flow graph instead of text or JSON.
+        #[arg(long, conflicts_with = "json")]
+        dot: bool,
+    },
+
     /// Analyze PE, ELF, Mach-O, PNG, ZIP, and PDF structure, including executable tables.
     Structure {
         /// File to inspect.
@@ -309,6 +348,46 @@ pub enum AnalysisType {
 pub enum ExportFormat {
     Json,
     Text,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum DisasmArch {
+    #[value(name = "x86-16")]
+    X86_16,
+    #[value(name = "x86-32")]
+    X86_32,
+    #[value(name = "x86-64")]
+    X86_64,
+    Arm,
+    Thumb,
+    Aarch64,
+    Mips32,
+    Mips64,
+    #[value(name = "powerpc32")]
+    PowerPc32,
+    #[value(name = "powerpc64")]
+    PowerPc64,
+    Riscv32,
+    Riscv64,
+}
+
+impl From<DisasmArch> for crate::disasm::model::DisasmArchitecture {
+    fn from(value: DisasmArch) -> Self {
+        match value {
+            DisasmArch::X86_16 => Self::X86_16,
+            DisasmArch::X86_32 => Self::X86_32,
+            DisasmArch::X86_64 => Self::X86_64,
+            DisasmArch::Arm => Self::Arm,
+            DisasmArch::Thumb => Self::Thumb,
+            DisasmArch::Aarch64 => Self::Aarch64,
+            DisasmArch::Mips32 => Self::Mips32,
+            DisasmArch::Mips64 => Self::Mips64,
+            DisasmArch::PowerPc32 => Self::PowerPc32,
+            DisasmArch::PowerPc64 => Self::PowerPc64,
+            DisasmArch::Riscv32 => Self::RiscV32,
+            DisasmArch::Riscv64 => Self::RiscV64,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
