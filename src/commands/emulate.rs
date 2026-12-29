@@ -1,10 +1,8 @@
 use crate::output::JsonValue;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs;
-use std::io;
-#[cfg(target_os = "linux")]
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Child, Command, Stdio};
@@ -230,8 +228,10 @@ pub fn run(
 }
 
 fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
-    let bytes = fs::read(path)?;
-    if bytes.len() < 20 || bytes.get(..4) != Some(b"\x7FELF") {
+    let mut bytes = [0_u8; 32];
+    let mut file = File::open(path)?;
+    file.read_exact(&mut bytes[..20])?;
+    if bytes.get(..4) != Some(b"\x7FELF") {
         return Err(invalid("emulator adapter requires an ELF executable").into());
     }
     let class = bytes[4];
@@ -242,7 +242,14 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
     let file_type = read_u16(&bytes, 16, endian)?;
     if !matches!(file_type, 2 | 3) {
         return Err(invalid(
-            "QEMU user-mode requires an ELF executable or PIE/shared-object image",
+            "QEMU user-mode requires an ELF executable or PIE image",
+        )
+        .into());
+    }
+    let entry_width = if class == 1 { 4 } else { 8 };
+    if bytes[24..24 + entry_width].iter().all(|byte| *byte == 0) {
+        return Err(invalid(
+            "ELF image has no entry point; shared-library-only files cannot be emulated as processes",
         )
         .into());
     }
@@ -615,6 +622,21 @@ mod tests {
             2_u16.to_be_bytes()
         };
         bytes[16..18].copy_from_slice(&file_type_bytes);
+        if class == 1 {
+            let entry = if endian == 1 {
+                0x1000_u32.to_le_bytes()
+            } else {
+                0x1000_u32.to_be_bytes()
+            };
+            bytes[24..28].copy_from_slice(&entry);
+        } else {
+            let entry = if endian == 1 {
+                0x1000_u64.to_le_bytes()
+            } else {
+                0x1000_u64.to_be_bytes()
+            };
+            bytes[24..32].copy_from_slice(&entry);
+        }
         let machine_bytes = if endian == 1 {
             machine.to_le_bytes()
         } else {
@@ -664,6 +686,17 @@ mod tests {
             args,
             vec!["-L", "/opt/guest sysroot", "-strace", "/tmp/sample file"]
         );
+    }
+
+    #[test]
+    fn rejects_shared_library_without_process_entry_point() {
+        let path = elf_fixture(2, 1, 62);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[16..18].copy_from_slice(&3_u16.to_le_bytes());
+        bytes[24..32].fill(0);
+        fs::write(&path, bytes).unwrap();
+        assert!(detect_elf_target(&path).is_err());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
