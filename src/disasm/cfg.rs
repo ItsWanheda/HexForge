@@ -450,7 +450,11 @@ fn resolve_indirect_register_target(
         DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64
     ) && mnemonic == "jalr"
     {
-        let operands = instruction.operands.split(',').map(str::trim).collect::<Vec<_>>();
+        let operands = instruction
+            .operands
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>();
         let base_operand = operands.get(1).or_else(|| operands.first()).copied()?;
         let base_register = base_operand
             .rsplit_once('(')
@@ -909,10 +913,9 @@ fn build_function(
                 current_architecture,
             ) {
                 let target = normalize_code_target(raw_target, current_architecture);
-                let target_is_current_function =
-                    target >= seed.address
-                        && (declared_end.is_some_and(|end| target < end)
-                            || result.instructions.contains_key(&target));
+                let target_is_current_function = target >= seed.address
+                    && (declared_end.is_some_and(|end| target < end)
+                        || result.instructions.contains_key(&target));
                 let admissible = find_region(regions, target).is_some()
                     && (instruction.flow == FlowKind::Call
                         || known_function_starts.contains(&target)
@@ -1134,9 +1137,10 @@ fn build_function(
                         kind: XrefKind::TailCall,
                         target_name: Some(import.name.clone()),
                     });
-                    instruction
-                        .annotations
-                        .push(format!("indirect tail call through imported {}", import.name));
+                    instruction.annotations.push(format!(
+                        "indirect tail call through imported {}",
+                        import.name
+                    ));
                 } else {
                     result.diagnostics.push(format!(
                         "indirect jump at 0x{address:X}; target is unresolved by static analysis"
@@ -1395,11 +1399,8 @@ mod tests {
         ppc_mtctr.mnemonic = "mtctr".to_string();
         ppc_mtctr.operands = "r12".to_string();
         ppc_mtctr.registers_written = vec!["ctr".to_string()];
-        let ppc_previous = BTreeMap::from([
-            (0x2000, ppc_lis),
-            (0x2004, ppc_ori),
-            (0x2008, ppc_mtctr),
-        ]);
+        let ppc_previous =
+            BTreeMap::from([(0x2000, ppc_lis), (0x2004, ppc_ori), (0x2008, ppc_mtctr)]);
         let mut ppc_branch = instruction(0x200C, FlowKind::Jump, None);
         ppc_branch.size = 4;
         ppc_branch.mnemonic = "bctr".to_string();
@@ -1428,11 +1429,7 @@ mod tests {
         arm_branch.mnemonic = "blx".to_string();
         arm_branch.operands = "r3".to_string();
         assert_eq!(
-            resolve_indirect_register_target(
-                &arm_branch,
-                &arm_previous,
-                DisasmArchitecture::Arm
-            ),
+            resolve_indirect_register_target(&arm_branch, &arm_previous, DisasmArchitecture::Arm),
             Some(0x0040_1234)
         );
 
