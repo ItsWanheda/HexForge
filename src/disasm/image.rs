@@ -30,8 +30,27 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
     }
     let bytes =
         fs::read(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
+    load_image_from_bytes(path, &bytes, options)
+}
+
+/// Load and map an executable image from an in-memory byte slice.
+///
+/// This is the same parser path used by the CLI and is public so tests and fuzzers
+/// can exercise the complete image parser without temporary files.
+pub fn load_image_from_bytes(
+    path: &Path,
+    bytes: &[u8],
+    options: &ImageOptions,
+) -> Result<ExecutableImage, String> {
     if bytes.is_empty() {
         return Err("cannot disassemble an empty file".to_string());
+    }
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!(
+            "input is {} bytes; disassembly input limit is {} bytes",
+            bytes.len(),
+            MAX_IMAGE_BYTES
+        ));
     }
 
     let mut image = if bytes.starts_with(b"MZ") {
