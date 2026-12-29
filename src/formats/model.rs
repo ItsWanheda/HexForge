@@ -271,10 +271,8 @@ mod tests {
 
                 for candidate_offset in 0..36_u64 {
                     for candidate_size in 0..12_u64 {
-                        let expected = match (
-                            range_end,
-                            candidate_offset.checked_add(candidate_size),
-                        ) {
+                        let expected =
+                            match (range_end, candidate_offset.checked_add(candidate_size)) {
                             (Some(end), Some(candidate_end)) => {
                                 candidate_offset >= range_offset && candidate_end <= end
                             }
