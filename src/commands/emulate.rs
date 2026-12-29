@@ -1,7 +1,7 @@
 use crate::output::JsonValue;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
