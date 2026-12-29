@@ -263,6 +263,15 @@ hexforge yara <FILE> --rules <RULES_FILE> [--engine <YARA_EXECUTABLE>] [--json]
 
 Runs an explicitly selected external YARA CLI against a file and ruleset. YARA is optional and must be installed separately. The adapter uses argument arrays (not a shell), caps runtime at 30 seconds and output at 2 MiB per run, and returns matched rule names. The target file is scanned, never executed by HexForge.
 
+## emulate
+
+~~~text
+hexforge emulate <ELF_FILE> [--sysroot <GUEST_ROOT>] [--json]
+hexforge emulate <ELF_FILE> --sysroot <GUEST_ROOT> --execute [--timeout-seconds 10] [--json]
+~~~
+
+The default mode identifies the ELF class, byte order, machine, matching QEMU user-mode executable, and sandbox prerequisites, then prints a launch plan without running the sample. Actual execution requires the explicit `--execute` flag, Linux, bubblewrap, prlimit, a guest sysroot, and a matching QEMU user-mode emulator. The sandbox unshares network and other namespaces, mounts host tool directories, the guest sysroot, and the sample read-only, provides only a 16 MiB temporary filesystem, and limits CPU time, address space, file size, open files, wall-clock time, and output. If any sandbox prerequisite is missing, HexForge refuses to fall back to unsandboxed execution. This is a containment aid, not a proof that emulator or kernel vulnerabilities are impossible.
+
 ## debug
 
 ~~~text
