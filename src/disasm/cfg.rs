@@ -626,10 +626,21 @@ fn update_register_constants(
             "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
-            "addiu" | "addi" => source_constant
+            "addiu" | "addi" | "daddiu" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| add_signed_cfg(base, number)),
-            "move" | "addu" => source_constant,
+            "dsll" | "dsll32" | "sll" => source_constant
+                .zip(immediate)
+                .and_then(|(base, shift)| {
+                    let shift = u32::try_from(shift).ok()?;
+                    let shift = if mnemonic == "dsll32" {
+                        shift.checked_add(32)?
+                    } else {
+                        shift
+                    };
+                    base.checked_shl(shift)
+                }),
+            "move" | "addu" | "daddu" => source_constant,
             _ => None,
         },
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => match mnemonic.as_str() {
@@ -657,6 +668,12 @@ fn update_register_constants(
             "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
+            "sldi" | "slwi" => source_constant
+                .zip(immediate)
+                .and_then(|(base, shift)| {
+                    let shift = u32::try_from(shift).ok()?;
+                    base.checked_shl(shift)
+                }),
             "mr" | "or" => source_constant,
             "mtctr" => {
                 let source = normalize_register_operand(instruction.operands.trim());
@@ -1542,6 +1559,81 @@ mod tests {
                 DisasmArchitecture::PowerPc32
             ),
             Some(0x0040_1254)
+        );
+    }
+
+    #[test]
+    fn resolves_64_bit_mips_and_powerpc_register_based_data_references() {
+        use super::resolve_indirect_memory_data_reference;
+
+        let mut mips_lui = instruction(0x6000, FlowKind::Normal, None);
+        mips_lui.size = 4;
+        mips_lui.mnemonic = "lui".to_string();
+        mips_lui.operands = "$t0, 0x1234".to_string();
+        mips_lui.registers_written = vec!["t0".to_string()];
+        let mut mips_ori = instruction(0x6004, FlowKind::Normal, None);
+        mips_ori.size = 4;
+        mips_ori.mnemonic = "ori".to_string();
+        mips_ori.operands = "$t0, $t0, 0x5678".to_string();
+        mips_ori.registers_written = vec!["t0".to_string()];
+        let mut mips_shift = instruction(0x6008, FlowKind::Normal, None);
+        mips_shift.size = 4;
+        mips_shift.mnemonic = "dsll".to_string();
+        mips_shift.operands = "$t0, $t0, 16".to_string();
+        mips_shift.registers_written = vec!["t0".to_string()];
+        let mut mips_add = instruction(0x600C, FlowKind::Normal, None);
+        mips_add.size = 4;
+        mips_add.mnemonic = "daddiu".to_string();
+        mips_add.operands = "$t0, $t0, 0x1234".to_string();
+        mips_add.registers_written = vec!["t0".to_string()];
+        let mips_previous = BTreeMap::from([
+            (0x6000, mips_lui),
+            (0x6004, mips_ori),
+            (0x6008, mips_shift),
+            (0x600C, mips_add),
+        ]);
+        let mut mips_load = instruction(0x6010, FlowKind::Normal, None);
+        mips_load.mnemonic = "ld".to_string();
+        mips_load.operands = "$v0, 0x20($t0)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &mips_load,
+                &mips_previous,
+                DisasmArchitecture::Mips64
+            ),
+            Some(0x1234_5678_0000_1254)
+        );
+
+        let mut ppc_lis = instruction(0x7000, FlowKind::Normal, None);
+        ppc_lis.size = 4;
+        ppc_lis.mnemonic = "lis".to_string();
+        ppc_lis.operands = "r3, 0x1234".to_string();
+        ppc_lis.registers_written = vec!["r3".to_string()];
+        let mut ppc_ori = instruction(0x7004, FlowKind::Normal, None);
+        ppc_ori.size = 4;
+        ppc_ori.mnemonic = "ori".to_string();
+        ppc_ori.operands = "r3, r3, 0x5678".to_string();
+        ppc_ori.registers_written = vec!["r3".to_string()];
+        let mut ppc_shift = instruction(0x7008, FlowKind::Normal, None);
+        ppc_shift.size = 4;
+        ppc_shift.mnemonic = "sldi".to_string();
+        ppc_shift.operands = "r3, r3, 16".to_string();
+        ppc_shift.registers_written = vec!["r3".to_string()];
+        let ppc_previous = BTreeMap::from([
+            (0x7000, ppc_lis),
+            (0x7004, ppc_ori),
+            (0x7008, ppc_shift),
+        ]);
+        let mut ppc_load = instruction(0x700C, FlowKind::Normal, None);
+        ppc_load.mnemonic = "ld".to_string();
+        ppc_load.operands = "r4, 0x20(r3)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &ppc_load,
+                &ppc_previous,
+                DisasmArchitecture::PowerPc64
+            ),
+            Some(0x1234_5678_0000_0020)
         );
     }
 
