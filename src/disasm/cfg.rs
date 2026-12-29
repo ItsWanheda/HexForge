@@ -1,4 +1,4 @@
-use super::engine::{DecodedInstruction, Decoder};
+use super::engine::{DecodedInstruction, Decoder, DisassemblyBackend};
 use super::model::{
     AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, ExecutableImage,
     FlowKind, Function, FunctionSymbol, XrefKind,
@@ -51,6 +51,10 @@ pub fn analyze_image(
         });
     }
 
+    let known_function_starts = seeds
+        .iter()
+        .map(|seed| seed.address)
+        .collect::<HashSet<_>>();
     let mut seen_seeds = HashSet::new();
     let mut functions = Vec::new();
     let mut cross_references = BTreeSet::new();
@@ -89,6 +93,7 @@ pub fn analyze_image(
             &decoder,
             &image.regions,
             &image.symbols,
+            &known_function_starts,
             &seed,
             remaining_instructions,
         );
@@ -171,9 +176,10 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
 }
 
 fn build_function(
-    decoder: &Decoder,
+    decoder: &dyn DisassemblyBackend,
     regions: &[CodeRegion],
     symbols: &[FunctionSymbol],
+    known_function_starts: &HashSet<u64>,
     seed: &FunctionSeed,
     instruction_budget: usize,
 ) -> FunctionBuild {
@@ -296,7 +302,15 @@ fn build_function(
                         .annotations
                         .push("indirect call target unresolved".to_string());
                 }
-                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+                schedule(
+                next,
+                regions,
+                declared_end,
+                known_function_starts,
+                seed.address,
+                &mut worklist,
+                &mut scheduled,
+            );
             }
             FlowKind::ConditionalJump => {
                 if let Some(target) = instruction.target {
@@ -312,6 +326,8 @@ fn build_function(
                         Some(target),
                         regions,
                         declared_end,
+                        known_function_starts,
+                        seed.address,
                         &mut worklist,
                         &mut scheduled,
                     );
@@ -327,21 +343,35 @@ fn build_function(
             }
             FlowKind::Jump => {
                 if let Some(target) = instruction.target {
+                    let is_tail_call =
+                        target != seed.address && known_function_starts.contains(&target);
                     result.cross_references.push(CrossReference {
                         from: address,
                         to: target,
-                        kind: XrefKind::Branch,
+                        kind: if is_tail_call {
+                            XrefKind::TailCall
+                        } else {
+                            XrefKind::Branch
+                        },
                     });
-                    instruction
-                        .annotations
-                        .push(format!("jump target -> 0x{target:X}"));
-                    schedule(
-                        Some(target),
-                        regions,
-                        declared_end,
-                        &mut worklist,
-                        &mut scheduled,
-                    );
+                    if is_tail_call {
+                        instruction
+                            .annotations
+                            .push(format!("tail call -> 0x{target:X}"));
+                    } else {
+                        instruction
+                            .annotations
+                            .push(format!("jump target -> 0x{target:X}"));
+                        schedule(
+                            Some(target),
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
                 } else {
                     result.diagnostics.push(format!(
                         "indirect jump at 0x{address:X}; target is unresolved by static analysis"
@@ -373,13 +403,18 @@ fn schedule(
     address: Option<u64>,
     regions: &[CodeRegion],
     declared_end: Option<u64>,
+    known_function_starts: &HashSet<u64>,
+    current_function: u64,
     worklist: &mut VecDeque<u64>,
     scheduled: &mut HashSet<u64>,
 ) {
     let Some(address) = address else {
         return;
     };
-    if declared_end.is_some_and(|end| address >= end) || find_region(regions, address).is_none() {
+    if declared_end.is_some_and(|end| address >= end)
+        || (address != current_function && known_function_starts.contains(&address))
+        || find_region(regions, address).is_none()
+    {
         return;
     }
     if scheduled.insert(address) {
