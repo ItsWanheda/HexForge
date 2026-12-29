@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    repository = Path(__file__).resolve().parents[2]
+    repository = Path(__file__).resolve().parents[1]
     executable_name = "hexforge.exe" if os.name == "nt" else "hexforge"
     hexforge = repository / "target" / "release" / executable_name
     fixture_name = (
