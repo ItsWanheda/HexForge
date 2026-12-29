@@ -89,10 +89,18 @@ pub fn run(
                 )));
             }
         }
-        make_plan("bytes", start, replacement.clone(), original, replacement.len())
+        make_plan(
+            "bytes",
+            start,
+            replacement.clone(),
+            original,
+            replacement.len(),
+        )
     } else {
         if offset.is_some() {
-            return Err(invalid("--offset is only valid with --bytes; use --bit-offset"));
+            return Err(invalid(
+                "--offset is only valid with --bytes; use --bit-offset",
+            ));
         }
         if expected.is_some() {
             return Err(invalid("--expect is only valid with --bytes"));
@@ -171,10 +179,7 @@ pub fn run(
                         JsonValue::U64(plan.start_byte.saturating_mul(8))
                     },
                 ),
-                (
-                    "payload_length",
-                    JsonValue::U64(plan.payload_length as u64),
-                ),
+                ("payload_length", JsonValue::U64(plan.payload_length as u64)),
                 (
                     "affected_bytes",
                     JsonValue::U64(plan.replacement.len() as u64),
@@ -266,12 +271,17 @@ fn parse_hex_bytes(input: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         .filter(|character| !character.is_whitespace() && !matches!(character, ':' | ',' | '_'))
         .collect::<String>();
     if compact.is_empty() || compact.len() % 2 != 0 {
-        return Err(invalid("hex bytes must contain an even number of hexadecimal digits"));
+        return Err(invalid(
+            "hex bytes must contain an even number of hexadecimal digits",
+        ));
     }
     let mut bytes = Vec::with_capacity(compact.len() / 2);
     for pair in compact.as_bytes().chunks_exact(2) {
         let pair = std::str::from_utf8(pair)?;
-        bytes.push(u8::from_str_radix(pair, 16).map_err(|_| invalid("invalid hexadecimal byte sequence"))?);
+        bytes.push(
+            u8::from_str_radix(pair, 16)
+                .map_err(|_| invalid("invalid hexadecimal byte sequence"))?,
+        );
     }
     Ok(bytes)
 }
@@ -282,7 +292,9 @@ fn parse_bits(input: &str) -> Result<String, Box<dyn Error>> {
         .filter(|character| !character.is_whitespace() && *character != '_')
         .collect::<String>();
     if !bits.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
-        return Err(invalid("bit payload may contain only 0, 1, whitespace, and underscores"));
+        return Err(invalid(
+            "bit payload may contain only 0, 1, whitespace, and underscores",
+        ));
     }
     Ok(bits)
 }
@@ -318,7 +330,10 @@ fn write_copy_with_patch(
         .map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("cannot create destination '{}': {error}", output_path.display()),
+                format!(
+                    "cannot create destination '{}': {error}",
+                    output_path.display()
+                ),
             )
         })?;
     let write_result = (|| -> io::Result<()> {

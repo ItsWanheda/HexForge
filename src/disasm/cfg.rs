@@ -433,15 +433,22 @@ fn resolve_indirect_register_target(
     constants.get(&target_register).copied()
 }
 
+fn is_numeric_operand_token(value: &str) -> bool {
+    let value = value.strip_prefix('-').or_else(|| value.strip_prefix('+')).unwrap_or(value);
+    if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+        !hex.is_empty() && hex.chars().all(|character| character.is_ascii_hexdigit())
+    } else {
+        !value.is_empty() && value.chars().all(|character| character.is_ascii_digit())
+    }
+}
+
 fn normalize_register_operand(value: &str) -> Option<String> {
     let token = value.trim().trim_start_matches('*').trim_start_matches('%');
     let token = token.strip_prefix(char::from(36)).unwrap_or(token);
-    let token = token.trim_matches(|character: char| {
-        matches!(character, '[' | ']' | '(' | ')' | '{' | '}')
-    });
+    let token = token.trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')' | '{' | '}'));
     if token.is_empty()
         || token.chars().any(char::is_whitespace)
-        || parse_direct_target(token).is_some()
+        || is_numeric_operand_token(token)
         || !token
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
@@ -462,8 +469,15 @@ fn update_register_constants(
         }
     }
 
-    let operands = instruction.operands.split(',').map(str::trim).collect::<Vec<_>>();
-    let Some(destination) = operands.first().and_then(|value| normalize_register_operand(value))
+    let previous_constants = constants.clone();
+    let operands = instruction
+        .operands
+        .split(',')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    let Some(destination) = operands
+        .first()
+        .and_then(|value| normalize_register_operand(value))
     else {
         return;
     };
@@ -471,7 +485,12 @@ fn update_register_constants(
     let source_register = operands
         .get(1)
         .and_then(|value| normalize_register_operand(value));
-    let immediate = operands.last().and_then(|value| parse_signed_immediate_cfg(value));
+    let source_constant = source_register
+        .as_ref()
+        .and_then(|source| previous_constants.get(source).copied());
+    let immediate = operands
+        .last()
+        .and_then(|value| parse_signed_immediate_cfg(value));
 
     let value = match architecture {
         DisasmArchitecture::X86_16
@@ -479,15 +498,14 @@ fn update_register_constants(
         | DisasmArchitecture::X86_64 => match mnemonic.as_str() {
             "mov" | "movabs" => {
                 immediate.and_then(|number| u64::try_from(number).ok()).or_else(|| {
-                    source_register.and_then(|source| constants.get(&source).copied())
+                    source_constant
                 })
             }
             _ => None,
         },
         DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => match mnemonic.as_str() {
             "lui" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
-            "ori" => source_register
-                .and_then(|source| constants.get(&source).copied())
+            "ori" => source_constant
                 .zip(immediate)
                 .and_then(|(base, number)| u64::try_from(number).ok().map(|number| base | number)),
             "addiu" | "addi" => source_register
@@ -500,9 +518,7 @@ fn update_register_constants(
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => match mnemonic.as_str() {
             "lis" => immediate.map(|number| ((number as u64) & 0xFFFF) << 16),
             "addis" => {
-                let base = source_register
-                    .as_ref()
-                    .and_then(|source| constants.get(source).copied())
+                let base = source_constant
                     .or_else(|| {
                         source_register
                             .as_deref()
@@ -533,7 +549,7 @@ fn update_register_constants(
             "mr" | "or" => source_register.and_then(|source| constants.get(&source).copied()),
             "mtctr" => {
                 let source = normalize_register_operand(instruction.operands.trim());
-                let value = source.and_then(|source| constants.get(&source).copied());
+                let value = source.and_then(|source| previous_constants.get(&source).copied());
                 if let Some(value) = value {
                     constants.insert("ctr".to_string(), value);
                 }
@@ -568,7 +584,9 @@ fn parse_signed_immediate_cfg(value: &str) -> Option<i64> {
     } else {
         (false, token.strip_prefix('+').unwrap_or(token))
     };
-    let parsed = if let Some(hex) = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X"))
+    let parsed = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
     {
         i64::from_str_radix(hex, 16).ok()?
     } else {
@@ -692,9 +710,11 @@ fn build_function(
         if instruction.target.is_none()
             && matches!(instruction.flow, FlowKind::Call | FlowKind::Jump)
         {
-            if let Some(raw_target) =
-                resolve_indirect_register_target(&instruction, &result.instructions, current_architecture)
-            {
+            if let Some(raw_target) = resolve_indirect_register_target(
+                &instruction,
+                &result.instructions,
+                current_architecture,
+            ) {
                 let target = normalize_code_target(raw_target, current_architecture);
                 let admissible = find_region(regions, target).is_some()
                     && (instruction.flow == FlowKind::Call

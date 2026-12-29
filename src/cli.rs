@@ -97,7 +97,6 @@ pub enum Commands {
         fail_on_diff: bool,
     },
 
-
     /// Apply a bounded byte or bit edit to a copy of a binary file.
     #[command(alias = "patch")]
     Edit {
