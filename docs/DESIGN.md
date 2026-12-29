@@ -45,16 +45,16 @@ The null scanner records contiguous runs of 0x00 bytes, including runs split acr
 The signature database is a curated collection of common file-header markers. Signature matching is a heuristic and is not exhaustive.
 
 Executable structural analysis is deeper but deliberately bounded:
-- PE: DOS and COFF headers, PE32/PE32+ optional-header fields, section headers, data-directory inventory, imports, imported names, named exports, and RVA-to-file-offset mapping.
-- ELF: both classes and byte orders, program headers/load segments, section headers and names, symbol-table previews, relocation counts, and DT_NEEDED shared-library dependencies.
-- Mach-O: thin and universal headers, load-command traversal, segment/section summaries, linked dylibs, symbol-table previews, code-signature and export-trie locations.
+- PE: DOS/COFF and PE32/PE32+ headers, sections, data directories, imports/exports with RVA mapping and ordinal checks, bounded resource trees, base-relocation records, WIN_CERTIFICATE metadata, CodeView PDB references, TLS callback pointers, and selected load-configuration fields.
+- ELF: ELF32/ELF64 in either byte order, program/section headers and names, static/dynamic symbol previews, dynamic imports/exports, REL/RELA relocation previews, dynamic dependencies from section tables or PT_DYNAMIC, PT_NOTE/SHT_NOTE records, GNU build IDs, and GNU ABI tags.
+- Mach-O: thin and universal headers, load-command traversal, segments/sections, linked dylibs, nlist symbol/import/export previews, section relocations, export-trie entries, UUID/build-version metadata, and CodeDirectory metadata from code-signature blobs.
 - PNG: initial IHDR length, dimensions, bit depth, and color type.
 - ZIP: selected leading record fields.
 - PDF: header version marker.
 
-The executable parser caps table traversal at 4,096 records (with a smaller cap for universal Mach-O slices), caps an individual table read at 16 MiB, and caps a string read at 4 KiB. It uses checked range arithmetic before following file offsets. PE RVA mapping is restricted to headers or the raw-backed portion of a section; virtual zero-fill is never treated as file content.
+The executable parser caps table traversal at 4,096 records, limits individual table reads to 16 MiB (with smaller limits for detailed symbol/dynamic tables), caps string reads at 4 KiB, and caps several previews (imports, resources, notes, exports and relocations). It uses checked range arithmetic before following file offsets. PE RVA mapping is restricted to headers or the raw-backed portion of a section; virtual zero-fill is never treated as file content. Mach-O export tries are traversed with depth/node/output bounds.
 
-This remains static structural analysis rather than a complete validator. It does not decompress payloads, execute code, validate every architecture-specific relocation, fully traverse PE resources, verify Authenticode or Apple code signatures, decode every Mach-O export-trie node, or establish file safety. A field that is not parsed is not inferred from a missing value. Truncated or malformed structures are reported with validation notes where possible.
+This remains static structural analysis rather than a complete validator. It does not decompress payloads, execute code, apply relocations, resolve every symbol or architecture-specific relocation, parse all PE load-configuration substructures, verify Authenticode or Apple code signatures, validate code-signature hashes, or establish file safety. Code-signature and certificate output is metadata only. Resource and export-trie listings are bounded previews, not guaranteed exhaustive results. A field that is not parsed is not inferred from a missing value. Truncated or malformed structures are reported with validation notes where possible.
 
 ## Histograms and offset maps
 
@@ -92,4 +92,4 @@ Exit status 0 denotes success, 1 denotes runtime/I/O failure, 2 denotes CLI or i
 
 ## Current limitations
 
-HexForge does not yet perform arbitrary bit-offset searches, wildcard matching, complete PE resource traversal, full relocation application, full Mach-O export-trie decoding, recursive directory scans, disassembly, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
+HexForge does not yet perform arbitrary bit-offset searches, wildcard matching, full relocation application, complete symbol resolution, recursive directory scans, disassembly, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
