@@ -4452,7 +4452,8 @@ mod tests {
         let (path, mut file) = temporary_file(&mismatched);
         let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
         assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("AArch64 machine is incompatible with ELFCLASS32")
+            *name == "validation"
+                && value.contains("AArch64 machine is incompatible with ELFCLASS32")
         }));
         drop(file);
         fs::remove_file(path).unwrap();
@@ -4463,9 +4464,10 @@ mod tests {
         let size = x32.len() as u64;
         let (path, mut file) = temporary_file(&x32);
         let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
-        assert!(!report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("ELFCLASS32")
-        }));
+        assert!(!report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("ELFCLASS32") }));
         drop(file);
         fs::remove_file(path).unwrap();
     }
