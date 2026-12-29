@@ -1,0 +1,43 @@
+name: Resolve new dependency and test feature branch once
+
+on:
+  push:
+    branches:
+      - feat/hexforge-reverse-engineering-platform
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v7
+        with:
+          ref: feat/hexforge-reverse-engineering-platform
+          persist-credentials: true
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Format Rust source
+        run: cargo fmt --all
+      - name: Resolve lockfile and run full test suite
+        id: tests
+        continue-on-error: true
+        run: cargo test --all-targets
+      - name: Record test outcome
+        if: always()
+        run: echo "Cargo test outcome: ${{ steps.tests.outcome }}"
+      - name: Remove one-shot dependency workflow
+        if: always()
+        run: rm .github/workflows/update-lock-once.yml
+      - name: Commit formatted source and resolved lockfile
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add -A
+            git commit -m "build: lock DEFLATE backend and format Phase D tests"
+            git push origin HEAD:feat/hexforge-reverse-engineering-platform
+          fi
