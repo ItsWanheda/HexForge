@@ -263,7 +263,7 @@ impl Function {
         match self.source.as_str() {
             "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => {
                 "high"
-            },
+            }
             "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call" => "medium",
             "prologue-heuristic" => "low",
             _ => "unknown",
