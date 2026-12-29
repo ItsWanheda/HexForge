@@ -52,7 +52,7 @@ pub fn analyze_image(
         });
     }
 
-    let known_function_starts = seeds
+    let mut known_function_starts = seeds
         .iter()
         .map(|seed| seed.address)
         .collect::<HashSet<_>>();
@@ -63,8 +63,40 @@ pub fn analyze_image(
     let mut instruction_total = 0_usize;
     let mut block_total = 0_usize;
     let mut limits_reached = false;
+    let mut heuristics_added = false;
 
-    while let Some(seed) = seeds.pop_front() {
+    loop {
+        let seed = match seeds.pop_front() {
+            Some(seed) => seed,
+            None if !heuristics_added => {
+                heuristics_added = true;
+                let covered = functions
+                    .iter()
+                    .flat_map(|function: &Function| {
+                        function.blocks.iter().flat_map(|block| {
+                            block.instructions.iter().map(|instruction| {
+                                (instruction.address, instruction.next_address().unwrap_or(instruction.address))
+                            })
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let candidates = discover_prologue_seeds(
+                    &image,
+                    &known_function_starts,
+                    &covered,
+                    limits.max_functions.saturating_sub(functions.len()).min(128),
+                );
+                for candidate in candidates {
+                    known_function_starts.insert(candidate.address);
+                    seeds.push_back(candidate);
+                }
+                if seeds.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            None => break,
+        };
         if functions.len() >= limits.max_functions {
             diagnostics.push(format!("function limit reached: {}", limits.max_functions));
             limits_reached = true;
@@ -110,6 +142,7 @@ pub fn analyze_image(
             cross_references.insert(xref);
         }
         for call_seed in build.call_seeds {
+            known_function_starts.insert(call_seed.address);
             if !seen_seeds.contains(&call_seed.address) {
                 seeds.push_back(call_seed);
             }
