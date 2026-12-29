@@ -3961,7 +3961,7 @@ fn inspect_macho_fat<R: Read + Seek>(
                         if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)?
                         {
                             let mut bounded = BoundedSliceReader::new(file, offset, size);
-                            if let Some(report) = inspect_macho(&mut bounded, &slice_prefix, size)?
+                            let report = inspect_macho(&mut bounded, &slice_prefix, size)?;
                             {
                                 let image_format = report.format;
                                 let mut summary = Vec::new();
