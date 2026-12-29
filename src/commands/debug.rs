@@ -265,7 +265,7 @@ fn collect_finished(
     reader: &mut Option<ReaderHandle>,
     result: &mut Option<ReadResult>,
 ) -> Result<(), Box<dyn Error>> {
-    if result.is_none() && reader.as_ref().is_some_and(JoinHandle::is_finished) {
+    if result.is_none() && reader.as_ref().is_some_and(|handle| handle.is_finished()) {
         *result = Some(join_reader(
             reader.take().expect("finished reader handle is present"),
         )?);
