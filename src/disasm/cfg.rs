@@ -1601,7 +1601,7 @@ mod tests {
                 &mips_previous,
                 DisasmArchitecture::Mips64
             ),
-            Some(0x1234_5678_0000_1254)
+            Some(0x1234_5678_1254)
         );
 
         let mut ppc_lis = instruction(0x7000, FlowKind::Normal, None);
@@ -1633,7 +1633,7 @@ mod tests {
                 &ppc_previous,
                 DisasmArchitecture::PowerPc64
             ),
-            Some(0x1234_5678_0000_0020)
+            Some(0x1234_5678_0020)
         );
     }
 
