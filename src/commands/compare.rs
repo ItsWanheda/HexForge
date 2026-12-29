@@ -455,7 +455,7 @@ fn run_disassembly_comparison(
         if comparison.analysis_incomplete {
             println!("Warning: at least one analysis reached a configured resource limit.");
         }
-        for change in displayed_changes {
+        for change in &displayed_changes {
             println!(
                 "\n{}: {} ({} -> {})",
                 change.status.label(),
