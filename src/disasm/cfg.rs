@@ -11,6 +11,7 @@ struct FunctionSeed {
     name: String,
     source: String,
     declared_size: Option<u64>,
+    architecture: Option<super::model::DisasmArchitecture>,
 }
 
 #[derive(Default)]
@@ -28,8 +29,6 @@ pub fn analyze_image(
     user_entries: &[u64],
     limits: AnalysisLimits,
 ) -> Result<AnalysisReport, String> {
-    let decoder =
-        Decoder::new(image.architecture, image.endianness).map_err(|error| error.to_string())?;
     let mut seeds = VecDeque::new();
     if let Some(entrypoint) = image.entrypoint {
         seeds.push_back(FunctionSeed {
@@ -37,6 +36,7 @@ pub fn analyze_image(
             name: "entry".to_string(),
             source: "entry-point".to_string(),
             declared_size: None,
+            architecture: image.entrypoint_architecture,
         });
     }
     for symbol in &image.symbols {
@@ -48,6 +48,7 @@ pub fn analyze_image(
             name: format!("entry_{address:X}"),
             source: "user-entry".to_string(),
             declared_size: None,
+            architecture: None,
         });
     }
 
@@ -89,6 +90,9 @@ pub fn analyze_image(
         }
 
         let remaining_instructions = limits.max_instructions - instruction_total;
+        let function_architecture = seed.architecture.unwrap_or(image.architecture);
+        let decoder = Decoder::new(function_architecture, image.endianness)
+            .map_err(|error| error.to_string())?;
         let build = build_function(
             &decoder,
             &image.regions,
@@ -131,6 +135,7 @@ pub fn analyze_image(
                 address: seed.address,
                 name: seed.name,
                 source: seed.source,
+                architecture: function_architecture,
                 declared_size: seed.declared_size,
                 blocks,
             });
@@ -168,6 +173,7 @@ fn seed_from_symbol(symbol: &FunctionSymbol, source: &str) -> FunctionSeed {
         name: symbol.name.clone(),
         source: source.to_string(),
         declared_size: symbol.size,
+        architecture: symbol.architecture,
     }
 }
 
@@ -292,6 +298,17 @@ fn build_function(
                                 "direct-call".to_string()
                             },
                             declared_size: symbol.and_then(|symbol| symbol.size),
+                            architecture: symbol
+                                .and_then(|symbol| symbol.architecture)
+                                .or_else(|| {
+                                    matches!(
+                                        seed.architecture.unwrap_or(DisasmArchitecture::Arm),
+                                        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+                                    )
+                                    .then_some(target & 1 != 0)
+                                    .filter(|is_thumb| *is_thumb)
+                                    .map(|_| DisasmArchitecture::Thumb)
+                                }),
                         });
                     }
                 } else {
