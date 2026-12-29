@@ -325,7 +325,8 @@ pub enum Commands {
         call_graph_dot: bool,
     },
 
-    /// Generate a static attack-surface report from imports and memory permissions.
+    /// Perform an offline intrusion-surface audit of imports and memory permissions.
+    #[command(aliases = ["attack-surface", "intrusion", "intrusion-audit"])]
     Surface {
         /// Executable or object file to assess.
         file: PathBuf,
