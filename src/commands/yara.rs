@@ -1,6 +1,5 @@
 use crate::output::JsonValue;
 use std::error::Error;
-use std::fs;
 use std::io::{Read, Stdio};
 use std::path::Path;
 use std::process::{Command, Stdio as ProcessStdio};
@@ -47,21 +46,30 @@ pub fn run(
         let result = stdout
             .take((MAX_OUTPUT_BYTES + 1) as u64)
             .read_to_end(&mut output);
-        (result, output)
+        let too_large = output.len() > MAX_OUTPUT_BYTES;
+        (result, output, too_large)
     });
 
     let deadline = Instant::now() + MAX_RUNTIME;
+    let mut captured = None;
     let status = loop {
+        if captured.is_none() && reader.is_finished() {
+            captured = Some(
+                reader
+                    .join()
+                    .map_err(|_| invalid("YARA output reader thread panicked"))?,
+            );
+        }
+        if captured.as_ref().is_some_and(|(_, _, too_large)| *too_large) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(invalid(format!(
+                "YARA output exceeded the {} MiB output limit",
+                MAX_OUTPUT_BYTES / (1024 * 1024)
+            )));
+        }
         if let Some(status) = child.try_wait()? {
             break status;
-        }
-        if reader.is_finished() {
-            let (read_result, output) = reader
-                .thread()
-                .name()
-                .map(|_| (Ok(0), Vec::new()))
-                .unwrap_or((Ok(0), Vec::new()));
-            let _ = (read_result, output);
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -75,11 +83,14 @@ pub fn run(
         thread::sleep(Duration::from_millis(20));
     };
 
-    let (read_result, output) = reader
-        .join()
-        .map_err(|_| invalid("YARA output reader thread panicked"))?;
+    let (read_result, output, too_large) = match captured {
+        Some(captured) => captured,
+        None => reader
+            .join()
+            .map_err(|_| invalid("YARA output reader thread panicked"))?,
+    };
     read_result?;
-    if output.len() > MAX_OUTPUT_BYTES {
+    if too_large {
         return Err(invalid(format!(
             "YARA output exceeded the {} MiB output limit",
             MAX_OUTPUT_BYTES / (1024 * 1024)
