@@ -2,8 +2,28 @@ use clap::Parser;
 use hexforge::cli::Cli;
 use hexforge::commands;
 use std::process::ExitCode;
+use std::thread;
+
+const CLI_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    // Clap derives a command tree for the full workbench. Give parsing and
+    // command dispatch a predictable stack reserve on Windows as well as Unix.
+    let worker = thread::Builder::new()
+        .name("hexforge-cli".to_string())
+        .stack_size(CLI_STACK_SIZE)
+        .spawn(run_cli);
+
+    match worker {
+        Ok(worker) => worker.join().unwrap_or(ExitCode::FAILURE),
+        Err(error) => {
+            eprintln!("hexforge: could not start CLI worker thread: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_cli() -> ExitCode {
     let cli = Cli::parse();
     let (command, json) = match cli.into_command() {
         Ok(command) => command,
