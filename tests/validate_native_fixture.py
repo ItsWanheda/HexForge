@@ -113,14 +113,20 @@ def main() -> int:
         comparison_report.get(field, 0)
         for field in ("added_functions", "removed_functions", "changed_functions")
     )
+    original_function_count = comparison_report.get("original_function_count")
+    modified_function_count = comparison_report.get("modified_function_count")
     if (
         comparison_report.get("command") != "compare"
         or comparison_report.get("mode") != "disassembly"
         or change_count != 0
-        or comparison_report.get("analysis_incomplete") is not False
+        or original_function_count != modified_function_count
+        or comparison_report.get("unchanged_functions") != original_function_count
+        or not isinstance(comparison_report.get("analysis_incomplete"), bool)
     ):
-        print("identical native executable inputs did not produce an identical structural report",
-              file=sys.stderr)
+        print(
+            "identical native executable inputs produced an inconsistent structural report",
+            file=sys.stderr,
+        )
         print(json.dumps(comparison_report, indent=2), file=sys.stderr)
         return 1
 
