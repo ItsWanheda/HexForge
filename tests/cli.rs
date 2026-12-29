@@ -505,7 +505,7 @@ fn edits_utf16_text_and_repeated_fill_bytes() {
         "2",
         "--text",
         "Hi",
-        "--encoding",
+        "--text-encoding",
         "utf16be",
         "--output",
         text_output.to_str().unwrap(),
