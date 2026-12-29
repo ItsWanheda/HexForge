@@ -434,8 +434,14 @@ fn register_is_invalid(name: &str) -> bool {
 }
 
 fn is_absolute_mips_base(name: &str) -> bool {
-    register_is_invalid(name)
-        || matches!(name.trim_start_matches('
+    let normalized = name.trim_start_matches(char::from(36));
+    register_is_invalid(name) || matches!(normalized, "zero" | "r0")
+}
+
+fn is_absolute_powerpc_base(name: &str) -> bool {
+    let normalized = name.trim_start_matches(char::from(36));
+    register_is_invalid(name) || matches!(normalized, "0" | "r0")
+}
 
 fn add_signed(base: u64, displacement: i64) -> Option<u64> {
     if displacement >= 0 {
