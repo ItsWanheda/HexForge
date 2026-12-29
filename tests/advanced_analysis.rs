@@ -142,6 +142,7 @@ fn detects_elf_class_and_byte_order() {
     elf[4] = 2;
     elf[5] = 1;
     elf[6] = 1;
+    elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
     elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
     elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
     elf[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
