@@ -202,7 +202,10 @@ impl BasicBlock {
     pub fn edge_kind(&self, successor: u64) -> &'static str {
         match self.instructions.last().map(|instruction| instruction.flow) {
             Some(FlowKind::ConditionalJump) => {
-                if self.instructions.last().and_then(|instruction| instruction.target)
+                if self
+                    .instructions
+                    .last()
+                    .and_then(|instruction| instruction.target)
                     == Some(successor)
                 {
                     "conditional_taken"
