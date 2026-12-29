@@ -4249,7 +4249,11 @@ fn macho_command(value: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect, read_at};
+    use super::{
+        inspect, pe_bound_import_report, pe_clr_report, pe_delay_import_report,
+        pe_exception_report, pe_rich_header_report, read_at, AddressMap, AddressMapping,
+        FileOffset,
+    };
     use std::fs::{self, File};
     use std::io::Write;
     use std::path::PathBuf;
