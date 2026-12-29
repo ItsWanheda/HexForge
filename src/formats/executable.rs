@@ -4317,8 +4317,8 @@ fn macho_command(value: u32) -> &'static str {
 mod tests {
     use super::{
         inspect, pe_bound_import_report, pe_clr_report, pe_delay_import_report,
-        pe_exception_report, pe_machine, pe_machine_expected_class, pe_rich_header_report,
-        read_at, AddressMap, AddressMapping, BoundedSliceReader, FileOffset,
+        pe_exception_report, pe_machine, pe_machine_expected_class, pe_rich_header_report, read_at,
+        AddressMap, AddressMapping, BoundedSliceReader, FileOffset,
     };
     use std::fs::{self, File};
     use std::io::Write;
@@ -4490,9 +4490,10 @@ mod tests {
         outside_offset[..2].copy_from_slice(b"MZ");
         outside_offset[0x3C..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
         let report = inspect_bytes(&outside_offset);
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("outside the file")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("outside the file") }));
 
         let mut excessive_sections = vec![0_u8; 0x100];
         excessive_sections[..2].copy_from_slice(b"MZ");
@@ -4501,9 +4502,10 @@ mod tests {
         excessive_sections[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
         excessive_sections[0x46..0x48].copy_from_slice(&4097_u16.to_le_bytes());
         let report = inspect_bytes(&excessive_sections);
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("parser limit")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("parser limit") }));
 
         let mut truncated_optional = vec![0_u8; 0x80];
         truncated_optional[..2].copy_from_slice(b"MZ");
