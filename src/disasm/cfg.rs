@@ -1,7 +1,7 @@
 use super::engine::{DecodedInstruction, Decoder, DisassemblyBackend};
 use super::model::{
     AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, ExecutableImage,
-    FlowKind, Function, FunctionSymbol, XrefKind,
+    DisasmArchitecture, FlowKind, Function, FunctionSymbol, XrefKind,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -36,11 +36,11 @@ pub fn analyze_image(
             name: "entry".to_string(),
             source: "entry-point".to_string(),
             declared_size: None,
-            architecture: image.entrypoint_architecture,
+            architecture: image.entrypoint_architecture.or(Some(image.architecture)),
         });
     }
     for symbol in &image.symbols {
-        seeds.push_back(seed_from_symbol(symbol, "symbol"));
+        seeds.push_back(seed_from_symbol(symbol, "symbol", image.architecture));
     }
     for address in user_entries {
         seeds.push_back(FunctionSeed {
@@ -48,7 +48,7 @@ pub fn analyze_image(
             name: format!("entry_{address:X}"),
             source: "user-entry".to_string(),
             declared_size: None,
-            architecture: None,
+            architecture: Some(image.architecture),
         });
     }
 
@@ -167,13 +167,17 @@ pub fn analyze_image(
     })
 }
 
-fn seed_from_symbol(symbol: &FunctionSymbol, source: &str) -> FunctionSeed {
+fn seed_from_symbol(
+    symbol: &FunctionSymbol,
+    source: &str,
+    image_architecture: DisasmArchitecture,
+) -> FunctionSeed {
     FunctionSeed {
         address: symbol.address,
         name: symbol.name.clone(),
         source: source.to_string(),
         declared_size: symbol.size,
-        architecture: symbol.architecture,
+        architecture: symbol.architecture.or(Some(image_architecture)),
     }
 }
 
@@ -302,7 +306,7 @@ fn build_function(
                                 .and_then(|symbol| symbol.architecture)
                                 .or_else(|| {
                                     matches!(
-                                        seed.architecture.unwrap_or(DisasmArchitecture::Arm),
+                                        seed.architecture.unwrap_or(image_architecture_fallback()),
                                         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
                                     )
                                     .then_some(target & 1 != 0)
@@ -652,6 +656,7 @@ mod tests {
             architecture: DisasmArchitecture::X86_64,
             endianness: Endianness::Little,
             entrypoint: Some(0x1000),
+            entrypoint_architecture: None,
             regions: vec![CodeRegion {
                 name: "raw".to_string(),
                 file_offset: 0,
@@ -722,6 +727,7 @@ mod tests {
                 address: 0x1001,
                 name: "worker".to_string(),
                 size: Some(2),
+                architecture: None,
             }],
             warnings: Vec::new(),
         };
@@ -755,6 +761,7 @@ mod tests {
                 address: 0x1008,
                 name: "worker".to_string(),
                 size: Some(5),
+                architecture: None,
             }],
             warnings: Vec::new(),
         };
