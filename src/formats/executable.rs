@@ -108,7 +108,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         fields.push(("validation", "truncated DOS header".to_string()));
         return Ok(StructureReport { format: "MZ executable candidate", fields });
     };
-    if dos.get(..2) != Some(b"MZ") {
+    if !dos.starts_with(b"MZ") {
         return Ok(StructureReport { format: "MZ executable candidate", fields: vec![("validation", "missing DOS signature".to_string())] });
     }
 
@@ -263,7 +263,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
     if let Some((import_rva, import_size)) = directory_values.get(1).copied() {
         if import_rva != 0 && import_size != 0 {
             if let Some(import_offset) = map_rva(import_rva, 20) {
-                for descriptor_index in 0..1024_u64 {
+                for descriptor_index in 0..(u64::from(import_size) / 20).min(1024) {
                     let Some(descriptor_offset) = import_offset.checked_add(descriptor_index * 20) else { break };
                     let Some(descriptor) = read_at(file, file_size, descriptor_offset, 20)? else { break };
                     if descriptor.iter().all(|byte| *byte == 0) { break; }
@@ -286,11 +286,13 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                             let ordinal_flag = if is_64 { 1_u64 << 63 } else { 1_u64 << 31 };
                             if value & ordinal_flag != 0 {
                                 names.push(format!("ordinal {}", value & 0xFFFF));
-                            } else if let Some(name_offset) = map_rva(value as u32, 3) {
-                                if let Some(name_record) = read_at(file, file_size, name_offset, 2)? {
-                                    if let Some(name) = read_c_string(file, file_size, name_offset + 2)? {
-                                        let hint = u16_at(&name_record, 0, true).unwrap_or(0);
-                                        names.push(format!("{name} (hint {hint})"));
+                            } else if value <= u64::from(u32::MAX) {
+                                if let Some(name_offset) = map_rva(value as u32, 3) {
+                                    if let Some(name_record) = read_at(file, file_size, name_offset, 2)? {
+                                        if let Some(name) = read_c_string(file, file_size, name_offset + 2)? {
+                                            let hint = u16_at(&name_record, 0, true).unwrap_or(0);
+                                            names.push(format!("{name} (hint {hint})"));
+                                        }
                                     }
                                 }
                             }
@@ -658,6 +660,9 @@ fn inspect_macho<R: Read + Seek>(file: &mut R, prefix: &[u8], file_size: u64) ->
                     (u64::from(u32_at(cmd, 24, little).unwrap_or(0)), u64::from(u32_at(cmd, 28, little).unwrap_or(0)), u64::from(u32_at(cmd, 32, little).unwrap_or(0)), u64::from(u32_at(cmd, 36, little).unwrap_or(0)), u32_at(cmd, 48, little).unwrap_or(0) as usize, 56, 68)
                 };
                 segment_lines.push(format!("{segment_name}: VA {} | VM size {} | file {} + {}", hex(vm_address), vm_size, hex(file_offset), file_bytes));
+                if file_offset.checked_add(file_bytes).is_none_or(|end| end > file_size) {
+                    command_errors.push(format!("segment {segment_name} file range exceeds file bounds"));
+                }
                 if nsects > MAX_TABLE_ENTRIES {
                     command_errors.push(format!("{segment_name} section count exceeds parser limit"));
                 } else {
@@ -675,6 +680,12 @@ fn inspect_macho<R: Read + Seek>(file: &mut R, prefix: &[u8], file_size: u64) ->
                             (u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)), u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)), u32_at(cmd, at + 52, little).unwrap_or(0), u32_at(cmd, at + 56, little).unwrap_or(0))
                         };
                         segment_lines.push(format!("  {section_segment},{section_name}: VA {} | size {} | file {} | relocations {} | flags {}", hex(address), section_size, hex(offset), relocations, hex(u64::from(section_flags))));
+                        let section_type = section_flags & 0xFF;
+                        if !matches!(section_type, 0x01 | 0x0C | 0x12)
+                            && offset.checked_add(section_size).is_none_or(|end| end > file_size)
+                        {
+                            command_errors.push(format!("section {section_segment},{section_name} file range exceeds file bounds"));
+                        }
                         section_count += 1;
                     }
                 }
@@ -712,7 +723,7 @@ fn inspect_macho<R: Read + Seek>(file: &mut R, prefix: &[u8], file_size: u64) ->
 
     if let Some((symbol_offset, symbol_count, string_offset, string_size)) = symtab {
         let width = if is_64 { 16_usize } else { 12_usize };
-        let count = (symbol_count as usize).min(MAX_TABLE_ENTRIES * 16);
+        let count = usize::try_from(symbol_count).unwrap_or(MAX_TABLE_ENTRIES * 16).min(MAX_TABLE_ENTRIES * 16);
         let bytes_to_read = count.saturating_mul(width);
         let symbols = read_at(file, file_size, u64::from(symbol_offset), bytes_to_read)?;
         let strings = read_at(file, file_size, u64::from(string_offset), (string_size as usize).min(MAX_TABLE_BYTES))?;
@@ -907,4 +918,43 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn rejects_malformed_macho_load_command_sizes() {
+        let mut bytes = vec![0_u8; 40];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&8_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&4_u32.to_le_bytes());
+        let prefix = bytes[..bytes.len().min(64)].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert_eq!(report.format, "Mach-O 64-bit");
+        assert!(report.fields.iter().any(|(name, value)| *name == "validation" && value.contains("invalid cmdsize")));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn parses_universal_macho_architecture_slices() {
+        let mut bytes = vec![0_u8; 0x60];
+        bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
+        bytes[4..8].copy_from_slice(&1_u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&0x01000007_u32.to_be_bytes());
+        bytes[12..16].copy_from_slice(&3_u32.to_be_bytes());
+        bytes[16..20].copy_from_slice(&0x40_u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&0x20_u32.to_be_bytes());
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        assert_eq!(report.format, "Mach-O Universal Binary");
+        assert!(report.fields.iter().any(|(name, value)| *name == "architectures" && value.contains("x86-64")));
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
 }
