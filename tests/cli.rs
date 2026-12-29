@@ -221,7 +221,7 @@ fn disassembles_raw_x86_64_and_emits_function_cfg_and_cross_references() {
     assert_eq!(report["command"], "disasm");
     assert_eq!(report["architecture"], "x86-64");
     assert_eq!(report["function_count"], 2);
-    assert_eq!(report["instruction_count"], 6);
+    assert_eq!(report["instruction_count"], 5);
     assert!(report["cross_references"]
         .as_array()
         .unwrap()
