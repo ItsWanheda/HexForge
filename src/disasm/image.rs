@@ -1477,19 +1477,33 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
+    fn write_thin_x86_64_macho(bytes: &mut [u8], start: usize, subtype: u32) {
+        let thin = &mut bytes[start..start + 104];
+        thin[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        thin[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+        thin[8..12].copy_from_slice(&subtype.to_le_bytes());
+        thin[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        thin[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        thin[20..24].copy_from_slice(&72_u32.to_le_bytes());
+
+        thin[32..36].copy_from_slice(&0x19_u32.to_le_bytes());
+        thin[36..40].copy_from_slice(&72_u32.to_le_bytes());
+        thin[40..46].copy_from_slice(b"__TEXT");
+        thin[56..64].copy_from_slice(&0x1_0000_0000_u64.to_le_bytes());
+        thin[80..88].copy_from_slice(&104_u64.to_le_bytes());
+        thin[92..96].copy_from_slice(&5_u32.to_le_bytes());
+    }
+
     fn universal_macho_with_subtypes(descriptor_subtype: u32, thin_subtype: u32) -> Vec<u8> {
-        let mut bytes = vec![0_u8; 64];
+        let mut bytes = vec![0_u8; 136];
         bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
         bytes[4..8].copy_from_slice(&1_u32.to_be_bytes());
         bytes[8..12].copy_from_slice(&0x0100_0007_u32.to_be_bytes());
         bytes[12..16].copy_from_slice(&descriptor_subtype.to_be_bytes());
         bytes[16..20].copy_from_slice(&32_u32.to_be_bytes());
-        bytes[20..24].copy_from_slice(&32_u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&104_u32.to_be_bytes());
         bytes[24..28].copy_from_slice(&2_u32.to_be_bytes());
-
-        bytes[32..36].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
-        bytes[36..40].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
-        bytes[40..44].copy_from_slice(&thin_subtype.to_le_bytes());
+        write_thin_x86_64_macho(&mut bytes, 32, thin_subtype);
         bytes
     }
 
@@ -1516,7 +1530,7 @@ mod tests {
 
     #[test]
     fn validates_unselected_universal_macho_slice_descriptors() {
-        let mut bytes = vec![0_u8; 112];
+        let mut bytes = vec![0_u8; 256];
         bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
         bytes[4..8].copy_from_slice(&2_u32.to_be_bytes());
 
@@ -1525,15 +1539,11 @@ mod tests {
             bytes[at..at + 4].copy_from_slice(&0x0100_0007_u32.to_be_bytes());
             let subtype = if index == 0 { 3_u32 } else { 8_u32 };
             bytes[at + 4..at + 8].copy_from_slice(&subtype.to_be_bytes());
-            let offset = if index == 0 { 48_u32 } else { 80_u32 };
+            let offset = if index == 0 { 48_u32 } else { 152_u32 };
             bytes[at + 8..at + 12].copy_from_slice(&offset.to_be_bytes());
-            bytes[at + 12..at + 16].copy_from_slice(&32_u32.to_be_bytes());
-            bytes[at + 16..at + 20].copy_from_slice(&4_u32.to_be_bytes());
-
-            let start = offset as usize;
-            bytes[start..start + 4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
-            bytes[start + 4..start + 8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
-            bytes[start + 8..start + 12].copy_from_slice(&3_u32.to_le_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&104_u32.to_be_bytes());
+            bytes[at + 16..at + 20].copy_from_slice(&3_u32.to_be_bytes());
+            write_thin_x86_64_macho(&mut bytes, offset as usize, 3);
         }
 
         let mut options = ImageOptions::default();
