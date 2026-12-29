@@ -1,4 +1,4 @@
-use crate::cli::{EditTextEncoding, Endian, IntegerType};
+use crate::cli::{EditTextEncoding, Endian, IntegerType, SpoofField};
 use crate::output::JsonValue;
 use sha2::{Digest, Sha256};
 use std::error::Error;
@@ -29,6 +29,8 @@ pub struct EditOptions<'a> {
     pub text_encoding: EditTextEncoding,
     pub fill_byte: Option<u64>,
     pub fill_count: Option<u64>,
+    pub field: Option<SpoofField>,
+    pub field_value: Option<&'a str>,
     pub bit_offset: Option<u64>,
     pub expected: Option<&'a str>,
     pub output_path: Option<&'a Path>,
@@ -48,6 +50,8 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         text_encoding,
         fill_byte,
         fill_count,
+        field,
+        field_value,
         bit_offset,
         expected,
         output_path,
@@ -67,6 +71,7 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         integer.is_some(),
         text.is_some(),
         fill_byte.is_some(),
+        field.is_some(),
     ]
     .into_iter()
     .filter(|selected| *selected)
@@ -165,6 +170,14 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
             return Err(invalid("--text must encode to at least one byte"));
         }
         ("text", offset.unwrap_or(0), replacement.clone(), replacement.len())
+    } else if let Some(field) = field {
+        if bit_offset.is_some() || offset.is_some() {
+            return Err(invalid("byte and bit offsets cannot be combined with --field"));
+        }
+        let value = field_value.ok_or_else(|| invalid("--field requires --value"))?;
+        let (field_offset, replacement) =
+            resolve_spoof_field(&mut input_file, file_length, field, value)?;
+        ("spoof", field_offset, replacement.clone(), replacement.len())
     } else {
         if bit_offset.is_some() {
             return Err(invalid("--bit-offset is only valid with --bits"));
@@ -395,6 +408,176 @@ fn encode_text(value: &str, encoding: EditTextEncoding) -> Vec<u8> {
             .flat_map(u16::to_be_bytes)
             .collect(),
     }
+}
+
+
+fn resolve_spoof_field(
+    file: &mut File,
+    file_length: u64,
+    field: SpoofField,
+    value: &str,
+) -> Result<(u64, Vec<u8>), Box<dyn Error>> {
+    match field {
+        SpoofField::PeTimestamp
+        | SpoofField::PeSubsystem
+        | SpoofField::PeDllCharacteristics => {
+            let dos_header = read_range(file, 0, 64)?;
+            if dos_header.get(..2) != Some(b"MZ") {
+                return Err(invalid("selected PE metadata field requires an MZ/PE executable"));
+            }
+            let pe_offset = u64::from(u32::from_le_bytes(
+                dos_header[0x3C..0x40].try_into().expect("fixed DOS header range"),
+            ));
+            let signature = read_range(file, pe_offset, 4)?;
+            if signature.as_slice() != b"PE\0\0" {
+                return Err(invalid("selected PE metadata field requires a valid PE signature"));
+            }
+
+            match field {
+                SpoofField::PeTimestamp => {
+                    let timestamp = u32::try_from(parse_unsigned_integer(value)?)
+                        .map_err(|_| invalid("PE timestamp must fit in an unsigned 32-bit value"))?;
+                    Ok((pe_offset + 8, timestamp.to_le_bytes().to_vec()))
+                }
+                SpoofField::PeSubsystem | SpoofField::PeDllCharacteristics => {
+                    let optional_size = read_range(file, pe_offset + 20, 2)?;
+                    let optional_size =
+                        u16::from_le_bytes(optional_size.try_into().expect("two-byte size")) as u64;
+                    if optional_size < 72 {
+                        return Err(invalid(
+                            "PE optional header is too short for the selected metadata field",
+                        ));
+                    }
+                    let optional = pe_offset
+                        .checked_add(24)
+                        .ok_or_else(|| invalid("PE optional-header offset overflows"))?;
+                    let magic = read_range(file, optional, 2)?;
+                    if !matches!(
+                        u16::from_le_bytes(magic.try_into().expect("two-byte PE magic")),
+                        0x10B | 0x20B
+                    ) {
+                        return Err(invalid("unsupported PE optional-header magic"));
+                    }
+                    let replacement = u16::try_from(parse_unsigned_integer(value)?).map_err(|_| {
+                        invalid("PE metadata value must fit in an unsigned 16-bit value")
+                    })?;
+                    let field_offset = optional
+                        + match field {
+                            SpoofField::PeSubsystem => 68,
+                            SpoofField::PeDllCharacteristics => 70,
+                            _ => unreachable!("outer match limits PE optional fields"),
+                        };
+                    Ok((field_offset, replacement.to_le_bytes().to_vec()))
+                }
+                _ => unreachable!("outer match limits PE metadata fields"),
+            }
+        }
+        SpoofField::ElfOsAbi | SpoofField::ElfAbiVersion => {
+            let ident = read_range(file, 0, 16)?;
+            if ident.get(..4) != Some(b"\x7FELF") {
+                return Err(invalid("selected ELF metadata field requires an ELF header"));
+            }
+            let replacement = u8::try_from(parse_unsigned_integer(value)?)
+                .map_err(|_| invalid("ELF identification value must fit in an unsigned byte"))?;
+            let field_offset = match field {
+                SpoofField::ElfOsAbi => 7,
+                SpoofField::ElfAbiVersion => 8,
+                _ => unreachable!("outer match limits ELF identification fields"),
+            };
+            Ok((field_offset, vec![replacement]))
+        }
+        SpoofField::MachoUuid => {
+            let magic = read_range(file, 0, 4)?;
+            let (little, is_64) = match magic.as_slice() {
+                [0xCE, 0xFA, 0xED, 0xFE] => (true, false),
+                [0xCF, 0xFA, 0xED, 0xFE] => (true, true),
+                [0xFE, 0xED, 0xFA, 0xCE] => (false, false),
+                [0xFE, 0xED, 0xFA, 0xCF] => (false, true),
+                [0xCA, 0xFE, 0xBA, 0xBE]
+                | [0xBE, 0xBA, 0xFE, 0xCA]
+                | [0xCA, 0xFE, 0xBA, 0xBF]
+                | [0xBF, 0xBA, 0xFE, 0xCA] => {
+                    return Err(invalid(
+                        "macho.uuid spoofing requires a thin Mach-O slice; select and extract a slice first",
+                    ));
+                }
+                _ => {
+                    return Err(invalid(
+                        "selected Mach-O metadata field requires a thin Mach-O header",
+                    ));
+                }
+            };
+            let replacement = parse_hex_bytes(value)?;
+            if replacement.len() != 16 {
+                return Err(invalid("Mach-O UUID replacement must contain exactly 16 bytes"));
+            }
+
+            let header_size = if is_64 { 32_u64 } else { 28_u64 };
+            let counts = read_range(file, 16, 8)?;
+            let command_count = read_u32_endian(&counts[..4], little)? as usize;
+            let command_bytes = read_u32_endian(&counts[4..8], little)? as u64;
+            if command_count > 4096 || command_bytes > 16 * 1024 * 1024 {
+                return Err(invalid("Mach-O load-command table exceeds spoof parser limits"));
+            }
+            let command_end = header_size
+                .checked_add(command_bytes)
+                .ok_or_else(|| invalid("Mach-O load-command table range overflows"))?;
+            if command_end > file_length {
+                return Err(invalid("Mach-O load-command table exceeds file bounds"));
+            }
+            let commands = read_range(
+                file,
+                header_size,
+                usize::try_from(command_bytes)
+                    .map_err(|_| invalid("Mach-O command table does not fit this platform"))?,
+            )?;
+            let mut cursor = 0_usize;
+            for index in 0..command_count {
+                let command = read_u32_endian(
+                    commands
+                        .get(cursor..cursor + 4)
+                        .ok_or_else(|| invalid(format!("Mach-O load command {index} is truncated")))?,
+                    little,
+                )?;
+                let size = read_u32_endian(
+                    commands
+                        .get(cursor + 4..cursor + 8)
+                        .ok_or_else(|| invalid(format!("Mach-O load command {index} is truncated")))?,
+                    little,
+                )? as usize;
+                if size < 8 || cursor.checked_add(size).is_none_or(|end| end > commands.len()) {
+                    return Err(invalid(format!(
+                        "Mach-O load command {index} has an invalid size"
+                    )));
+                }
+                if command == 0x1B {
+                    if size < 24 {
+                        return Err(invalid("Mach-O LC_UUID command is shorter than 24 bytes"));
+                    }
+                    let uuid_offset = header_size
+                        .checked_add(cursor as u64)
+                        .and_then(|offset| offset.checked_add(8))
+                        .ok_or_else(|| invalid("Mach-O UUID file offset overflows"))?;
+                    return Ok((uuid_offset, replacement));
+                }
+                cursor += size;
+            }
+            Err(invalid("Mach-O file does not contain an LC_UUID command"))
+        }
+    }
+}
+
+fn read_u32_endian(bytes: &[u8], little: bool) -> Result<u32, Box<dyn Error>> {
+    let value: [u8; 4] = bytes
+        .get(..4)
+        .ok_or_else(|| invalid("truncated 32-bit metadata value"))?
+        .try_into()
+        .expect("validated four-byte slice");
+    Ok(if little {
+        u32::from_le_bytes(value)
+    } else {
+        u32::from_be_bytes(value)
+    })
 }
 
 fn make_plan(
