@@ -16,13 +16,13 @@ pub fn run(
     json: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !file.is_file() {
-        return Err(invalid(format!("scan target is not a regular file: {}", file.display())));
+        return Err(invalid(format!("scan target is not a regular file: {}", file.display())).into());
     }
     if !rules.is_file() {
-        return Err(invalid(format!("YARA rules file is not a regular file: {}", rules.display())));
+        return Err(invalid(format!("YARA rules file is not a regular file: {}", rules.display())).into());
     }
     if engine.trim().is_empty() {
-        return Err(invalid("YARA engine path cannot be empty"));
+        return Err(invalid("YARA engine path cannot be empty").into());
     }
 
     let mut child = Command::new(engine)
