@@ -2,6 +2,7 @@ use super::model::{
     AddressMap, AddressMapping, FileOffset, RelativeVirtualAddress, ResourceLimits,
 };
 use super::StructureReport;
+use std::collections::HashSet;
 use std::io::{self, Read, Seek, SeekFrom};
 
 const LIMITS: ResourceLimits = ResourceLimits {
@@ -585,6 +586,603 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         format: "PE",
         fields,
     })
+}
+
+
+
+fn read_pe_rva<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    rva: u32,
+    length: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let Some(offset) = address_map.rva_to_file_offset(
+        RelativeVirtualAddress(u64::from(rva)),
+        length as u64,
+    ) else {
+        return Ok(None);
+    };
+    read_at(file, file_size, offset.0, length)
+}
+
+fn pe_resource_id(value: u16, is_root: bool) -> String {
+    if !is_root {
+        return format!("#{value}");
+    }
+    match value {
+        1 => "CURSOR".to_string(),
+        2 => "BITMAP".to_string(),
+        3 => "ICON".to_string(),
+        4 => "MENU".to_string(),
+        5 => "DIALOG".to_string(),
+        6 => "STRING".to_string(),
+        7 => "FONTDIR".to_string(),
+        8 => "FONT".to_string(),
+        9 => "ACCELERATOR".to_string(),
+        10 => "RCDATA".to_string(),
+        11 => "MESSAGETABLE".to_string(),
+        12 => "GROUP_CURSOR".to_string(),
+        14 => "GROUP_ICON".to_string(),
+        16 => "VERSION".to_string(),
+        17 => "DLGINCLUDE".to_string(),
+        19 => "PLUGPLAY".to_string(),
+        20 => "VXD".to_string(),
+        21 => "ANICURSOR".to_string(),
+        22 => "ANIICON".to_string(),
+        23 => "HTML".to_string(),
+        24 => "MANIFEST".to_string(),
+        _ => format!("#{value}"),
+    }
+}
+
+fn pe_resource_name<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    root_rva: u32,
+    resource_size: u32,
+    value: u32,
+    is_root: bool,
+) -> io::Result<String> {
+    if value & 0x8000_0000 == 0 {
+        return Ok(pe_resource_id((value & 0xFFFF) as u16, is_root));
+    }
+
+    let relative = value & 0x7FFF_FFFF;
+    if u64::from(relative).saturating_add(2) > u64::from(resource_size) {
+        return Ok("<invalid resource name>".to_string());
+    }
+    let Some(string_rva) = root_rva.checked_add(relative) else {
+        return Ok("<overflowing resource name>".to_string());
+    };
+    let Some(length_bytes) = read_pe_rva(file, file_size, address_map, string_rva, 2)? else {
+        return Ok("<unmapped resource name>".to_string());
+    };
+    let character_count = usize::from(u16_at(&length_bytes, 0, true).unwrap_or(0));
+    if character_count > 256 {
+        return Ok("<resource name exceeds 256 UTF-16 units>".to_string());
+    }
+    let byte_length = character_count.saturating_mul(2);
+    if u64::from(relative)
+        .checked_add(2)
+        .and_then(|value| value.checked_add(byte_length as u64))
+        .is_none_or(|end| end > u64::from(resource_size))
+    {
+        return Ok("<resource name exceeds directory bounds>".to_string());
+    }
+    let Some(data_rva) = string_rva.checked_add(2) else {
+        return Ok("<overflowing resource name>".to_string());
+    };
+    let Some(bytes) = read_pe_rva(file, file_size, address_map, data_rva, byte_length)? else {
+        return Ok("<unmapped resource name>".to_string());
+    };
+    let units = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect::<Vec<_>>();
+    Ok(String::from_utf16_lossy(&units))
+}
+
+fn pe_resource_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    root_rva: u32,
+    resource_size: u32,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    fn visit<R: Read + Seek>(
+        file: &mut R,
+        file_size: u64,
+        address_map: &AddressMap,
+        root_rva: u32,
+        resource_size: u32,
+        relative: u32,
+        depth: usize,
+        path: &mut Vec<String>,
+        visited: &mut HashSet<u32>,
+        total_entries: &mut usize,
+        output: &mut Vec<String>,
+        errors: &mut Vec<String>,
+    ) -> io::Result<()> {
+        if depth > 3 || output.len() >= 128 {
+            return Ok(());
+        }
+        if !visited.insert(relative) {
+            errors.push(format!("resource directory cycle or duplicate at {}", hex(u64::from(relative))));
+            return Ok(());
+        }
+        if u64::from(relative).saturating_add(16) > u64::from(resource_size) {
+            errors.push("resource directory header exceeds directory bounds".to_string());
+            return Ok(());
+        }
+        let Some(directory_rva) = root_rva.checked_add(relative) else {
+            errors.push("resource directory RVA overflow".to_string());
+            return Ok(());
+        };
+        let Some(header) = read_pe_rva(file, file_size, address_map, directory_rva, 16)? else {
+            errors.push("resource directory header cannot be mapped".to_string());
+            return Ok(());
+        };
+        let named = usize::from(u16_at(&header, 12, true).unwrap_or(0));
+        let ids = usize::from(u16_at(&header, 14, true).unwrap_or(0));
+        let count = named.saturating_add(ids);
+        let allowed = MAX_TABLE_ENTRIES.saturating_sub(*total_entries).min(count);
+        if allowed < count {
+            errors.push("resource directory traversal reached the 4096-entry limit".to_string());
+        }
+        for index in 0..allowed {
+            let entry_relative = relative
+                .checked_add(16)
+                .and_then(|value| value.checked_add((index as u32).saturating_mul(8)));
+            let Some(entry_relative) = entry_relative else {
+                errors.push("resource entry offset overflow".to_string());
+                break;
+            };
+            if u64::from(entry_relative).saturating_add(8) > u64::from(resource_size) {
+                errors.push("resource entry exceeds directory bounds".to_string());
+                break;
+            }
+            let Some(entry_rva) = root_rva.checked_add(entry_relative) else {
+                errors.push("resource entry RVA overflow".to_string());
+                break;
+            };
+            let Some(entry) = read_pe_rva(file, file_size, address_map, entry_rva, 8)? else {
+                errors.push("resource entry cannot be mapped".to_string());
+                break;
+            };
+            let name_value = u32_at(&entry, 0, true).unwrap_or(0);
+            let target = u32_at(&entry, 4, true).unwrap_or(0);
+            let name = pe_resource_name(
+                file,
+                file_size,
+                address_map,
+                root_rva,
+                resource_size,
+                name_value,
+                depth == 0,
+            )?;
+            *total_entries = total_entries.saturating_add(1);
+            path.push(name);
+            let target_relative = target & 0x7FFF_FFFF;
+            if target & 0x8000_0000 != 0 {
+                visit(
+                    file,
+                    file_size,
+                    address_map,
+                    root_rva,
+                    resource_size,
+                    target_relative,
+                    depth + 1,
+                    path,
+                    visited,
+                    total_entries,
+                    output,
+                    errors,
+                )?;
+            } else {
+                if u64::from(target_relative).saturating_add(16) > u64::from(resource_size) {
+                    errors.push(format!("resource data entry for {} exceeds directory bounds", path.join("/")));
+                } else if let Some(data_entry_rva) = root_rva.checked_add(target_relative) {
+                    if let Some(data_entry) = read_pe_rva(file, file_size, address_map, data_entry_rva, 16)? {
+                        let data_rva = u32_at(&data_entry, 0, true).unwrap_or(0);
+                        let data_size = u32_at(&data_entry, 4, true).unwrap_or(0);
+                        let code_page = u32_at(&data_entry, 8, true).unwrap_or(0);
+                        let mapped = data_size == 0
+                            || address_map.rva_to_file_offset(
+                                RelativeVirtualAddress(u64::from(data_rva)),
+                                1,
+                            ).is_some();
+                        output.push(format!(
+                            "{} -> RVA {} | {} bytes | code page {}{}",
+                            path.join("/"),
+                            hex(u64::from(data_rva)),
+                            data_size,
+                            code_page,
+                            if mapped { "" } else { " | data RVA is not file-backed" }
+                        ));
+                        if !mapped {
+                            errors.push(format!("resource data RVA {} is not file-backed", hex(u64::from(data_rva))));
+                        }
+                    } else {
+                        errors.push("resource data entry cannot be mapped".to_string());
+                    }
+                }
+            }
+            path.pop();
+            if output.len() >= 128 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    let mut output = Vec::new();
+    let mut errors = Vec::new();
+    let mut visited = HashSet::new();
+    let mut path = Vec::new();
+    let mut total_entries = 0;
+    if resource_size as usize > MAX_TABLE_BYTES {
+        errors.push(format!("resource directory size exceeds {} byte parser limit", MAX_TABLE_BYTES));
+    }
+    visit(
+        file,
+        file_size,
+        address_map,
+        root_rva,
+        resource_size.min(MAX_TABLE_BYTES as u32),
+        0,
+        0,
+        &mut path,
+        &mut visited,
+        &mut total_entries,
+        &mut output,
+        &mut errors,
+    )?;
+    Ok((output, errors))
+}
+
+fn pe_relocation_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    rva: u32,
+    directory_size: u32,
+) -> io::Result<(u64, Vec<String>, Vec<String>)> {
+    let mut count = 0_u64;
+    let mut preview = Vec::new();
+    let mut errors = Vec::new();
+    let Some(mut offset) = address_map
+        .rva_to_file_offset(RelativeVirtualAddress(u64::from(rva)), 8)
+        .map(|value| value.0)
+    else {
+        errors.push("base-relocation directory RVA cannot be mapped".to_string());
+        return Ok((count, preview, errors));
+    };
+    let Some(mut remaining) = u64::from(directory_size).checked_sub(0) else {
+        return Ok((count, preview, errors));
+    };
+    let mut blocks = 0;
+    while remaining >= 8 && blocks < 2048 && count < 65_536 {
+        let Some(header) = read_at(file, file_size, offset, 8)? else {
+            errors.push("base-relocation block header is truncated".to_string());
+            break;
+        };
+        let page_rva = u32_at(&header, 0, true).unwrap_or(0);
+        let block_size = u32_at(&header, 4, true).unwrap_or(0);
+        if block_size < 8 || block_size % 2 != 0 || u64::from(block_size) > remaining {
+            errors.push(format!("invalid base-relocation block size {block_size}"));
+            break;
+        }
+        let entry_count = (block_size as usize - 8) / 2;
+        let Some(entries_offset) = offset.checked_add(8) else {
+            errors.push("base-relocation entry offset overflow".to_string());
+            break;
+        };
+        let Some(entries) = read_at(file, file_size, entries_offset, entry_count.saturating_mul(2))? else {
+            errors.push("base-relocation entries are truncated".to_string());
+            break;
+        };
+        for index in 0..entry_count {
+            let item = u16_at(&entries, index * 2, true).unwrap_or(0);
+            let kind = item >> 12;
+            let delta = u32::from(item & 0x0FFF);
+            if kind == 0 {
+                continue;
+            }
+            count = count.saturating_add(1);
+            if preview.len() < 64 {
+                let target = page_rva.checked_add(delta);
+                preview.push(format!(
+                    "{} at {}",
+                    pe_relocation_type(kind),
+                    target.map(|value| hex(u64::from(value))).unwrap_or_else(|| "<overflow>".to_string())
+                ));
+            }
+        }
+        offset = match offset.checked_add(u64::from(block_size)) {
+            Some(value) => value,
+            None => {
+                errors.push("base-relocation block offset overflow".to_string());
+                break;
+            }
+        };
+        remaining -= u64::from(block_size);
+        blocks += 1;
+    }
+    if blocks >= 2048 || count >= 65_536 {
+        errors.push("base-relocation traversal reached its safety limit".to_string());
+    }
+    Ok((count, preview, errors))
+}
+
+fn pe_relocation_type(value: u16) -> &'static str {
+    match value {
+        1 => "HIGH",
+        2 => "LOW",
+        3 => "HIGHLOW",
+        4 => "HIGHADJ",
+        5 => "MIPS_JMPADDR/ARM_MOV32",
+        7 => "THUMB_MOV32",
+        10 => "DIR64",
+        _ => "UNKNOWN",
+    }
+}
+
+fn pe_certificate_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    offset: u32,
+    size: u32,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    let mut cursor = u64::from(offset);
+    let mut remaining = u64::from(size);
+    for index in 0..128 {
+        if remaining < 8 {
+            break;
+        }
+        let Some(header) = read_at(file, file_size, cursor, 8)? else {
+            errors.push("WIN_CERTIFICATE header is outside file bounds".to_string());
+            break;
+        };
+        let length = u64::from(u32_at(&header, 0, true).unwrap_or(0));
+        let revision = u16_at(&header, 4, true).unwrap_or(0);
+        let certificate_type = u16_at(&header, 6, true).unwrap_or(0);
+        if length < 8 || length > remaining {
+            errors.push(format!("invalid WIN_CERTIFICATE length {length}"));
+            break;
+        }
+        entries.push(format!(
+            "{}: {} bytes | revision {} | type {} ({})",
+            index,
+            length,
+            hex(u64::from(revision)),
+            hex(u64::from(certificate_type)),
+            match certificate_type {
+                1 => "X.509",
+                2 => "PKCS#7 signed data",
+                _ => "unknown",
+            }
+        ));
+        let aligned = length.saturating_add(7) & !7;
+        if aligned > remaining {
+            if length == remaining {
+                remaining = 0;
+                break;
+            }
+            errors.push("WIN_CERTIFICATE alignment exceeds certificate table".to_string());
+            break;
+        }
+        cursor = match cursor.checked_add(aligned) {
+            Some(value) => value,
+            None => {
+                errors.push("certificate offset overflow".to_string());
+                break;
+            }
+        };
+        remaining -= aligned;
+    }
+    if remaining > 0 && entries.len() == 128 {
+        errors.push("certificate table traversal reached 128-entry limit".to_string());
+    }
+    Ok((entries, errors))
+}
+
+fn pe_debug_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    rva: u32,
+    size: u32,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let entries = (size as usize / 28).min(128);
+    if size as usize / 28 > 128 {
+        errors.push("debug directory exceeds 128-entry preview limit".to_string());
+    }
+    let Some(offset) = address_map
+        .rva_to_file_offset(RelativeVirtualAddress(u64::from(rva)), 28)
+        .map(|value| value.0)
+    else {
+        errors.push("debug directory RVA cannot be mapped".to_string());
+        return Ok((lines, errors));
+    };
+    for index in 0..entries {
+        let Some(entry_offset) = offset.checked_add((index * 28) as u64) else {
+            errors.push("debug directory offset overflow".to_string());
+            break;
+        };
+        let Some(entry) = read_at(file, file_size, entry_offset, 28)? else {
+            errors.push("debug directory entry is truncated".to_string());
+            break;
+        };
+        let timestamp = u32_at(&entry, 4, true).unwrap_or(0);
+        let kind = u32_at(&entry, 12, true).unwrap_or(0);
+        let data_size = u32_at(&entry, 16, true).unwrap_or(0);
+        let data_rva = u32_at(&entry, 20, true).unwrap_or(0);
+        let raw_offset = u32_at(&entry, 24, true).unwrap_or(0);
+        let mut detail = format!(
+            "type {} | {} bytes | timestamp {}",
+            kind,
+            data_size,
+            hex(u64::from(timestamp))
+        );
+        if kind == 2 && data_size >= 24 {
+            if let Some(codeview) = read_at(file, file_size, u64::from(raw_offset), (data_size as usize).min(MAX_STRING_BYTES))? {
+                if codeview.starts_with(b"RSDS") && codeview.len() >= 24 {
+                    let age = u32_at(&codeview, 20, true).unwrap_or(0);
+                    let path = fixed_name(&codeview[24..]);
+                    detail.push_str(&format!(" | CodeView RSDS age {age} | PDB {path}"));
+                } else if codeview.starts_with(b"NB10") && codeview.len() >= 16 {
+                    let age = u32_at(&codeview, 12, true).unwrap_or(0);
+                    let path = fixed_name(&codeview[16..]);
+                    detail.push_str(&format!(" | CodeView NB10 age {age} | PDB {path}"));
+                }
+            } else {
+                errors.push("CodeView debug payload exceeds file bounds".to_string());
+            }
+        } else if data_size > 0
+            && data_rva != 0
+            && address_map
+                .rva_to_file_offset(RelativeVirtualAddress(u64::from(data_rva)), 1)
+                .is_none()
+        {
+            errors.push("debug payload RVA is not file-backed".to_string());
+        }
+        lines.push(detail);
+    }
+    Ok((lines, errors))
+}
+
+fn pe_tls_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    rva: u32,
+    size: u32,
+    is_64: bool,
+    image_base: u64,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let required = if is_64 { 40 } else { 24 };
+    if size < required {
+        errors.push(format!("TLS directory is shorter than {required} bytes"));
+        return Ok((lines, errors));
+    }
+    let Some(directory) = read_pe_rva(file, file_size, address_map, rva, required)? else {
+        errors.push("TLS directory RVA cannot be mapped".to_string());
+        return Ok((lines, errors));
+    };
+    let pointer = |bytes: &[u8], offset: usize| -> u64 {
+        if is_64 {
+            u64_at(bytes, offset, true).unwrap_or(0)
+        } else {
+            u64::from(u32_at(bytes, offset, true).unwrap_or(0))
+        }
+    };
+    let raw_start = pointer(&directory, 0);
+    let raw_end = pointer(&directory, if is_64 { 8 } else { 4 });
+    let index_va = pointer(&directory, if is_64 { 16 } else { 8 });
+    let callbacks_va = pointer(&directory, if is_64 { 24 } else { 12 });
+    let zero_fill = u32_at(&directory, if is_64 { 32 } else { 16 }, true).unwrap_or(0);
+    let characteristics = u32_at(&directory, if is_64 { 36 } else { 20 }, true).unwrap_or(0);
+    lines.push(format!(
+        "raw data VA {}..{} | index VA {} | zero fill {} | characteristics {}",
+        hex(raw_start),
+        hex(raw_end),
+        hex(index_va),
+        zero_fill,
+        hex(u64::from(characteristics))
+    ));
+    if callbacks_va != 0 {
+        let Some(callback_rva) = callbacks_va.checked_sub(image_base).and_then(|value| u32::try_from(value).ok()) else {
+            errors.push("TLS callback array VA cannot be converted to an image RVA".to_string());
+            return Ok((lines, errors));
+        };
+        let width = if is_64 { 8 } else { 4 };
+        let Some(mut offset) = address_map
+            .rva_to_file_offset(RelativeVirtualAddress(u64::from(callback_rva)), width)
+            .map(|value| value.0)
+        else {
+            errors.push("TLS callback array cannot be mapped".to_string());
+            return Ok((lines, errors));
+        };
+        let mut callbacks = Vec::new();
+        for _ in 0..128 {
+            let Some(bytes) = read_at(file, file_size, offset, width)? else {
+                errors.push("TLS callback array is truncated".to_string());
+                break;
+            };
+            let callback_va = if is_64 {
+                u64_at(&bytes, 0, true).unwrap_or(0)
+            } else {
+                u64::from(u32_at(&bytes, 0, true).unwrap_or(0))
+            };
+            if callback_va == 0 {
+                break;
+            }
+            callbacks.push(hex(callback_va));
+            offset = match offset.checked_add(width as u64) {
+                Some(value) => value,
+                None => {
+                    errors.push("TLS callback array offset overflow".to_string());
+                    break;
+                }
+            };
+        }
+        if !callbacks.is_empty() {
+            lines.push(format!("callbacks: {}", callbacks.join(", ")));
+        }
+    }
+    Ok((lines, errors))
+}
+
+fn pe_load_config_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    address_map: &AddressMap,
+    rva: u32,
+    size: u32,
+    is_64: bool,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let read_size = (size as usize).min(256);
+    let Some(config) = read_pe_rva(file, file_size, address_map, rva, read_size)? else {
+        errors.push("load-configuration directory cannot be mapped".to_string());
+        return Ok((lines, errors));
+    };
+    if config.len() < 4 {
+        errors.push("load-configuration directory is truncated".to_string());
+        return Ok((lines, errors));
+    }
+    let declared_size = u32_at(&config, 0, true).unwrap_or(0) as usize;
+    lines.push(format!("declared structure size: {declared_size} bytes"));
+    let (cookie_offset, guard_flags_offset, pointer_width) = if is_64 {
+        (88, 144, 8)
+    } else {
+        (60, 88, 4)
+    };
+    if config.len() >= cookie_offset + pointer_width {
+        let cookie = if is_64 {
+            u64_at(&config, cookie_offset, true).unwrap_or(0)
+        } else {
+            u64::from(u32_at(&config, cookie_offset, true).unwrap_or(0))
+        };
+        lines.push(format!("security cookie VA: {}", hex(cookie)));
+    }
+    if config.len() >= guard_flags_offset + 4 {
+        let guard_flags = u32_at(&config, guard_flags_offset, true).unwrap_or(0);
+        lines.push(format!("GuardFlags: {}", hex(u64::from(guard_flags))));
+    }
+    if declared_size > size as usize {
+        errors.push("declared load-configuration size exceeds data-directory size".to_string());
+    }
+    Ok((lines, errors))
 }
 
 fn pe_machine(machine: u16) -> &'static str {
