@@ -3,6 +3,7 @@ mod checksum;
 mod compare;
 mod disasm;
 mod endian;
+mod edit;
 mod export;
 mod histogram;
 mod inspect;
@@ -54,6 +55,26 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             format,
         } => inspect::run(&file, offset, length, width, format, json),
         Commands::Search(args) => search::run(args, json),
+        Commands::Edit {
+            file,
+            offset,
+            bytes,
+            bits,
+            bit_offset,
+            expect,
+            output,
+            dry_run,
+        } => edit::run(
+            &file,
+            offset,
+            bytes.as_deref(),
+            bits.as_deref(),
+            bit_offset,
+            expect.as_deref(),
+            output.as_deref(),
+            dry_run,
+            json,
+        ),
         Commands::Compare {
             original,
             modified,

@@ -97,6 +97,35 @@ pub enum Commands {
         fail_on_diff: bool,
     },
 
+
+    /// Apply a bounded byte or bit edit to a copy of a binary file.
+    #[command(alias = "patch")]
+    Edit {
+        /// Input file to edit.
+        file: PathBuf,
+        /// Byte offset for --bytes mode (decimal or 0x-prefixed hexadecimal).
+        #[arg(long, value_parser = parse_number, conflicts_with = "bit_offset")]
+        offset: Option<u64>,
+        /// Hexadecimal bytes to write, e.g. "90 90 C3" or "9090C3".
+        #[arg(long, conflicts_with = "bits", required_unless_present = "bits")]
+        bytes: Option<String>,
+        /// MSB-first bit sequence to write, e.g. "10110010".
+        #[arg(long, conflicts_with = "bytes", required_unless_present = "bytes")]
+        bits: Option<String>,
+        /// Starting bit offset for --bits mode (bit zero is the high bit of byte zero).
+        #[arg(long, value_parser = parse_number, requires = "bits")]
+        bit_offset: Option<u64>,
+        /// Require the existing bytes to match this hex sequence before editing.
+        #[arg(long, requires = "bytes", conflicts_with = "bits")]
+        expect: Option<String>,
+        /// New destination path. Existing files are never overwritten.
+        #[arg(short, long, required_unless_present = "dry_run")]
+        output: Option<PathBuf>,
+        /// Validate the edit and report the diff without writing an output file.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Identify common file types using their magic-byte signatures.
     Signatures {
         /// File to inspect.
