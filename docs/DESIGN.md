@@ -93,3 +93,19 @@ Exit status 0 denotes success, 1 denotes runtime/I/O failure, 2 denotes CLI or i
 ## Current limitations
 
 HexForge does not yet perform arbitrary bit-offset searches, wildcard matching, full relocation application, complete symbol resolution, recursive directory scans, disassembly, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
+
+
+## Structured parser diagnostics
+
+The `structure --json` response keeps the existing version-1 `structures` and human-readable `fields` shape and adds a stable `diagnostics` array plus `diagnostic_count`. Each diagnostic contains:
+- `format`: the parser family that emitted the note.
+- `code`: a stable machine-readable code such as `FORMAT_TRUNCATED`, `FORMAT_RANGE_INVALID`, `FORMAT_STRUCTURE_INVALID`, or `PARSER_RESOURCE_LIMIT`.
+- `severity`: `info`, `warning`, or `error`.
+- `file_offset`: a numeric byte offset when known, otherwise JSON `null`.
+- `message`: the parser's evidence-backed explanation.
+
+Diagnostics are derived only from parser validation fields. Resource-limit notices are warnings rather than claims that the input is malformed. Parser diagnostics do not establish whether a file is safe or malicious. The text output preserves the existing field display and adds the diagnostic code and severity.
+
+## Performance baselines
+
+Run `cargo bench --bench binary_engine` to measure the streaming byte-search engine on a deterministic in-memory sample. The harness reports scanned MiB/s and match totals for short and longer signatures. Use the same hardware, Rust toolchain, build profile, and sample when comparing results; this benchmark intentionally does not enforce a universal throughput threshold because CI runners and host hardware vary. CI compiles the benchmark on every platform to prevent it from silently drifting out of date.
