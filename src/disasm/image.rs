@@ -619,12 +619,13 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
     let mut symbols = Vec::new();
     let mut entry_offset = None;
     let mut symtab = None;
+    let mut command_at = 0_usize;
     for index in 0..command_count {
-        let command_at = command_cursor(commands, index)?;
         let command = read_u32(commands, command_at, little).unwrap_or(0);
         let size = read_u32(commands, command_at + 4, little).unwrap_or(0) as usize;
         if size < 8 { return Err(format!("Mach-O load command {index} has invalid size")); }
-        let cmd = commands.get(command_at..command_at.checked_add(size).ok_or("Mach-O command end overflow")?)
+        let command_end = command_at.checked_add(size).ok_or("Mach-O command end overflow")?;
+        let cmd = commands.get(command_at..command_end)
             .ok_or_else(|| format!("Mach-O load command {index} is truncated"))?;
         match command {
             0x1 | 0x19 => {
@@ -680,6 +681,10 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
             }
             _ => {}
         }
+        command_at = command_end;
+    }
+    if command_at < commands.len() && commands[command_at..].iter().any(|byte| *byte != 0) {
+        return Err("Mach-O load-command region contains unconsumed non-zero bytes".to_string());
     }
 
     let mut entrypoint = None;
@@ -746,18 +751,6 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         symbols,
         warnings,
     })
-}
-
-fn command_cursor(commands: &[u8], target_index: usize) -> Result<usize, String> {
-    let mut cursor = 0_usize;
-    for index in 0..=target_index {
-        let size = read_u32(commands, cursor + 4, true).unwrap_or(0) as usize;
-        if size < 8 { return Err(format!("invalid Mach-O load command size at index {index}")); }
-        if index == target_index { return Ok(cursor); }
-        cursor = cursor.checked_add(size).ok_or("Mach-O command cursor overflow")?;
-        if cursor > commands.len() { return Err("Mach-O command cursor exceeds region".to_string()); }
-    }
-    Err("Mach-O command index not found".to_string())
 }
 
 fn macho_architecture(cpu: u32) -> Option<DisasmArchitecture> {
