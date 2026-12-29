@@ -298,8 +298,7 @@ impl DisassemblyBackend for Decoder {
 fn parse_signed_immediate(value: &str) -> Option<i64> {
     let token = value
         .split(|character: char| character.is_whitespace() || character == ',')
-        .filter(|part| !part.is_empty())
-        .next_back()?;
+        .rfind(|part| !part.is_empty())?;
     let token = token.trim_matches(|character: char| {
         matches!(character, '#' | '[' | ']' | '(' | ')' | '{' | '}' | ',')
     });
