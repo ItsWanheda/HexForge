@@ -7,7 +7,7 @@ pub mod png;
 pub mod zip;
 
 use crate::io_utils::{open_read, read_up_to};
-use model::{Diagnostic, DiagnosticSeverity, FileOffset};
+use model::{Diagnostic, DiagnosticSeverity};
 use std::io;
 use std::path::Path;
 
