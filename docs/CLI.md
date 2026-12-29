@@ -192,7 +192,8 @@ Writes the original file-level analysis report to a new JSON or plain-text file.
 - Exit code `0`: command completed and, by default, comparison found no failure condition.
 - Exit code `1`: I/O or runtime failure.
 - Exit code `2`: CLI syntax, argument validation, or invalid option value.
-- Exit code `3`: `compare --fail-on-diff` found at least one differing byte position.
+- Exit code `3`: `compare --fail-on-diff` found at least one byte or function-level disassembly difference.
+- Exit code `4`: `compare --disasm --fail-on-diff` could not establish an identical result because at least one analysis reached a resource limit.
 - JSON output is written to standard output; diagnostics are written to standard error.
 - Invalid numeric limits and unsupported ranges are rejected.
 - All source-file commands are read-only.
