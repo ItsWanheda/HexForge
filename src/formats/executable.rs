@@ -1381,7 +1381,6 @@ fn pe_load_config_report<R: Read + Seek>(
     Ok((lines, errors))
 }
 
-
 fn pe_bound_import_report<R: Read + Seek>(
     file: &mut R,
     file_size: u64,
@@ -1431,8 +1430,7 @@ fn pe_bound_import_report<R: Read + Seek>(
                 errors.push("bound-import forwarder RVA overflow".to_string());
                 break;
             };
-            let Some(forwarder) =
-                read_pe_rva(file, file_size, address_map, forwarder_rva, 8)?
+            let Some(forwarder) = read_pe_rva(file, file_size, address_map, forwarder_rva, 8)?
             else {
                 errors.push("bound-import forwarder cannot be mapped".to_string());
                 break;
@@ -1443,13 +1441,8 @@ fn pe_bound_import_report<R: Read + Seek>(
                 errors.push("bound-import forwarder name RVA overflow".to_string());
                 break;
             };
-            let forwarder_name = map_rva_string(
-                file,
-                file_size,
-                address_map,
-                forwarder_name_rva,
-            )?
-            .unwrap_or_else(|| "<unreadable forwarder>".to_string());
+            let forwarder_name = map_rva_string(file, file_size, address_map, forwarder_name_rva)?
+                .unwrap_or_else(|| "<unreadable forwarder>".to_string());
             lines.push(format!(
                 "  forwarder {forwarder_index}: {forwarder_name} | timestamp {}",
                 hex(u64::from(forwarder_timestamp))
@@ -1481,10 +1474,9 @@ fn map_rva_string<R: Read + Seek>(
         else {
             return Ok(None);
         };
-        let Some(offset) = address_map.rva_to_file_offset(
-            RelativeVirtualAddress(u64::from(current_rva)),
-            1,
-        ) else {
+        let Some(offset) =
+            address_map.rva_to_file_offset(RelativeVirtualAddress(u64::from(current_rva)), 1)
+        else {
             return Ok(None);
         };
         let Some(byte) = read_at(file, file_size, offset.0, 1)? else {
@@ -1536,8 +1528,7 @@ fn pe_delay_import_report<R: Read + Seek>(
             errors.push("delay-import descriptor RVA overflow".to_string());
             break;
         };
-        let Some(descriptor) =
-            read_pe_rva(file, file_size, address_map, descriptor_rva, 32)?
+        let Some(descriptor) = read_pe_rva(file, file_size, address_map, descriptor_rva, 32)?
         else {
             errors.push("delay-import descriptor cannot be mapped".to_string());
             break;
@@ -1599,21 +1590,28 @@ fn pe_delay_import_report<R: Read + Seek>(
                 if value & ordinal_flag != 0 {
                     names.push(format!("ordinal {}", value & 0xFFFF));
                 } else if let Ok(name_rva) = u32::try_from(value) {
-                    if let Some(name_offset) = address_map.rva_to_file_offset(
-                        RelativeVirtualAddress(u64::from(name_rva)),
-                        3,
-                    ) {
+                    if let Some(name_offset) = address_map
+                        .rva_to_file_offset(RelativeVirtualAddress(u64::from(name_rva)), 3)
+                    {
                         if let Some(hint) = read_at(file, file_size, name_offset.0, 2)? {
                             let name = read_c_string(file, file_size, name_offset.0 + 2)?
                                 .unwrap_or_else(|| "<unreadable import name>".to_string());
-                            names.push(format!("{name} (hint {})", u16_at(&hint, 0, true).unwrap_or(0)));
+                            names.push(format!(
+                                "{name} (hint {})",
+                                u16_at(&hint, 0, true).unwrap_or(0)
+                            ));
                         }
                     }
                 }
                 total_imports = total_imports.saturating_add(1);
             }
         }
-        let preview = names.iter().take(16).cloned().collect::<Vec<_>>().join(", ");
+        let preview = names
+            .iter()
+            .take(16)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
         lines.push(format!(
             "{dll_name}: {} delay imports{}",
             names.len(),
@@ -1671,13 +1669,17 @@ fn pe_exception_report<R: Read + Seek>(
         let end = u32_at(&entry, 4, true).unwrap_or(0);
         let unwind = u32_at(&entry, 8, true).unwrap_or(0);
         if begin >= end {
-            errors.push(format!("runtime-function entry {index} has invalid code range"));
+            errors.push(format!(
+                "runtime-function entry {index} has invalid code range"
+            ));
         }
         if address_map
             .rva_to_file_offset(RelativeVirtualAddress(u64::from(unwind)), 4)
             .is_none()
         {
-            errors.push(format!("runtime-function entry {index} unwind RVA is not file-backed"));
+            errors.push(format!(
+                "runtime-function entry {index} unwind RVA is not file-backed"
+            ));
         }
         lines.push(format!(
             "{}: {}..{} | unwind {}",
@@ -1772,8 +1774,8 @@ fn pe_rich_header_report<R: Read + Seek>(
     if pe_offset <= 0x40 {
         return Ok((lines, errors));
     }
-    let search_size = usize::try_from(pe_offset.saturating_sub(0x40).min(64 * 1024))
-        .unwrap_or(64 * 1024);
+    let search_size =
+        usize::try_from(pe_offset.saturating_sub(0x40).min(64 * 1024)).unwrap_or(64 * 1024);
     let search_offset = pe_offset.saturating_sub(search_size as u64);
     let Some(stub) = read_at(file, file_size, search_offset, search_size)? else {
         errors.push("DOS stub range for Rich header is outside file bounds".to_string());
@@ -1817,9 +1819,7 @@ fn pe_rich_header_report<R: Read + Seek>(
         let uses = u32_at(&stub, at + 4, true).unwrap_or(0) ^ key;
         let product = product_build >> 16;
         let build = product_build & 0xFFFF;
-        lines.push(format!(
-            "product {product} | build {build} | count {uses}"
-        ));
+        lines.push(format!("product {product} | build {build} | count {uses}"));
     }
     if entries > 256 {
         errors.push("Rich header entry preview capped at 256 entries".to_string());
@@ -1836,8 +1836,7 @@ fn pe_overlay_report(
     let mut errors = Vec::new();
     let mut image_end = u64::from(header_size);
     for section in sections {
-        let Some(end) =
-            u64::from(section.raw_offset).checked_add(u64::from(section.raw_size))
+        let Some(end) = u64::from(section.raw_offset).checked_add(u64::from(section.raw_size))
         else {
             errors.push(format!("section '{}' raw range overflows", section.name));
             continue;
@@ -1863,11 +1862,7 @@ fn pe_overlay_report(
     }
     let overlay_size = file_size - image_end;
     (
-        format!(
-            "offset {} | {} bytes",
-            hex(image_end),
-            overlay_size
-        ),
+        format!("offset {} | {} bytes", hex(image_end), overlay_size),
         errors,
     )
 }
