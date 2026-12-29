@@ -48,3 +48,10 @@ JSON output from `structure --json` is schema-versioned and includes stable pars
 ## Phase B completion criteria
 
 Phase B remains open until the parser set has independent fixtures from real toolchains/loaders for each supported format family, malformed-input and fuzz regression coverage for the expanded paths, documented per-format limitations, and a clean strict CI run on Linux, Windows, macOS, the declared MSRV, and dependency audit. Only then should disassembly/CFG work (Phase C) become the primary implementation target.
+
+## Current synthetic-fixture coverage
+
+The parser unit suite now exercises the added PE directory paths with bounded in-memory fixtures, including bound-import module names, delay-import descriptors and named thunks, AMD64 runtime-function records, CLR header metadata/range mapping, Rich-header XOR records, certificate-table offsets, and overlay estimation. A combined PE32+ fixture verifies that these reports are reachable through the public executable parser path rather than only through private helper calls.
+
+The fixture set also covers PE imports whose descriptors cross non-contiguous raw section ranges, ELF extended numbering, malformed ELF headers, thin Mach-O parsing inside a universal binary, invalid load-command sizes, and checked slice boundaries. Synthetic fixtures verify parser behavior but do not replace the Phase B requirement for independent outputs from real PE/ELF/Mach-O toolchains and loaders.
+
