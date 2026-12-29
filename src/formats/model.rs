@@ -260,4 +260,76 @@ mod tests {
         assert!(!range.contains(FileOffset(15), 1));
         assert!(!ByteRange::new(FileOffset(u64::MAX), 2).contains(FileOffset(u64::MAX), 1));
     }
+
+
+    #[test]
+    fn byte_range_membership_matches_checked_reference_model() {
+        for range_offset in 0..24_u64 {
+            for range_size in 0..12_u64 {
+                let range = ByteRange::new(FileOffset(range_offset), range_size);
+                let range_end = range_offset.checked_add(range_size);
+
+                for candidate_offset in 0..36_u64 {
+                    for candidate_size in 0..12_u64 {
+                        let expected = match (
+                            range_end,
+                            candidate_offset.checked_add(candidate_size),
+                        ) {
+                            (Some(end), Some(candidate_end)) => {
+                                candidate_offset >= range_offset && candidate_end <= end
+                            }
+                            _ => false,
+                        };
+
+                        assert_eq!(
+                            range.contains(FileOffset(candidate_offset), candidate_size),
+                            expected,
+                            "range ({range_offset}, {range_size}) and candidate ({candidate_offset}, {candidate_size})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rva_mapping_matches_file_backing_reference_model() {
+        const VIRTUAL_START: u64 = 0x1000;
+        const FILE_START: u64 = 32;
+
+        for memory_size in 0..16_u64 {
+            for raw_size in 0..16_u64 {
+                let map = AddressMap::new(
+                    0,
+                    64,
+                    vec![AddressMapping {
+                        virtual_start: VIRTUAL_START,
+                        memory_size,
+                        file_start: FileOffset(FILE_START),
+                        file_size: raw_size,
+                    }],
+                );
+
+                for rva in 0x0ff8_u64..0x1028 {
+                    for length in 0..8_u64 {
+                        let delta = rva.saturating_sub(VIRTUAL_START);
+                        let expected = if rva >= VIRTUAL_START
+                            && rva + length <= VIRTUAL_START + memory_size
+                            && delta + length <= raw_size
+                        {
+                            Some(FileOffset(FILE_START + delta))
+                        } else {
+                            None
+                        };
+
+                        assert_eq!(
+                            map.rva_to_file_offset(RelativeVirtualAddress(rva), length),
+                            expected,
+                            "RVA {rva:#x}, length {length}, memory size {memory_size}, raw size {raw_size}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
