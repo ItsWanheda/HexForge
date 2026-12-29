@@ -143,15 +143,22 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, Box<dyn Error>> {
             std::iter::once(format!("format:{format}")).chain(report.fields.into_iter().flat_map(
                 move |(name, value)| {
                     let field = name.to_ascii_lowercase();
-                    let format_label = format.clone();
-                    let field_label = field.clone();
                     let prefix = format!("field:{format}:{field}");
-                    std::iter::once(prefix).chain(
-                        value
-                            .split(|character: char| !character.is_ascii_alphanumeric() && character != '_' && character != '.')
-                            .filter(|token| token.len() >= 2)
-                            .map(move |token| format!("value:{format_label}:{field_label}:{}", token.to_ascii_lowercase())),
-                    )
+                    let value_features = value
+                        .split(|character: char| {
+                            !character.is_ascii_alphanumeric()
+                                && character != '_'
+                                && character != '.'
+                        })
+                        .filter(|token| token.len() >= 2)
+                        .map(|token| {
+                            format!(
+                                "value:{format}:{field}:{}",
+                                token.to_ascii_lowercase()
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    std::iter::once(prefix).chain(value_features)
                 },
             ))
         })
