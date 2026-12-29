@@ -1,8 +1,5 @@
 use crate::disasm::image::ImageOptions;
-use crate::disasm::model::{
-    AnalysisLimits, AnalysisReport, BasicBlock, DisasmArchitecture, FlowKind, Function, Instruction,
-    XrefKind,
-};
+use crate::disasm::model::{AnalysisLimits, AnalysisReport, FlowKind, Function};
 use crate::io_utils::{open_read, read_up_to};
 use crate::output::JsonValue;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -646,7 +643,7 @@ fn pair_functions<'a>(
                         !matched_modified[*index] && stable_function_name(candidate) == Some(name)
                     })
                     .collect::<Vec<_>>();
-                (original_count == 1 && candidates.len() == 1).then_some(candidates[0])
+                (original_count == 1 && candidates.len() == 1).then(|| candidates[0])
             })
         } else {
             None
@@ -781,3 +778,119 @@ const CHUNK_SIZE: usize = 64 * 1024;
 fn format_byte(value: Option<u8>) -> String {
     value.map_or_else(|| "null/EOF".to_string(), |byte| format!("0x{byte:02X}"))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::compare_disassembly_reports;
+    use crate::disasm::model::{
+        AnalysisReport, BasicBlock, DisasmArchitecture, Endianness, FlowKind, Function,
+        Instruction,
+    };
+
+    fn function(address: u64, name: &str, immediate: u8) -> Function {
+        let instructions = vec![
+            Instruction {
+                file_offset: 0,
+                address,
+                size: 5,
+                instruction_id: 1,
+                bytes: vec![0xB8, immediate, 0, 0, 0],
+                mnemonic: "mov".to_string(),
+                operands: format!("eax, 0x{immediate:X}"),
+                operand_details: Vec::new(),
+                registers_read: Vec::new(),
+                registers_written: vec!["eax".to_string()],
+                groups: Vec::new(),
+                annotations: Vec::new(),
+                flow: FlowKind::Normal,
+                target: None,
+            },
+            Instruction {
+                file_offset: 5,
+                address: address + 5,
+                size: 1,
+                instruction_id: 2,
+                bytes: vec![0xC3],
+                mnemonic: "ret".to_string(),
+                operands: String::new(),
+                operand_details: Vec::new(),
+                registers_read: Vec::new(),
+                registers_written: Vec::new(),
+                groups: vec!["ret".to_string()],
+                annotations: Vec::new(),
+                flow: FlowKind::Return,
+                target: None,
+            },
+        ];
+        Function {
+            address,
+            name: name.to_string(),
+            source: "symbol".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            declared_size: Some(6),
+            blocks: vec![BasicBlock {
+                start: address,
+                end: address + 6,
+                instructions,
+                successors: Vec::new(),
+            }],
+        }
+    }
+
+    fn report(functions: Vec<Function>) -> AnalysisReport {
+        AnalysisReport {
+            path: "fixture".to_string(),
+            format: "ELF".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            functions,
+            cross_references: Vec::new(),
+            diagnostics: Vec::new(),
+            limits_reached: false,
+        }
+    }
+
+    #[test]
+    fn compares_functions_by_unique_symbol_name_and_reports_added_removed_and_changed() {
+        let original = report(vec![
+            function(0x1000, "process", 1),
+            function(0x2000, "removed", 7),
+        ]);
+        let modified = report(vec![
+            function(0x3000, "process", 2),
+            function(0x4000, "added", 9),
+        ]);
+
+        let comparison = compare_disassembly_reports(&original, &modified);
+        assert_eq!(comparison.added_functions, 1);
+        assert_eq!(comparison.removed_functions, 1);
+        assert_eq!(comparison.changed_functions, 1);
+        assert_eq!(comparison.unchanged_functions, 0);
+        assert_eq!(comparison.changed_instruction_sites, 3);
+
+        let process = comparison
+            .changes
+            .iter()
+            .find(|change| change.name == "process")
+            .unwrap();
+        assert_eq!(process.original_address, Some(0x1000));
+        assert_eq!(process.modified_address, Some(0x3000));
+        assert_eq!(process.changed_instruction_offsets, vec![0]);
+        assert!(!process.cfg_changed);
+        assert!(!process.architecture_changed);
+    }
+
+    #[test]
+    fn reports_unchanged_function_when_only_its_image_address_changes() {
+        let original = report(vec![function(0x1000, "process", 1)]);
+        let modified = report(vec![function(0x9000, "process", 1)]);
+
+        let comparison = compare_disassembly_reports(&original, &modified);
+        assert_eq!(comparison.changed_functions, 0);
+        assert_eq!(comparison.unchanged_functions, 1);
+        assert!(comparison.changes.is_empty());
+    }
+}
+
