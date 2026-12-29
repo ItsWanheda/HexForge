@@ -1472,15 +1472,13 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     let raw_shstrndx = u16_at(&header, if is_64 { 62 } else { 50 }, little).unwrap_or(0);
     let mut shstrndx = usize::from(raw_shstrndx);
     let mut extended_numbering_errors = Vec::new();
-    let needs_section_zero = raw_phnum == 0xFFFF
-        || (raw_shnum == 0 && shoff != 0)
-        || raw_shstrndx == 0xFFFF;
+    let needs_section_zero =
+        raw_phnum == 0xFFFF || (raw_shnum == 0 && shoff != 0) || raw_shstrndx == 0xFFFF;
     if needs_section_zero {
         let minimum_section_size = if is_64 { 64 } else { 40 };
         if shoff == 0 || shentsize < minimum_section_size {
-            extended_numbering_errors.push(
-                "ELF extended numbering requires a valid section header zero".to_string(),
-            );
+            extended_numbering_errors
+                .push("ELF extended numbering requires a valid section header zero".to_string());
         } else if let Some(section_zero) = read_at(file, file_size, shoff, minimum_section_size)? {
             if raw_shnum == 0 && shoff != 0 {
                 let extended_count = if is_64 {
@@ -1490,9 +1488,8 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 };
                 match usize::try_from(extended_count) {
                     Ok(value) => shnum = value,
-                    Err(_) => extended_numbering_errors.push(
-                        "ELF extended section count does not fit this platform".to_string(),
-                    ),
+                    Err(_) => extended_numbering_errors
+                        .push("ELF extended section count does not fit this platform".to_string()),
                 }
             }
             if raw_phnum == 0xFFFF {
@@ -1504,9 +1501,8 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                     .unwrap_or(u32::MAX) as usize;
             }
         } else {
-            extended_numbering_errors.push(
-                "ELF section header zero is outside file bounds".to_string(),
-            );
+            extended_numbering_errors
+                .push("ELF section header zero is outside file bounds".to_string());
         }
     }
     let declared_header_size =
