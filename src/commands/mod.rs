@@ -1,5 +1,7 @@
 pub(crate) mod analysis;
+mod archive;
 mod checksum;
+mod dump;
 mod compare;
 mod disasm;
 mod edit;
@@ -11,7 +13,10 @@ mod nulls;
 mod offset_map;
 mod patterns;
 mod search;
+mod similarity;
 mod strings;
+mod trace;
+mod yara;
 mod structure;
 mod surface;
 
@@ -159,6 +164,11 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
         Commands::Checksum { file } => checksum::run(&file, json),
         Commands::Structure { file } => structure::run(&file, json),
         Commands::Surface { file } => surface::run(&file, json),
+        Commands::Similarity { original, modified } => similarity::run(&original, &modified, json),
+        Commands::Archive { file } => archive::run(&file, json),
+        Commands::Trace { file } => trace::run(&file, json),
+        Commands::Dump { file } => dump::run(&file, json),
+        Commands::Yara { file, rules, engine } => yara::run(&file, &rules, &engine, json),
         Commands::Disasm {
             file,
             arch,
