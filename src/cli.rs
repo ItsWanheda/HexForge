@@ -310,6 +310,21 @@ pub enum Commands {
         file: PathBuf,
     },
 
+    /// Inspect an ELF and optionally run it under an isolated QEMU user-mode sandbox.
+    Emulate {
+        /// ELF executable to inspect or emulate.
+        file: PathBuf,
+        /// Guest Linux sysroot (required for --execute).
+        #[arg(long)]
+        sysroot: Option<PathBuf>,
+        /// Explicitly execute under QEMU inside bubblewrap/prlimit isolation.
+        #[arg(long)]
+        execute: bool,
+        /// Maximum wall-clock time in seconds (1-30).
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=30))]
+        timeout_seconds: u64,
+    },
+
     /// Inspect an existing core dump with GDB or LLDB without launching the target.
     Debug {
         /// Executable image used for symbols and address mapping.
