@@ -116,7 +116,11 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["bytes", "integer", "text", "fill_byte", "field"])]
         bits: Option<String>,
         /// Integer value to encode using --type and --endian (decimal or 0x-prefixed hexadecimal).
-        #[arg(long, conflicts_with_all = ["bytes", "bits", "text", "fill_byte", "field"])]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            conflicts_with_all = ["bytes", "bits", "text", "fill_byte", "field"]
+        )]
         integer: Option<String>,
         /// Integer width and signedness for --integer.
         #[arg(long = "type", value_enum, default_value = "u32", requires = "integer")]
