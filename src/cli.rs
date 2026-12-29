@@ -310,6 +310,24 @@ pub enum Commands {
         file: PathBuf,
     },
 
+    /// Inspect an existing core dump with GDB or LLDB without launching the target.
+    Debug {
+        /// Executable image used for symbols and address mapping.
+        executable: PathBuf,
+        /// Existing core file or supported minidump.
+        #[arg(long)]
+        core: PathBuf,
+        /// Optional external debugger adapter.
+        #[arg(long, value_enum, default_value = "gdb")]
+        engine: DebugEngine,
+        /// Debugger executable name or explicit path.
+        #[arg(long)]
+        engine_path: Option<PathBuf>,
+        /// Maximum adapter runtime in seconds (1-60).
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=60))]
+        timeout_seconds: u64,
+    },
+
     /// Scan a file with an optional external YARA CLI installation.
     Yara {
         /// File to scan.
@@ -460,6 +478,12 @@ impl Endian {
             Self::Big => "big",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum DebugEngine {
+    Gdb,
+    Lldb,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
