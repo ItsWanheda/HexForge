@@ -689,7 +689,7 @@ impl AnalysisReport {
                         block.start,
                         successor,
                         block.edge_kind(*successor)
-                    ));\n", block.start, successor));
+                    ));
                 }
             }
         }
