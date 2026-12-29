@@ -491,7 +491,12 @@ mod tests {
         bytes[4] = class;
         bytes[5] = endian;
         bytes[6] = 1;
-        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        let file_type_bytes = if endian == 1 {
+            2_u16.to_le_bytes()
+        } else {
+            2_u16.to_be_bytes()
+        };
+        bytes[16..18].copy_from_slice(&file_type_bytes);
         let machine_bytes = if endian == 1 {
             machine.to_le_bytes()
         } else {
