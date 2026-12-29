@@ -13,6 +13,7 @@ mod patterns;
 mod search;
 mod strings;
 mod structure;
+mod surface;
 
 use crate::cli::{Commands, ExportFormat};
 use std::error::Error;
@@ -137,6 +138,7 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
         } => offset_map::run(&file, segment_size, max_segments, json),
         Commands::Checksum { file } => checksum::run(&file, json),
         Commands::Structure { file } => structure::run(&file, json),
+        Commands::Surface { file } => surface::run(&file, json),
         Commands::Disasm {
             file,
             arch,

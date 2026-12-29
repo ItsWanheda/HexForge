@@ -447,3 +447,37 @@ fn edit_expected_bytes_guard_and_dry_run_never_write_files() {
 
     fs::remove_file(input).unwrap();
 }
+
+
+#[test]
+fn spoof_alias_uses_the_same_guarded_copy_only_edit_contract() {
+    let input = fixture(&[0x41, 0x42, 0x43]);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-spoof-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let output_arg = output_path.to_str().unwrap();
+    let result = run(&[
+        "spoof",
+        path_arg(&input),
+        "--offset",
+        "1",
+        "--bytes",
+        "58",
+        "--expect",
+        "42",
+        "--output",
+        output_arg,
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(&input).unwrap(), vec![0x41, 0x42, 0x43]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0x41, 0x58, 0x43]);
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output_path).unwrap();
+}

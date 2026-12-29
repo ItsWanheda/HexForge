@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[command(
     name = "hexforge",
     version,
-    about = "Inspect, search, compare, and analyze binary files."
+    about = "Inspect, search, compare, disassemble, assess attack surface, and edit binary files."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -98,7 +98,7 @@ pub enum Commands {
     },
 
     /// Apply a bounded byte or bit edit to a copy of a binary file.
-    #[command(alias = "patch")]
+    #[command(aliases = ["patch", "spoof"])]
     Edit {
         /// Input file to edit.
         file: PathBuf,
@@ -292,6 +292,12 @@ pub enum Commands {
         /// Emit a function call-graph DOT document.
         #[arg(long, conflicts_with_all = ["json", "dot", "asm"])]
         call_graph_dot: bool,
+    },
+
+    /// Generate a static attack-surface report from imports and memory permissions.
+    Surface {
+        /// Executable or object file to assess.
+        file: PathBuf,
     },
 
     /// Analyze PE, ELF, Mach-O, PNG, ZIP, and PDF structure, including executable tables.

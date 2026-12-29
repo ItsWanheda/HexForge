@@ -3506,12 +3506,18 @@ fn inspect_macho_thin<R: Read + Seek>(
                         68,
                     )
                 };
+                let maximum_protection =
+                    u32_at(cmd, if command == 0x19 { 56 } else { 40 }, little).unwrap_or(0);
+                let initial_protection =
+                    u32_at(cmd, if command == 0x19 { 60 } else { 44 }, little).unwrap_or(0);
                 segment_lines.push(format!(
-                    "{segment_name}: VA {} | VM size {} | file {} + {}",
+                    "{segment_name}: VA {} | VM size {} | file {} + {} | maxprot {} | initprot {}",
                     hex(vm_address),
                     vm_size,
                     hex(file_offset),
-                    file_bytes
+                    file_bytes,
+                    hex(u64::from(maximum_protection)),
+                    hex(u64::from(initial_protection))
                 ));
                 if file_offset
                     .checked_add(file_bytes)
