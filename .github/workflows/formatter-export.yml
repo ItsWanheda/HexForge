@@ -9,19 +9,30 @@ on:
       - ".github/workflows/formatter-export.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: true
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Apply canonical Rust formatting
+      - name: Apply canonical formatting
         run: cargo fmt --all
-      - name: Export formatted Rust sources
+      - name: Commit formatted parser sources
+        run: |
+          if ! git diff --quiet -- src/formats/executable.rs src/formats/model.rs; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add src/formats/executable.rs src/formats/model.rs
+            git commit -m "style: apply canonical Rust formatting"
+            git push
+          fi
+      - name: Export formatter-normalized sources
         uses: actions/upload-artifact@v4
         with:
           name: rustfmt-source
