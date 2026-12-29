@@ -32,7 +32,7 @@ The symbol and relocation listings are bounded previews. HexForge does not apply
 
 Current analysis includes:
 
-- Thin 32-bit and 64-bit headers, universal/fat headers, architecture alignment/range checks, and nested analysis of recognized thin slices through a range-limited reader.
+- Thin 32-bit and 64-bit headers, universal/fat headers, architecture alignment/range checks, raw CPU type and subtype cross-checks against every embedded thin-slice header (including unselected slices), and nested analysis of recognized thin slices through a range-limited reader.
 - Bounded load-command traversal, segment/section summaries, linked dylib references, UUID and build-version metadata.
 - nlist symbol/import/export previews, section-relocation previews, and export-trie decoding with depth/node/output limits.
 - Code-signature SuperBlob/CodeDirectory metadata previews.
@@ -47,14 +47,14 @@ JSON output from `structure --json` is schema-versioned and includes stable pars
 
 ## Phase B completion criteria
 
-Phase B remains open until the parser set has independent fixtures from real toolchains/loaders for each supported format family, malformed-input and fuzz regression coverage for the expanded paths, documented per-format limitations, and a clean strict CI run on Linux, Windows, macOS, the declared MSRV, and dependency audit. Only then should disassembly/CFG work (Phase C) become the primary implementation target.
+Phase B remains open until the parser set has a broader independent fixture corpus from real toolchains/loaders for each supported format family, malformed-input and fuzz regression coverage for expanded paths, documented per-format limitations, and a clean strict CI run on Linux, Windows, macOS, the declared MSRV, and dependency audit. Phase C implementation has started on the feature branch in parallel; that work does not close or waive the Phase B exit criteria.
 
 ## Current synthetic-fixture coverage
 
 The parser unit suite now exercises the added PE directory paths with bounded in-memory fixtures, including bound-import module names, delay-import descriptors and named thunks, AMD64 runtime-function records, CLR header metadata/range mapping, Rich-header XOR records, certificate-table offsets, and overlay estimation. A combined PE32+ fixture verifies that these reports are reachable through the public executable parser path rather than only through private helper calls.
 
-The fixture set also covers PE imports whose descriptors cross non-contiguous raw section ranges, ELF extended numbering, malformed ELF headers, thin Mach-O parsing inside a universal binary, invalid load-command sizes, and checked slice boundaries. Synthetic fixtures verify parser behavior but do not replace the Phase B requirement for independent outputs from real PE/ELF/Mach-O toolchains and loaders.
+The fixture set also covers PE imports whose descriptors cross non-contiguous raw section ranges, ELF extended numbering, malformed ELF headers, thin Mach-O parsing inside a universal binary, invalid load-command sizes, checked slice boundaries, and universal Mach-O fat-header CPU type/subtype mismatches (including invalid unselected slices). Synthetic fixtures verify parser behavior but do not replace the Phase B requirement for independent outputs from real PE/ELF/Mach-O toolchains and loaders.
 
 ## Native compiler-generated smoke fixtures
 
-The cross-platform CI matrix builds a tiny native executable on each runner: an ELF with the Linux C toolchain, a PE with MSVC on Windows, and a Mach-O with the Apple toolchain on macOS. It then invokes HexForge's read-only `structure --json` command against that file and checks that the expected parser family is selected. The smoke check never launches the generated executable. These compiler-produced artifacts complement the focused synthetic fixtures; they are generated during CI and are not committed as opaque binaries.
+The cross-platform CI matrix builds a tiny native executable on each runner: an ELF with the Linux C toolchain, a PE with MSVC on Windows, and a Mach-O with the Apple toolchain on macOS. It runs HexForge's read-only `structure --json` and `disasm --json` commands, verifies that the expected format is selected and at least one function/instruction is discovered, then runs `compare <fixture> <fixture> --disasm --json` and checks that the discovered functions pair as unchanged with zero reported differences. The smoke test accepts `analysis_incomplete` as an explicit boolean because larger compiler outputs can reach the configured CFG limits; it does not treat a resource-limit diagnostic as proof of a parser mismatch or suppress it from the report. The generated executables are inspected, never launched, and are not committed as opaque binaries.
