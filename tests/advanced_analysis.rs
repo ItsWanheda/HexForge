@@ -157,12 +157,15 @@ fn detects_elf_class_and_byte_order() {
     fs::remove_file(path).unwrap();
 }
 
-
 #[test]
 fn structure_json_emits_structured_validation_diagnostics() {
     let path = fixture(b"MZ");
     let output = run(&["structure", path_arg(&path), "--json"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let value: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("structure output should be JSON");
@@ -174,6 +177,9 @@ fn structure_json_emits_structured_validation_diagnostics() {
     assert_eq!(diagnostic["format"], "MZ executable candidate");
     assert_eq!(diagnostic["code"], "FORMAT_TRUNCATED");
     assert_eq!(diagnostic["severity"], "error");
-    assert!(diagnostic["message"].as_str().unwrap().contains("truncated"));
+    assert!(diagnostic["message"]
+        .as_str()
+        .unwrap()
+        .contains("truncated"));
     fs::remove_file(path).unwrap();
 }
