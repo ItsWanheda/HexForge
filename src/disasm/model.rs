@@ -230,6 +230,15 @@ pub struct Function {
 }
 
 impl Function {
+    pub fn discovery_confidence(&self) -> &'static str {
+        match self.source.as_str() {
+            "entry-point" | "symbol" | "symbol-call" | "user-entry" => "high",
+            "direct-call" | "indirect-register-call" => "medium",
+            "prologue-heuristic" => "low",
+            _ => "unknown",
+        }
+    }
+
     pub fn instruction_count(&self) -> usize {
         self.blocks
             .iter()
@@ -242,6 +251,7 @@ impl Function {
             ("address", JsonValue::U64(self.address)),
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
+            ("confidence", JsonValue::string(self.discovery_confidence())),
             ("architecture", JsonValue::string(self.architecture.label())),
             (
                 "declared_size",
@@ -444,8 +454,11 @@ impl AnalysisReport {
         ));
         for function in &self.functions {
             output.push_str(&format!(
-                "\nFunction {} (0x{:X}) [{}]\n",
-                function.name, function.address, function.source
+                "\nFunction {} (0x{:X}) [{} | {} confidence]\n",
+                function.name,
+                function.address,
+                function.source,
+                function.discovery_confidence()
             ));
             for block in &function.blocks {
                 output.push_str(&format!(

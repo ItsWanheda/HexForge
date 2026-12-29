@@ -366,7 +366,7 @@ fn edits_bits_msb_first_and_refuses_to_overwrite_an_existing_destination() {
         "patch",
         path_arg(&input),
         "--bit-offset",
-        "3",
+        "6",
         "--bits",
         "11100",
         "--output",
@@ -378,7 +378,7 @@ fn edits_bits_msb_first_and_refuses_to_overwrite_an_existing_destination() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0x55]);
-    assert_eq!(fs::read(&output_path).unwrap(), vec![0xBC, 0x55]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAB, 0xD5]);
 
     let second = run(&[
         "edit",
@@ -389,7 +389,7 @@ fn edits_bits_msb_first_and_refuses_to_overwrite_an_existing_destination() {
         output_arg,
     ]);
     assert!(!second.status.success());
-    assert_eq!(fs::read(&output_path).unwrap(), vec![0xBC, 0x55]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAB, 0xD5]);
 
     fs::remove_file(input).unwrap();
     fs::remove_file(output_path).unwrap();
