@@ -54,11 +54,11 @@ pub fn load_image_from_bytes(
     }
 
     let mut image = if bytes.starts_with(b"MZ") {
-        parse_pe(path, &bytes)?
+        parse_pe(path, bytes)?
     } else if bytes.starts_with(b"\x7FELF") {
-        parse_elf(path, &bytes)?
-    } else if is_macho_magic(&bytes) {
-        parse_macho(path, &bytes, options.slice_index)?
+        parse_elf(path, bytes)?
+    } else if is_macho_magic(bytes) {
+        parse_macho(path, bytes, options.slice_index)?
     } else {
         let architecture = options.architecture.ok_or_else(|| {
             "raw input is not PE/ELF/Mach-O; specify --arch and optionally --base-address"
