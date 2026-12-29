@@ -4261,7 +4261,7 @@ mod tests {
     use super::{
         inspect, pe_bound_import_report, pe_clr_report, pe_delay_import_report,
         pe_exception_report, pe_rich_header_report, read_at, AddressMap, AddressMapping,
-        FileOffset,
+        BoundedSliceReader, FileOffset,
     };
     use std::fs::{self, File};
     use std::io::Write;
@@ -4384,6 +4384,29 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn bounded_macho_slice_reader_confines_reads_and_seeks() {
+        let mut source = std::io::Cursor::new(b"prefixSLICEtail".to_vec());
+        let mut bounded = BoundedSliceReader::new(&mut source, 6, 5);
+        let mut buffer = [0_u8; 10];
+
+        assert_eq!(std::io::Read::read(&mut bounded, &mut buffer).unwrap(), 5);
+        assert_eq!(&buffer[..5], b"SLICE");
+        assert_eq!(std::io::Read::read(&mut bounded, &mut buffer).unwrap(), 0);
+        assert_eq!(
+            std::io::Seek::seek(&mut bounded, std::io::SeekFrom::End(0)).unwrap(),
+            5
+        );
+        assert!(std::io::Seek::seek(&mut bounded, std::io::SeekFrom::Start(6)).is_err());
+        assert!(std::io::Seek::seek(&mut bounded, std::io::SeekFrom::Current(1)).is_err());
+        assert_eq!(
+            std::io::Seek::seek(&mut bounded, std::io::SeekFrom::Start(0)).unwrap(),
+            0
+        );
+        assert_eq!(std::io::Read::read(&mut bounded, &mut buffer).unwrap(), 5);
+        assert_eq!(&buffer[..5], b"SLICE");
+    }
+
     #[test]
     fn rejects_malformed_macho_load_command_sizes() {
         let mut bytes = vec![0_u8; 40];
