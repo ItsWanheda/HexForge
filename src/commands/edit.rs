@@ -1,3 +1,4 @@
+use crate::cli::{EditTextEncoding, Endian, IntegerType};
 use crate::output::JsonValue;
 use sha2::{Digest, Sha256};
 use std::error::Error;
@@ -21,6 +22,13 @@ pub struct EditOptions<'a> {
     pub offset: Option<u64>,
     pub bytes: Option<&'a str>,
     pub bits: Option<&'a str>,
+    pub integer: Option<&'a str>,
+    pub integer_type: IntegerType,
+    pub endian: Endian,
+    pub text: Option<&'a str>,
+    pub text_encoding: EditTextEncoding,
+    pub fill_byte: Option<u64>,
+    pub fill_count: Option<u64>,
     pub bit_offset: Option<u64>,
     pub expected: Option<&'a str>,
     pub output_path: Option<&'a Path>,
@@ -33,20 +41,52 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         offset,
         bytes,
         bits,
+        integer,
+        integer_type,
+        endian,
+        text,
+        text_encoding,
+        fill_byte,
+        fill_count,
         bit_offset,
         expected,
         output_path,
         dry_run,
         json,
     } = options;
+
     if dry_run && output_path.is_some() {
         return Err(invalid("--dry-run cannot be combined with --output"));
     }
     if !dry_run && output_path.is_none() {
         return Err(invalid("provide --output or use --dry-run"));
     }
-    if bytes.is_some() == bits.is_some() {
-        return Err(invalid("provide exactly one of --bytes or --bits"));
+    let payload_modes = [
+        bytes.is_some(),
+        bits.is_some(),
+        integer.is_some(),
+        text.is_some(),
+        fill_byte.is_some(),
+    ]
+    .into_iter()
+    .filter(|selected| *selected)
+    .count();
+    if payload_modes != 1 {
+        return Err(invalid(
+            "provide exactly one of --bytes, --bits, --integer, --text, or --fill-byte",
+        ));
+    }
+    if offset.is_some() && bit_offset.is_some() {
+        return Err(invalid("--offset and --bit-offset cannot be combined"));
+    }
+    if bits.is_none() && bit_offset.is_some() {
+        return Err(invalid("--bit-offset is only valid with --bits"));
+    }
+    if fill_byte.is_some() != fill_count.is_some() {
+        return Err(invalid("--fill-byte and --fill-count must be supplied together"));
+    }
+    if fill_byte.is_some_and(|value| value > u8::MAX as u64) {
+        return Err(invalid("--fill-byte must be between 0 and 255"));
     }
     if let Some(output) = output_path {
         if output.exists() {
@@ -55,68 +95,34 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
                 output.display()
             )));
         }
+        if output == input_path {
+            return Err(invalid("output path must be different from the input path"));
+        }
     }
 
-    let mut input = File::open(input_path).map_err(|error| {
+    let mut input_file = File::open(input_path).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("cannot open input '{}': {error}", input_path.display()),
         )
     })?;
-    let metadata = input.metadata()?;
+    let metadata = input_file.metadata()?;
     if !metadata.is_file() {
         return Err(invalid("input must be a regular file"));
     }
     let file_length = metadata.len();
-    let plan = if let Some(hex) = bytes {
-        if bit_offset.is_some() {
-            return Err(invalid("--bit-offset is only valid with --bits"));
-        }
+
+    let (mode, start_byte, replacement, payload_length) = if let Some(hex) = bytes {
         let replacement = parse_hex_bytes(hex)?;
         if replacement.is_empty() {
             return Err(invalid("--bytes must contain at least one byte"));
         }
-        if replacement.len() > MAX_EDIT_PAYLOAD {
-            return Err(invalid(format!(
-                "edit payload exceeds the {}-byte limit",
-                MAX_EDIT_PAYLOAD
-            )));
-        }
-        let start = offset.unwrap_or(0);
-        let end = start
-            .checked_add(replacement.len() as u64)
-            .ok_or_else(|| invalid("byte edit range overflows"))?;
-        if end > file_length {
-            return Err(invalid(format!(
-                "byte edit range 0x{start:X}..0x{end:X} exceeds file length 0x{file_length:X}; edits cannot extend or truncate files"
-            )));
-        }
-        let original = read_range(&mut input, start, replacement.len())?;
-        if let Some(expected_hex) = expected {
-            let expected_bytes = parse_hex_bytes(expected_hex)?;
-            if expected_bytes.len() != original.len() || expected_bytes != original {
-                return Err(invalid(format!(
-                    "expected-old-bytes guard failed at offset 0x{start:X}; input was not modified"
-                )));
-            }
-        }
-        make_plan(
-            "bytes",
-            start,
-            replacement.clone(),
-            original,
-            replacement.len(),
-        )
-    } else {
+        ("bytes", offset.unwrap_or(0), replacement.clone(), replacement.len())
+    } else if let Some(bit_payload) = bits {
         if offset.is_some() {
-            return Err(invalid(
-                "--offset is only valid with --bytes; use --bit-offset",
-            ));
+            return Err(invalid("--offset is not valid with --bits; use --bit-offset"));
         }
-        if expected.is_some() {
-            return Err(invalid("--expect is only valid with --bytes"));
-        }
-        let bit_string = parse_bits(bits.expect("validated exactly one edit payload"))?;
+        let bit_string = parse_bits(bit_payload)?;
         if bit_string.is_empty() {
             return Err(invalid("--bits must contain at least one bit"));
         }
@@ -141,17 +147,79 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         let start_byte = start_bit / 8;
         let first_bit_in_byte = (start_bit % 8) as usize;
         let affected_length = (first_bit_in_byte + bit_string.len()).div_ceil(8);
-        let original = read_range(&mut input, start_byte, affected_length)?;
+        let original = read_range(&mut input_file, start_byte, affected_length)?;
         let replacement = apply_bit_sequence(&original, first_bit_in_byte, &bit_string);
-        make_plan("bits", start_byte, replacement, original, bit_string.len())
+        ("bits", start_byte, replacement, bit_string.len())
+    } else if let Some(value) = integer {
+        if bit_offset.is_some() {
+            return Err(invalid("--bit-offset is only valid with --bits"));
+        }
+        let replacement = encode_integer(value, integer_type, endian)?;
+        ("integer", offset.unwrap_or(0), replacement.clone(), replacement.len())
+    } else if let Some(value) = text {
+        if bit_offset.is_some() {
+            return Err(invalid("--bit-offset is only valid with --bits"));
+        }
+        let replacement = encode_text(value, text_encoding);
+        if replacement.is_empty() {
+            return Err(invalid("--text must encode to at least one byte"));
+        }
+        ("text", offset.unwrap_or(0), replacement.clone(), replacement.len())
+    } else {
+        if bit_offset.is_some() {
+            return Err(invalid("--bit-offset is only valid with --bits"));
+        }
+        let count = usize::try_from(fill_count.unwrap_or(0))
+            .map_err(|_| invalid("--fill-count does not fit this platform"))?;
+        if count == 0 {
+            return Err(invalid("--fill-count must be greater than zero"));
+        }
+        if count > MAX_EDIT_PAYLOAD {
+            return Err(invalid(format!(
+                "fill payload exceeds the {}-byte limit",
+                MAX_EDIT_PAYLOAD
+            )));
+        }
+        (
+            "fill",
+            offset.unwrap_or(0),
+            vec![fill_byte.unwrap_or(0) as u8; count],
+            count,
+        )
     };
+
+    if replacement.len() > MAX_EDIT_PAYLOAD {
+        return Err(invalid(format!(
+            "edit payload exceeds the {}-byte limit",
+            MAX_EDIT_PAYLOAD
+        )));
+    }
+    let end = start_byte
+        .checked_add(replacement.len() as u64)
+        .ok_or_else(|| invalid("edit range overflows"))?;
+    if end > file_length {
+        return Err(invalid(format!(
+            "edit range 0x{start_byte:X}..0x{end:X} exceeds file length 0x{file_length:X}; edits cannot extend or truncate files"
+        )));
+    }
+
+    let original = read_range(&mut input_file, start_byte, replacement.len())?;
+    if let Some(expected_hex) = expected {
+        let expected_bytes = parse_hex_bytes(expected_hex)?;
+        if expected_bytes.len() != original.len() || expected_bytes != original {
+            return Err(invalid(format!(
+                "expected-old-bytes guard failed at offset 0x{start_byte:X}; input was not modified"
+            )));
+        }
+    }
+    let plan = make_plan(mode, start_byte, replacement, original, payload_length);
 
     let before_hash = hash_file(input_path)?;
     let mut output_hash = None;
     let mut verified = false;
     if !dry_run {
         let destination = output_path.expect("non-dry-run requires output path");
-        write_copy_with_patch(&mut input, input_path, destination, &plan)?;
+        write_copy_with_patch(&mut input_file, input_path, destination, &plan)?;
         let written = read_range_path(destination, plan.start_byte, plan.replacement.len())?;
         if written != plan.replacement {
             let _ = fs::remove_file(destination);
@@ -233,6 +301,100 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
         println!("The input file was not modified.");
     }
     Ok(())
+}
+
+fn encode_integer(
+    input: &str,
+    integer_type: IntegerType,
+    endian: Endian,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let width = integer_type.byte_width();
+    let bit_width = (width * 8) as u32;
+    let value = if integer_type.is_signed() {
+        let value = parse_signed_integer(input)?;
+        let minimum = -(1_i128 << (bit_width - 1));
+        let maximum = (1_i128 << (bit_width - 1)) - 1;
+        if !(minimum..=maximum).contains(&value) {
+            return Err(invalid(format!(
+                "{value} is outside the range for {}",
+                integer_type.label()
+            )));
+        }
+        value as u64
+    } else {
+        let value = parse_unsigned_integer(input)?;
+        let maximum = (1_u128 << bit_width) - 1;
+        if value > maximum {
+            return Err(invalid(format!(
+                "{value} is outside the range for {}",
+                integer_type.label()
+            )));
+        }
+        value as u64
+    };
+
+    let encoded = match endian {
+        Endian::Little => value.to_le_bytes()[..width].to_vec(),
+        Endian::Big => value.to_be_bytes()[8 - width..].to_vec(),
+    };
+    Ok(encoded)
+}
+
+fn parse_unsigned_integer(input: &str) -> Result<u128, Box<dyn Error>> {
+    let input = input.trim();
+    if input.starts_with('-') {
+        return Err(invalid("unsigned integer values cannot be negative"));
+    }
+    let digits = input.strip_prefix('+').unwrap_or(input);
+    let parsed = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        u128::from_str_radix(hex, 16)
+    } else {
+        digits.parse::<u128>()
+    };
+    parsed.map_err(|_| invalid("invalid unsigned integer value"))
+}
+
+fn parse_signed_integer(input: &str) -> Result<i128, Box<dyn Error>> {
+    let input = input.trim();
+    let (negative, digits) = if let Some(value) = input.strip_prefix('-') {
+        (true, value)
+    } else {
+        (false, input.strip_prefix('+').unwrap_or(input))
+    };
+    let magnitude = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        u128::from_str_radix(hex, 16)
+    } else {
+        digits.parse::<u128>()
+    }
+    .map_err(|_| invalid("invalid signed integer value"))?;
+    let magnitude = i128::try_from(magnitude).map_err(|_| invalid("signed integer value overflows"))?;
+    if negative {
+        magnitude
+            .checked_neg()
+            .ok_or_else(|| invalid("signed integer value overflows"))
+    } else {
+        Ok(magnitude)
+    }
+}
+
+fn encode_text(value: &str, encoding: EditTextEncoding) -> Vec<u8> {
+    match encoding {
+        EditTextEncoding::Utf8 => value.as_bytes().to_vec(),
+        EditTextEncoding::Utf16Le => value
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect(),
+        EditTextEncoding::Utf16Be => value
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect(),
+    }
 }
 
 fn make_plan(
@@ -411,6 +573,43 @@ mod tests {
         assert_eq!(
             apply_bit_sequence(&[0b1010_1010, 0b0101_0101], 3, "11100"),
             vec![0b1011_1100, 0b0101_0101]
+        );
+    }
+
+    #[test]
+    fn encodes_unsigned_and_signed_integer_values_with_selected_endianness() {
+        use super::encode_integer;
+        use crate::cli::{Endian, IntegerType};
+
+        assert_eq!(
+            encode_integer("0x1234", IntegerType::U16, Endian::Big).unwrap(),
+            vec![0x12, 0x34]
+        );
+        assert_eq!(
+            encode_integer("0x1234", IntegerType::U16, Endian::Little).unwrap(),
+            vec![0x34, 0x12]
+        );
+        assert_eq!(
+            encode_integer("-2", IntegerType::I32, Endian::Little).unwrap(),
+            vec![0xFE, 0xFF, 0xFF, 0xFF]
+        );
+        assert!(encode_integer("256", IntegerType::U8, Endian::Little).is_err());
+        assert!(encode_integer("-1", IntegerType::U8, Endian::Little).is_err());
+    }
+
+    #[test]
+    fn encodes_utf8_and_utf16_text_without_terminators() {
+        use super::encode_text;
+        use crate::cli::EditTextEncoding;
+
+        assert_eq!(encode_text("Hi", EditTextEncoding::Utf8), b"Hi");
+        assert_eq!(
+            encode_text("A", EditTextEncoding::Utf16Le),
+            vec![0x41, 0x00]
+        );
+        assert_eq!(
+            encode_text("A", EditTextEncoding::Utf16Be),
+            vec![0x00, 0x41]
         );
     }
 
