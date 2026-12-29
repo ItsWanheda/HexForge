@@ -182,6 +182,14 @@ fn seed_from_symbol(
     }
 }
 
+fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
+    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb) {
+        address & !1
+    } else {
+        address
+    }
+}
+
 fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
     regions.iter().find(|region| region.contains(address))
 }
@@ -276,13 +284,31 @@ fn build_function(
 
         match instruction.flow {
             FlowKind::Call => {
-                if let Some(target) = instruction.target {
+                if let Some(raw_target) = instruction.target {
+                    let current_architecture = seed.architecture.unwrap_or(image_architecture);
+                    let symbol = symbols.iter().find(|symbol| {
+                        symbol.address == raw_target || symbol.address == normalize_code_target(raw_target, current_architecture)
+                    });
+                    let target = symbol
+                        .map(|symbol| symbol.address)
+                        .unwrap_or_else(|| normalize_code_target(raw_target, current_architecture));
+                    let target_architecture = symbol
+                        .and_then(|symbol| symbol.architecture)
+                        .or_else(|| {
+                            (matches!(
+                                current_architecture,
+                                DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+                            ) && raw_target & 1 != 0)
+                                .then_some(DisasmArchitecture::Thumb)
+                        })
+                        .unwrap_or(current_architecture);
+                    instruction.target = Some(target);
                     result.cross_references.push(CrossReference {
                         from: address,
                         to: target,
                         kind: XrefKind::Call,
                     });
-                    if let Some(symbol) = symbols.iter().find(|symbol| symbol.address == target) {
+                    if let Some(symbol) = symbol {
                         instruction
                             .annotations
                             .push(format!("calls {}", symbol.name));
@@ -292,7 +318,6 @@ fn build_function(
                             .push(format!("call target -> 0x{target:X}"));
                     }
                     if find_region(regions, target).is_some() && call_targets.insert(target) {
-                        let symbol = symbols.iter().find(|symbol| symbol.address == target);
                         result.call_seeds.push(FunctionSeed {
                             address: target,
                             name: symbol
@@ -304,17 +329,7 @@ fn build_function(
                                 "direct-call".to_string()
                             },
                             declared_size: symbol.and_then(|symbol| symbol.size),
-                            architecture: symbol
-                                .and_then(|symbol| symbol.architecture)
-                                .or_else(|| {
-                                    matches!(
-                                        seed.architecture.unwrap_or(image_architecture),
-                                        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-                                    )
-                                    .then_some(target & 1 != 0)
-                                    .filter(|is_thumb| *is_thumb)
-                                    .map(|_| DisasmArchitecture::Thumb)
-                                }),
+                            architecture: Some(target_architecture),
                         });
                     }
                 } else {
@@ -326,17 +341,22 @@ fn build_function(
                         .push("indirect call target unresolved".to_string());
                 }
                 schedule(
-                next,
-                regions,
-                declared_end,
-                known_function_starts,
-                seed.address,
-                &mut worklist,
-                &mut scheduled,
-            );
+                    next,
+                    regions,
+                    declared_end,
+                    known_function_starts,
+                    seed.address,
+                    &mut worklist,
+                    &mut scheduled,
+                );
             }
             FlowKind::ConditionalJump => {
-                if let Some(target) = instruction.target {
+                if let Some(raw_target) = instruction.target {
+                    let target = normalize_code_target(
+                        raw_target,
+                        seed.architecture.unwrap_or(image_architecture),
+                    );
+                    instruction.target = Some(target);
                     result.cross_references.push(CrossReference {
                         from: address,
                         to: target,
@@ -373,7 +393,12 @@ fn build_function(
                 );
             }
             FlowKind::Jump => {
-                if let Some(target) = instruction.target {
+                if let Some(raw_target) = instruction.target {
+                    let target = normalize_code_target(
+                        raw_target,
+                        seed.architecture.unwrap_or(image_architecture),
+                    );
+                    instruction.target = Some(target);
                     let is_tail_call =
                         target != seed.address && known_function_starts.contains(&target);
                     result.cross_references.push(CrossReference {
