@@ -463,6 +463,7 @@ fn resolve_indirect_register_target(
     straight_line_register_constants_before(instruction, previous, architecture)
         .get(&target_register)
         .copied()
+        .map(|target| normalize_pointer_value(target, architecture))
 }
 
 fn resolve_indirect_memory_data_reference(
@@ -767,7 +768,16 @@ fn add_signed_cfg(base: u64, displacement: i64) -> Option<u64> {
     }
 }
 
+fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 {
+    if architecture.pointer_width() == 32 {
+        value & u64::from(u32::MAX)
+    } else {
+        value
+    }
+}
+
 fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
+    let address = normalize_pointer_value(address, architecture);
     if matches!(
         architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
@@ -882,7 +892,10 @@ fn build_function(
         }
         let mut inferred_indirect_target = false;
         if instruction.target.is_none()
-            && matches!(instruction.flow, FlowKind::Call | FlowKind::Jump)
+            && matches!(
+                instruction.flow,
+                FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+            )
         {
             if let Some(raw_target) = resolve_indirect_register_target(
                 &instruction,
@@ -1023,9 +1036,11 @@ fn build_function(
                         kind: XrefKind::Branch,
                         target_name: None,
                     });
-                    instruction
-                        .annotations
-                        .push(format!("branch target -> 0x{target:X}"));
+                    instruction.annotations.push(if inferred_indirect_target {
+                        format!("indirect conditional branch target inferred -> 0x{target:X}")
+                    } else {
+                        format!("branch target -> 0x{target:X}")
+                    });
                     schedule(
                         Some(target),
                         regions,
@@ -1083,9 +1098,11 @@ fn build_function(
                             );
                         }
                     } else {
-                        instruction
-                            .annotations
-                            .push(format!("jump target -> 0x{target:X}"));
+                        instruction.annotations.push(if inferred_indirect_target {
+                            format!("indirect branch target inferred -> 0x{target:X}")
+                        } else {
+                            format!("jump target -> 0x{target:X}")
+                        });
                         schedule(
                             Some(target),
                             regions,
@@ -1422,7 +1439,7 @@ mod tests {
         let mut riscv_lui = instruction(0x5000, FlowKind::Normal, None);
         riscv_lui.size = 4;
         riscv_lui.mnemonic = "lui".to_string();
-        riscv_lui.operands = "t0, 0x40".to_string();
+        riscv_lui.operands = "t0, 0x400".to_string();
         riscv_lui.registers_written = vec!["t0".to_string()];
         let mut riscv_addi = instruction(0x5004, FlowKind::Normal, None);
         riscv_addi.size = 4;
