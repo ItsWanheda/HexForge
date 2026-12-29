@@ -261,7 +261,6 @@ mod tests {
         assert!(!ByteRange::new(FileOffset(u64::MAX), 2).contains(FileOffset(u64::MAX), 1));
     }
 
-
     #[test]
     fn byte_range_membership_matches_checked_reference_model() {
         for range_offset in 0..24_u64 {
