@@ -1517,7 +1517,7 @@ mod tests {
 
     #[test]
     fn validates_unselected_universal_macho_slice_descriptors() {
-        let mut bytes = vec![0_u8; 96];
+        let mut bytes = vec![0_u8; 112];
         bytes[..4].copy_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
         bytes[4..8].copy_from_slice(&2_u32.to_be_bytes());
 
@@ -1526,10 +1526,10 @@ mod tests {
             bytes[at..at + 4].copy_from_slice(&0x0100_0007_u32.to_be_bytes());
             let subtype = if index == 0 { 3_u32 } else { 8_u32 };
             bytes[at + 4..at + 8].copy_from_slice(&subtype.to_be_bytes());
-            let offset = if index == 0 { 48_u32 } else { 72_u32 };
+            let offset = if index == 0 { 48_u32 } else { 80_u32 };
             bytes[at + 8..at + 12].copy_from_slice(&offset.to_be_bytes());
-            bytes[at + 12..at + 16].copy_from_slice(&24_u32.to_be_bytes());
-            bytes[at + 16..at + 20].copy_from_slice(&3_u32.to_be_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&32_u32.to_be_bytes());
+            bytes[at + 16..at + 20].copy_from_slice(&4_u32.to_be_bytes());
 
             let start = offset as usize;
             bytes[start..start + 4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
