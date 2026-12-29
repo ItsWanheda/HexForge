@@ -261,7 +261,7 @@ Parses a Windows MDMP minidump offline and summarizes stream directories, archit
 hexforge yara <FILE> --rules <RULES_FILE> [--engine <YARA_EXECUTABLE>] [--json]
 ~~~
 
-Runs an explicitly selected external YARA CLI against a file and ruleset. YARA is optional and must be installed separately. The adapter uses argument arrays (not a shell), caps runtime at 30 seconds and output at 2 MiB per run, and returns matched rule names. The target file is scanned, never executed by HexForge.
+Runs an explicitly selected external YARA CLI against a file and ruleset. YARA is optional and must be installed separately. The adapter uses argument arrays (not a shell), caps runtime at 30 seconds and stdout/stderr at 2 MiB each, and returns matched rule names. The target file is scanned, never executed by HexForge.
 
 ## emulate
 
