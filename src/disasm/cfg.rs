@@ -1,7 +1,7 @@
 use super::engine::{DecodedInstruction, Decoder, DisassemblyBackend};
 use super::model::{
-    AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, ExecutableImage,
-    DisasmArchitecture, FlowKind, Function, FunctionSymbol, XrefKind,
+    AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, DataSymbol,
+    ExecutableImage, DisasmArchitecture, FlowKind, Function, FunctionSymbol, XrefKind,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -135,6 +135,7 @@ pub fn analyze_image(
             &decoder,
             &image.regions,
             &image.symbols,
+            &image.data_symbols,
             &known_function_starts,
             image.architecture,
             &seed,
@@ -399,6 +400,7 @@ fn build_function(
     decoder: &dyn DisassemblyBackend,
     regions: &[CodeRegion],
     symbols: &[FunctionSymbol],
+    data_symbols: &[DataSymbol],
     known_function_starts: &HashSet<u64>,
     image_architecture: DisasmArchitecture,
     seed: &FunctionSeed,
@@ -473,14 +475,22 @@ fn build_function(
         decoded_count = decoded_count.saturating_add(1);
 
         for target in &decoded.data_references {
+            let symbol = data_symbols.iter().find(|symbol| symbol.address == *target);
             result.cross_references.push(CrossReference {
                 from: address,
                 to: *target,
                 kind: XrefKind::Data,
+                target_name: symbol.map(|symbol| symbol.name.clone()),
             });
-            instruction
-                .annotations
-                .push(format!("memory reference -> 0x{target:X}"));
+            if let Some(symbol) = symbol {
+                instruction
+                    .annotations
+                    .push(format!("memory reference -> {}", symbol.name));
+            } else {
+                instruction
+                    .annotations
+                    .push(format!("memory reference -> 0x{target:X}"));
+            }
         }
 
         match instruction.flow {
@@ -508,6 +518,10 @@ fn build_function(
                         from: address,
                         to: target,
                         kind: XrefKind::Call,
+                        target_name: symbols
+                            .iter()
+                            .find(|symbol| symbol.address == target)
+                            .map(|symbol| symbol.name.clone()),
                     });
                     if let Some(symbol) = symbol {
                         instruction
@@ -533,6 +547,18 @@ fn build_function(
                             architecture: Some(target_architecture),
                         });
                     }
+                } else if let Some(import) = decoded.data_references.iter().find_map(|target| {
+                    data_symbols.iter().find(|symbol| symbol.address == *target)
+                }) {
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: import.address,
+                        kind: XrefKind::Import,
+                        target_name: Some(import.name.clone()),
+                    });
+                    instruction
+                        .annotations
+                        .push(format!("calls imported {}", import.name));
                 } else {
                     result.diagnostics.push(format!(
                         "indirect call at 0x{address:X}; target is unresolved by static analysis"
@@ -562,6 +588,7 @@ fn build_function(
                         from: address,
                         to: target,
                         kind: XrefKind::Branch,
+                        target_name: None,
                     });
                     instruction
                         .annotations
@@ -610,6 +637,10 @@ fn build_function(
                         } else {
                             XrefKind::Branch
                         },
+                        target_name: symbols
+                            .iter()
+                            .find(|symbol| symbol.address == target)
+                            .map(|symbol| symbol.name.clone()),
                     });
                     if is_tail_call {
                         instruction
@@ -892,6 +923,7 @@ mod tests {
                 bytes,
             }],
             symbols: Vec::new(),
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
@@ -959,6 +991,7 @@ mod tests {
                 size: Some(2),
                 architecture: None,
             }],
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
 
