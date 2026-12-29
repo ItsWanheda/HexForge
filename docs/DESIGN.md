@@ -10,7 +10,7 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 - src/cli.rs: Clap command definitions, enums, and numeric argument parsing.
 - src/binary.rs: reusable pattern parsing and bounded-memory byte search.
 - src/commands/: focused command implementations for inspection, searching, statistics, strings, null regions, repeated patterns, histograms, offset maps, checksums, structure inspection, comparison, and export.
-- src/formats/: lightweight format-specific header readers for ELF, PE, Mach-O, PNG, and ZIP, plus PDF header recognition.
+- src/formats/: bounded format readers for ELF, PE, Mach-O, PNG, and ZIP, plus PDF header recognition. executable.rs performs detailed read-only executable table analysis; model.rs contains shared address, range, architecture, endianness, diagnostic, and resource-limit types.
 - src/output.rs: versioned JSON serialization and text rendering for aggregate file-level reports.
 - tests/: command integration tests and binary-analysis regression tests.
 
@@ -44,16 +44,17 @@ The null scanner records contiguous runs of 0x00 bytes, including runs split acr
 
 The signature database is a curated collection of common file-header markers. Signature matching is a heuristic and is not exhaustive.
 
-Structural inspection is intentionally shallow:
-- ELF: class, byte order, type, machine, entry point, and ELF header size.
-- PE: DOS e_lfanew, PE signature, machine, section count, optional-header size, and COFF characteristics.
+Executable structural analysis is deeper but deliberately bounded:
+- PE: DOS and COFF headers, PE32/PE32+ optional-header fields, section headers, data-directory inventory, imports, imported names, named exports, and RVA-to-file-offset mapping.
+- ELF: both classes and byte orders, program headers/load segments, section headers and names, symbol-table previews, relocation counts, and DT_NEEDED shared-library dependencies.
+- Mach-O: thin and universal headers, load-command traversal, segment/section summaries, linked dylibs, symbol-table previews, code-signature and export-trie locations.
 - PNG: initial IHDR length, dimensions, bit depth, and color type.
 - ZIP: selected leading record fields.
 - PDF: header version marker.
 
-Mach-O support recognizes thin 32-bit and 64-bit headers and universal/fat header variants. It reports basic header fields and does not parse embedded architecture slices.
+The executable parser caps table traversal at 4,096 records (with a smaller cap for universal Mach-O slices), caps an individual table read at 16 MiB, and caps a string read at 4 KiB. It uses checked range arithmetic before following file offsets. PE RVA mapping is restricted to headers or the raw-backed portion of a section; virtual zero-fill is never treated as file content.
 
-These readers do not fully parse file formats. They do not validate every offset, table, CRC, section, object, archive entry, decompression stream, or content payload. Truncated headers are reported as candidates with validation notes where possible.
+This remains static structural analysis rather than a complete validator. It does not decompress payloads, execute code, validate every architecture-specific relocation, fully traverse PE resources, verify Authenticode or Apple code signatures, decode every Mach-O export-trie node, or establish file safety. A field that is not parsed is not inferred from a missing value. Truncated or malformed structures are reported with validation notes where possible.
 
 ## Histograms and offset maps
 
@@ -74,7 +75,7 @@ The endian command reads 2, 4, or 8 bytes at the requested offset and interprets
 - Inspection uses a row-sized buffer.
 - Search uses a fixed read buffer plus pattern overlap; patterns are capped at 1 MiB and retained match offsets are capped at 1,000,000.
 - Comparison uses two fixed read buffers and a bounded list of at most 1,000,000 differences.
-- Signature and structure inspection read short headers, with PE seeking to its declared header offset.
+- Signature inspection reads a short prefix. Executable structure inspection seeks to bounded header and table ranges; each individual table read is capped at 16 MiB and strings at 4 KiB.
 - Entropy and byte statistics use a 256-entry counter table and a fixed read buffer.
 - String extraction uses a fixed read buffer, a 64 MiB total retained-output budget across all selected encodings, bounded retained strings, and a per-string byte cap.
 - Null analysis retains only the configured number of region records.
@@ -91,4 +92,4 @@ Exit status 0 denotes success, 1 denotes runtime/I/O failure, 2 denotes CLI or i
 
 ## Current limitations
 
-HexForge does not perform arbitrary bit-offset searches, wildcard matching, full ELF/PE/Mach-O parsing, recursive directory scans, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
+HexForge does not yet perform arbitrary bit-offset searches, wildcard matching, complete PE resource traversal, full relocation application, full Mach-O export-trie decoding, recursive directory scans, disassembly, malware verdicts, or in-place editing. Focused commands emit versioned JSON to standard output with `--json`. The aggregate export-to-file schema remains focused on file-level statistics, entropy, and signatures.
