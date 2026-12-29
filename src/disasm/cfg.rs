@@ -410,6 +410,29 @@ fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
     })
 }
 
+fn straight_line_register_constants_before(
+    instruction: &super::model::Instruction,
+    previous: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> HashMap<String, u64> {
+    let mut contiguous = Vec::new();
+    let mut expected_address = instruction.address;
+    for (_, prior) in previous.range(..instruction.address).rev().take(32) {
+        if prior.next_address() != Some(expected_address) || prior.flow != FlowKind::Normal {
+            break;
+        }
+        contiguous.push(prior);
+        expected_address = prior.address;
+    }
+    contiguous.reverse();
+
+    let mut constants = HashMap::new();
+    for prior in contiguous {
+        update_register_constants(prior, architecture, &mut constants);
+    }
+    constants
+}
+
 fn resolve_indirect_register_target(
     instruction: &super::model::Instruction,
     previous: &BTreeMap<u64, super::model::Instruction>,
@@ -425,23 +448,79 @@ fn resolve_indirect_register_target(
     } else {
         normalize_register_operand(instruction.operands.split(',').next_back()?)?
     };
+    straight_line_register_constants_before(instruction, previous, architecture)
+        .get(&target_register)
+        .copied()
+}
 
-    let mut contiguous = Vec::new();
-    let mut expected_address = instruction.address;
-    for (_, prior) in previous.range(..instruction.address).rev().take(16) {
-        if prior.next_address() != Some(expected_address) || prior.flow != FlowKind::Normal {
-            break;
+fn resolve_indirect_memory_data_reference(
+    instruction: &super::model::Instruction,
+    previous: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> Option<u64> {
+    if !matches!(
+        architecture,
+        DisasmArchitecture::Mips32
+            | DisasmArchitecture::Mips64
+            | DisasmArchitecture::PowerPc32
+            | DisasmArchitecture::PowerPc64
+    ) {
+        return None;
+    }
+
+    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let operands = instruction.operands.split(',').map(str::trim).collect::<Vec<_>>();
+    let memory_operand = operands.last().copied()?;
+
+    if let Some(memory) = memory_operand.strip_suffix(')') {
+        let (displacement, base) = memory.rsplit_once('(')?;
+        let displacement = parse_signed_immediate_cfg(displacement.trim())?;
+        let base = normalize_register_operand(base)?;
+        let base_value = if is_zero_base_register(&base, architecture) {
+            0
+        } else {
+            *straight_line_register_constants_before(instruction, previous, architecture)
+                .get(&base)?
+        };
+        return add_signed_cfg(base_value, displacement);
+    }
+
+    if matches!(
+        architecture,
+        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64
+    ) && mnemonic.ends_with('x')
+        && operands.len() >= 3
+    {
+        let constants =
+            straight_line_register_constants_before(instruction, previous, architecture);
+        let base = normalize_register_operand(operands[1])?;
+        let index = normalize_register_operand(operands[2])?;
+        let base_value = if is_zero_base_register(&base, architecture) {
+            0
+        } else {
+            *constants.get(&base)?
+        };
+        let index_value = if is_zero_base_register(&index, architecture) {
+            0
+        } else {
+            *constants.get(&index)?
+        };
+        return base_value.checked_add(index_value);
+    }
+
+    None
+}
+
+fn is_zero_base_register(register: &str, architecture: DisasmArchitecture) -> bool {
+    match architecture {
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
+            matches!(register, "zero" | "0" | "r0")
         }
-        contiguous.push(prior);
-        expected_address = prior.address;
+        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
+            matches!(register, "0" | "r0")
+        }
+        _ => false,
     }
-    contiguous.reverse();
-
-    let mut constants = HashMap::new();
-    for prior in contiguous {
-        update_register_constants(prior, architecture, &mut constants);
-    }
-    constants.get(&target_register).copied()
 }
 
 fn is_numeric_operand_token(value: &str) -> bool {
@@ -576,6 +655,60 @@ fn update_register_constants(
             "mv" => source_constant,
             _ => None,
         },
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb => match mnemonic.as_str() {
+            "mov" | "movw" => immediate
+                .and_then(|number| u64::try_from(number).ok())
+                .or(source_constant),
+            "movt" => previous_constants
+                .get(&destination)
+                .copied()
+                .zip(immediate)
+                .map(|(base, number)| {
+                    (base & !0xFFFF_0000) | (((number as u64) & 0xFFFF) << 16)
+                }),
+            "add" | "adds" => source_constant
+                .zip(immediate)
+                .and_then(|(base, number)| add_signed_cfg(base, number)),
+            "adr" => immediate.and_then(|number| u64::try_from(number).ok()),
+            _ => None,
+        },
+        DisasmArchitecture::Aarch64 => {
+            let second_immediate = operands
+                .get(1)
+                .and_then(|value| parse_signed_immediate_cfg(value));
+            let shift = operands
+                .get(2)
+                .and_then(|value| value.to_ascii_lowercase().strip_prefix("lsl").map(str::trim).map(str::to_string))
+                .and_then(|value| parse_signed_immediate_cfg(&value))
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(0);
+            let shifted_immediate = second_immediate.and_then(|number| {
+                u64::try_from(number).ok().and_then(|value| value.checked_shl(shift))
+            });
+            match mnemonic.as_str() {
+                "mov" => shifted_immediate.or(source_constant),
+                "movz" => shifted_immediate,
+                "movn" => shifted_immediate.map(|value| !value),
+                "movk" => previous_constants
+                    .get(&destination)
+                    .copied()
+                    .zip(shifted_immediate)
+                    .map(|(base, value)| {
+                        let shift = shift.min(48);
+                        let mask = 0xFFFF_u64 << shift;
+                        (base & !mask) | (value & mask)
+                    }),
+                "add" | "adds" => source_constant
+                    .zip(shifted_immediate)
+                    .and_then(|(base, value)| base.checked_add(value)),
+                "sub" | "subs" => source_constant
+                    .zip(shifted_immediate)
+                    .and_then(|(base, value)| base.checked_sub(value)),
+                "orr" => source_constant.zip(shifted_immediate).map(|(base, value)| base | value),
+                "adr" | "adrp" => shifted_immediate,
+                _ => None,
+            }
+        }
         _ => None,
     };
     if let Some(value) = value {
@@ -713,6 +846,16 @@ fn build_function(
             continue;
         };
         let mut instruction = decoded.instruction;
+        let mut data_references = decoded.data_references.clone();
+        if let Some(target) = resolve_indirect_memory_data_reference(
+            &instruction,
+            &result.instructions,
+            current_architecture,
+        ) {
+            data_references.push(target);
+            data_references.sort_unstable();
+            data_references.dedup();
+        }
         let mut inferred_indirect_target = false;
         if instruction.target.is_none()
             && matches!(instruction.flow, FlowKind::Call | FlowKind::Jump)
@@ -735,7 +878,7 @@ fn build_function(
         let next = instruction.next_address();
         decoded_count = decoded_count.saturating_add(1);
 
-        for target in &decoded.data_references {
+        for target in &data_references {
             let symbol = data_symbols.iter().find(|symbol| symbol.address == *target);
             result.cross_references.push(CrossReference {
                 from: address,
@@ -815,8 +958,7 @@ fn build_function(
                             architecture: Some(target_architecture),
                         });
                     }
-                } else if let Some(import) = decoded
-                    .data_references
+                } else if let Some(import) = data_references
                     .iter()
                     .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
                 {
@@ -1143,6 +1285,57 @@ mod tests {
             flow,
             target,
         }
+    }
+
+    #[test]
+    fn resolves_mips_and_powerpc_register_based_data_references() {
+        use super::resolve_indirect_memory_data_reference;
+
+        let mut mips_lui = instruction(0x1000, FlowKind::Normal, None);
+        mips_lui.size = 4;
+        mips_lui.mnemonic = "lui".to_string();
+        mips_lui.operands = "$t0, 0x40".to_string();
+        mips_lui.registers_written = vec!["t0".to_string()];
+        let mut mips_addiu = instruction(0x1004, FlowKind::Normal, None);
+        mips_addiu.size = 4;
+        mips_addiu.mnemonic = "addiu".to_string();
+        mips_addiu.operands = "$t0, $t0, 0x1234".to_string();
+        mips_addiu.registers_written = vec!["t0".to_string()];
+        let mips_previous = BTreeMap::from([(0x1000, mips_lui), (0x1004, mips_addiu)]);
+        let mut mips_load = instruction(0x1008, FlowKind::Normal, None);
+        mips_load.mnemonic = "lw".to_string();
+        mips_load.operands = "$v0, 0x20($t0)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &mips_load,
+                &mips_previous,
+                DisasmArchitecture::Mips32
+            ),
+            Some(0x0040_1254)
+        );
+
+        let mut ppc_lis = instruction(0x2000, FlowKind::Normal, None);
+        ppc_lis.size = 4;
+        ppc_lis.mnemonic = "lis".to_string();
+        ppc_lis.operands = "r3, 0x40".to_string();
+        ppc_lis.registers_written = vec!["r3".to_string()];
+        let mut ppc_addi = instruction(0x2004, FlowKind::Normal, None);
+        ppc_addi.size = 4;
+        ppc_addi.mnemonic = "addi".to_string();
+        ppc_addi.operands = "r3, r3, 0x1234".to_string();
+        ppc_addi.registers_written = vec!["r3".to_string()];
+        let ppc_previous = BTreeMap::from([(0x2000, ppc_lis), (0x2004, ppc_addi)]);
+        let mut ppc_load = instruction(0x2008, FlowKind::Normal, None);
+        ppc_load.mnemonic = "lwz".to_string();
+        ppc_load.operands = "r4, 0x20(r3)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &ppc_load,
+                &ppc_previous,
+                DisasmArchitecture::PowerPc32
+            ),
+            Some(0x0040_1254)
+        );
     }
 
     #[test]
