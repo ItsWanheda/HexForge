@@ -3703,6 +3703,95 @@ mod tests {
     }
 
     #[test]
+    fn parses_elf64_extended_numbering_from_section_header_zero() {
+        let mut bytes = vec![0_u8; 0x200];
+        bytes[..4].copy_from_slice(b"\x7FELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
+        bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        bytes[40..48].copy_from_slice(&120_u64.to_le_bytes());
+        bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&u16::MAX.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[60..62].copy_from_slice(&0_u16.to_le_bytes());
+        bytes[62..64].copy_from_slice(&u16::MAX.to_le_bytes());
+
+        // One PT_LOAD entry; extended e_phnum is stored in shdr[0].sh_info.
+        bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+        bytes[80..88].copy_from_slice(&0x400000_u64.to_le_bytes());
+        bytes[120 + 32..120 + 40].copy_from_slice(&1_u64.to_le_bytes());
+        bytes[120 + 44..120 + 48].copy_from_slice(&1_u32.to_le_bytes());
+
+        let prefix = bytes[..64].to_vec();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+
+        assert_eq!(report.format, "ELF");
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "program headers" && value.contains("1 entries")
+        }));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "section headers" && value.contains("1 entries")
+        }));
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "ELF header size" && value == "64 bytes"
+        }));
+        let validation = report
+            .fields
+            .iter()
+            .find(|(name, _)| *name == "validation")
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default();
+        assert!(
+            !validation.contains("extended numbering"),
+            "unexpected extended-numbering validation: {validation}"
+        );
+
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reports_missing_elf_section_zero_and_incorrect_header_size() {
+        let mut bytes = vec![0_u8; 64];
+        bytes[..4].copy_from_slice(b"\x7FELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[52..54].copy_from_slice(&63_u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&u16::MAX.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+
+        let prefix = bytes.clone();
+        let size = bytes.len() as u64;
+        let (path, mut file) = temporary_file(&bytes);
+        let report = inspect(&mut file, &prefix, size).unwrap().unwrap();
+        let validation = report
+            .fields
+            .iter()
+            .find(|(name, _)| *name == "validation")
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default();
+
+        assert!(validation.contains("ELF extended numbering requires a valid section header zero"));
+        assert!(validation.contains("ELF header declares size 63, expected 64"));
+
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn parses_elf_gnu_build_id_from_note_segment() {
         let mut bytes = vec![0_u8; 0x140];
         bytes[..4].copy_from_slice(b"\x7FELF");
