@@ -339,7 +339,15 @@ fn build_function(
                         .annotations
                         .push("conditional branch target unresolved".to_string());
                 }
-                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+                schedule(
+                    next,
+                    regions,
+                    declared_end,
+                    known_function_starts,
+                    seed.address,
+                    &mut worklist,
+                    &mut scheduled,
+                );
             }
             FlowKind::Jump => {
                 if let Some(target) = instruction.target {
@@ -382,7 +390,15 @@ fn build_function(
                 }
             }
             FlowKind::Normal => {
-                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+                schedule(
+                    next,
+                    regions,
+                    declared_end,
+                    known_function_starts,
+                    seed.address,
+                    &mut worklist,
+                    &mut scheduled,
+                );
             }
             FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
         }
