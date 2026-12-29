@@ -449,6 +449,140 @@ fn edit_expected_bytes_guard_and_dry_run_never_write_files() {
 }
 
 #[test]
+fn edits_typed_integer_values_with_width_endianness_and_expected_byte_guard() {
+    let input = fixture(&[0xAA, 0xBB, 0xCC, 0xDD]);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-integer-edit-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "1",
+        "--integer",
+        "-2",
+        "--type",
+        "i16",
+        "--endian",
+        "big",
+        "--expect",
+        "BB CC",
+        "--output",
+        output_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["mode"], "integer");
+    assert_eq!(report["replacement_hex"], "FFFE");
+    assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0xBB, 0xCC, 0xDD]);
+    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAA, 0xFF, 0xFE, 0xDD]);
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output_path).unwrap();
+}
+
+#[test]
+fn edits_utf16_text_and_repeated_fill_bytes() {
+    let input = fixture(&[0x00; 12]);
+    let text_output = std::env::temp_dir().join(format!(
+        "hexforge-text-edit-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let text_result = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "2",
+        "--text",
+        "Hi",
+        "--encoding",
+        "utf16be",
+        "--output",
+        text_output.to_str().unwrap(),
+    ]);
+    assert!(
+        text_result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text_result.stderr)
+    );
+    let mut expected = vec![0x00; 12];
+    expected[2..6].copy_from_slice(&[0x00, b'H', 0x00, b'i']);
+    assert_eq!(fs::read(&text_output).unwrap(), expected);
+
+    let fill_output = std::env::temp_dir().join(format!(
+        "hexforge-fill-edit-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let fill_result = run(&[
+        "edit",
+        path_arg(&input),
+        "--offset",
+        "3",
+        "--fill-byte",
+        "0x90",
+        "--fill-count",
+        "4",
+        "--output",
+        fill_output.to_str().unwrap(),
+    ]);
+    assert!(
+        fill_result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fill_result.stderr)
+    );
+    let mut expected_fill = vec![0x00; 12];
+    expected_fill[3..7].fill(0x90);
+    assert_eq!(fs::read(&fill_output).unwrap(), expected_fill);
+    assert_eq!(fs::read(&input).unwrap(), vec![0x00; 12]);
+
+    fs::remove_file(input).unwrap();
+    fs::remove_file(text_output).unwrap();
+    fs::remove_file(fill_output).unwrap();
+}
+
+#[test]
+fn rejects_integer_overflow_and_missing_fill_count_without_writing() {
+    let input = fixture(&[0x00; 4]);
+    let overflow_output = std::env::temp_dir().join(format!(
+        "hexforge-integer-overflow-{}-{}.bin",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let overflow = run(&[
+        "edit",
+        path_arg(&input),
+        "--integer",
+        "256",
+        "--type",
+        "u8",
+        "--output",
+        overflow_output.to_str().unwrap(),
+    ]);
+    assert!(!overflow.status.success());
+    assert!(!overflow_output.exists());
+
+    let missing_count = run(&[
+        "edit",
+        path_arg(&input),
+        "--fill-byte",
+        "0x90",
+        "--dry-run",
+    ]);
+    assert!(!missing_count.status.success());
+    assert_eq!(fs::read(&input).unwrap(), vec![0x00; 4]);
+
+    fs::remove_file(input).unwrap();
+}
+
+#[test]
 fn spoof_alias_uses_the_same_guarded_copy_only_edit_contract() {
     let input = fixture(&[0x41, 0x42, 0x43]);
     let output_path = std::env::temp_dir().join(format!(
