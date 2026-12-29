@@ -6,8 +6,8 @@ pub mod pe;
 pub mod png;
 pub mod zip;
 
-use self::model::{Diagnostic, DiagnosticSeverity};
 use crate::io_utils::{open_read, read_up_to};
+use self::model::{Diagnostic, DiagnosticSeverity};
 use std::io;
 use std::path::Path;
 
