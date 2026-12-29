@@ -139,9 +139,7 @@ impl Decoder {
         let flow = classify_flow(self.architecture, &mnemonic, &operands, &groups);
         let operand_details = if matches!(
             self.architecture,
-            DisasmArchitecture::X86_16
-                | DisasmArchitecture::X86_32
-                | DisasmArchitecture::X86_64
+            DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
         ) {
             detail
                 .arch_detail()
