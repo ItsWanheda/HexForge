@@ -38,6 +38,16 @@ struct ScanState {
     archive_count: usize,
 }
 
+struct ArchiveEntrySource<'a> {
+    local_offset: u64,
+    central_offset: usize,
+    central_name: &'a [u8],
+    flags: u16,
+    central_method: u16,
+    compressed_size: u64,
+    uncompressed_size: u64,
+}
+
 pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let metadata = fs::metadata(path)?;
     if metadata.len() > MAX_ARCHIVE_BYTES as u64 {
@@ -251,13 +261,15 @@ fn scan_zip(
         if !is_directory && uncompressed_size <= MAX_ENTRY_BYTES {
             if let Some(payload) = archive_entry_payload(
                 bytes,
-                local_offset,
-                central_offset,
-                name_bytes,
-                flags,
-                method,
-                compressed_size,
-                uncompressed_size,
+                ArchiveEntrySource {
+                    local_offset,
+                    central_offset,
+                    central_name: name_bytes,
+                    flags,
+                    central_method: method,
+                    compressed_size,
+                    uncompressed_size,
+                },
             )? {
                 if crc32(payload.as_ref()) == expected_crc {
                     entry.crc_status = "verified";
@@ -341,14 +353,17 @@ fn locate_central_directory(bytes: &[u8]) -> Result<(usize, usize, usize, usize)
 
 fn archive_entry_payload<'a>(
     bytes: &'a [u8],
-    local_offset: u64,
-    central_offset: usize,
-    central_name: &[u8],
-    flags: u16,
-    central_method: u16,
-    compressed_size: u64,
-    uncompressed_size: u64,
+    entry: ArchiveEntrySource<'a>,
 ) -> Result<Option<Cow<'a, [u8]>>, Box<dyn Error>> {
+    let ArchiveEntrySource {
+        local_offset,
+        central_offset,
+        central_name,
+        flags,
+        central_method,
+        compressed_size,
+        uncompressed_size,
+    } = entry;
     if flags & 0x41 != 0 || !matches!(central_method, 0 | 8) {
         return Ok(None);
     }
