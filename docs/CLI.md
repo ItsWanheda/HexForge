@@ -271,6 +271,14 @@ hexforge debug <EXECUTABLE> --core <CORE_FILE> [--engine gdb|lldb] [--engine-pat
 
 Runs GDB or LLDB in batch mode against an existing core/minidump with the supplied executable for symbols. It requests thread lists, backtraces, and register state. The adapter caps runtime at 60 seconds and each output stream at 2 MiB. The target executable is not started and no live PID is attached. GDB/LLDB must be installed separately; debugger support for core formats varies by platform and debugger build.
 
+## debug
+
+~~~text
+hexforge debug <EXECUTABLE> --core <CORE_FILE> [--engine gdb|lldb] [--engine-path <PATH>] [--timeout-seconds 30] [--json]
+~~~
+
+Runs an optional GDB or LLDB installation in batch mode against an existing core file, using the supplied executable for symbols and address mapping. It requests thread lists, backtraces, and register state. The adapter passes an argument array (never a shell command), caps runtime at 60 seconds and stdout/stderr at 2 MiB each, and reports the external debugger's exit status and diagnostics. The target is not launched and no live PID is attached. GDB/LLDB support for core formats varies by platform and debugger build.
+
 ## Exit behavior and input handling
 
 - File-open, seek, read, and export errors are reported to standard error and return a non-zero exit status.
