@@ -90,6 +90,7 @@ pub fn load_image_from_bytes(
             architecture,
             endianness: options.endianness.unwrap_or(Endianness::Little),
             entrypoint: Some(options.base_address.unwrap_or(offset)),
+            entrypoint_architecture: None,
             regions: vec![region],
             symbols: Vec::new(),
             warnings: vec![
@@ -379,6 +380,9 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                                 address,
                                 name,
                                 size: None,
+                                architecture: Some(architecture).filter(|mode| {
+                                    matches!(mode, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
+                                }),
                             });
                         }
                     }
@@ -403,6 +407,8 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         architecture,
         endianness: Endianness::Little,
         entrypoint,
+        entrypoint_architecture: matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
+            .then_some(architecture),
         regions,
         symbols,
         warnings,
@@ -474,11 +480,25 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     let machine = read_u16(data, 18, little).unwrap_or(0);
     let architecture = elf_architecture(machine, is_64)
         .ok_or_else(|| format!("unsupported ELF machine {machine}"))?;
-    let entrypoint = if is_64 {
+    let raw_entrypoint = if is_64 {
         read_u64(data, 24, little)
     } else {
         read_u32(data, 24, little).map(u64::from)
     };
+    let entrypoint_architecture = if machine == 40
+        && raw_entrypoint.is_some_and(|address| address & 1 != 0)
+    {
+        Some(DisasmArchitecture::Thumb)
+    } else {
+        None
+    };
+    let entrypoint = raw_entrypoint.map(|address| {
+        if machine == 40 {
+            address & !1
+        } else {
+            address
+        }
+    });
     let phoff = if is_64 {
         read_u64(data, 32, little).unwrap_or(0)
     } else {
@@ -598,7 +618,8 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         }
     }
 
-    let symbols = parse_elf_function_symbols(data, is_64, little, shoff, shentsize, shnum)?;
+    let symbols =
+        parse_elf_function_symbols(data, is_64, little, machine, shoff, shentsize, shnum)?;
     if regions.is_empty() {
         return Err("ELF contains no file-backed executable PT_LOAD segment".to_string());
     }
@@ -612,6 +633,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         architecture,
         endianness,
         entrypoint,
+        entrypoint_architecture,
         regions,
         symbols,
         warnings,
@@ -622,6 +644,7 @@ fn parse_elf_function_symbols(
     data: &[u8],
     is_64: bool,
     little: bool,
+    machine: u16,
     shoff: u64,
     shentsize: usize,
     shnum: usize,
@@ -721,17 +744,22 @@ fn parse_elf_function_symbols(
                     read_u16(table, at + 14, little).unwrap_or(0),
                 )
             };
-            if info & 0x0F != 2 || section_index == 0 || name_offset as usize >= strings.len() {
+            if !matches!(info & 0x0F, 2 | 10)
+                || section_index == 0
+                || name_offset as usize >= strings.len()
+            {
                 continue;
             }
             let name = read_c_string(strings, name_offset as usize);
             if name.is_empty() || value == 0 {
                 continue;
             }
+            let is_thumb = machine == 40 && value & 1 != 0;
             symbols.push(FunctionSymbol {
-                address: value,
+                address: if machine == 40 { value & !1 } else { value },
                 name,
                 size: (symbol_size > 0).then_some(symbol_size),
+                architecture: is_thumb.then_some(DisasmArchitecture::Thumb),
             });
             if symbols.len() >= MAX_SYMBOLS {
                 return Ok(symbols);
@@ -1097,6 +1125,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                     address: value,
                     name,
                     size: None,
+                    architecture: None,
                 });
             }
             if symbols.len() >= MAX_SYMBOLS {
@@ -1127,6 +1156,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
             Endianness::Big
         },
         entrypoint,
+        entrypoint_architecture: None,
         regions,
         symbols,
         warnings,
