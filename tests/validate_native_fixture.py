@@ -42,6 +42,88 @@ def validate_structure(hexforge: Path, fixture: Path, expected_format: str) -> d
     return report
 
 
+def fields_for(report: dict, expected_format: str) -> dict:
+    matches = [
+        item.get("fields", {})
+        for item in report.get("structures", [])
+        if item.get("format") == expected_format
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"expected exactly one {expected_format} structure report, got {len(matches)}"
+        )
+    return matches[0]
+
+
+def require_field_contains(
+    fields: dict,
+    field_name: str,
+    expected_value: str,
+    fixture: Path,
+) -> None:
+    actual = fields.get(field_name, "")
+    if expected_value not in actual:
+        raise RuntimeError(
+            f"{fixture.name}: expected {field_name!r} to contain "
+            f"{expected_value!r}, received {actual!r}"
+        )
+
+
+def require_field_populated(fields: dict, field_name: str, fixture: Path) -> None:
+    actual = fields.get(field_name, "")
+    if not actual or "none parsed" in actual.lower() or "none advertised" in actual.lower():
+        raise RuntimeError(
+            f"{fixture.name}: expected populated {field_name!r} metadata, received {actual!r}"
+        )
+
+
+def validate_pe_content(hexforge: Path, fixture: Path, is_library: bool) -> None:
+    report = validate_structure(hexforge, fixture, "PE")
+    fields = fields_for(report, "PE")
+    require_field_contains(fields, "sections", ".text", fixture)
+    if is_library:
+        require_field_contains(fields, "exports", "hexforge_fixture_transform", fixture)
+    else:
+        require_field_populated(fields, "imports", fixture)
+    print(
+        f"Validated PE content: {fixture.name} | "
+        f"{'named exports' if is_library else 'import table'}"
+    )
+
+
+def validate_elf_content(
+    hexforge: Path,
+    fixture: Path,
+    is_library: bool,
+) -> None:
+    report = validate_structure(hexforge, fixture, "ELF")
+    fields = fields_for(report, "ELF")
+    require_field_contains(fields, "sections", ".text", fixture)
+    if is_library:
+        require_field_contains(fields, "dynamic exports", "hexforge_fixture_transform", fixture)
+    else:
+        require_field_populated(fields, "dynamic imports", fixture)
+        require_field_contains(fields, "symbol tables", "hexforge_fixture_transform", fixture)
+    print(
+        f"Validated ELF content: {fixture.name} | "
+        f"{'dynamic exports' if is_library else 'imports and symbols'}"
+    )
+
+
+def validate_macho_content(hexforge: Path, fixture: Path, is_library: bool) -> None:
+    report = validate_structure(hexforge, fixture, "Mach-O")
+    fields = fields_for(report, "Mach-O")
+    require_field_contains(fields, "segments and sections", "__text", fixture)
+    if is_library:
+        require_field_contains(fields, "exports", "hexforge_fixture_transform", fixture)
+    else:
+        require_field_populated(fields, "linked dylibs", fixture)
+    print(
+        f"Validated Mach-O content: {fixture.name} | "
+        f"{'named exports' if is_library else 'linked dylibs'}"
+    )
+
+
 def validate_elf_compiler_object(
     hexforge: Path,
     fixture: Path,
@@ -86,6 +168,18 @@ def validate_elf_compiler_object(
     if section_count < 2:
         raise RuntimeError(
             f"{fixture.name}: compiler-generated object has too few section headers ({section_count})"
+        )
+    require_field_contains(fields, "sections", ".text", fixture)
+    relocations = fields.get("relocations", "0 relocation entries")
+    try:
+        relocation_count = int(relocations.split(" relocation", 1)[0])
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(
+            f"{fixture.name}: invalid relocation summary {relocations!r}"
+        ) from error
+    if relocation_count < 1:
+        raise RuntimeError(
+            f"{fixture.name}: expected compiler-generated relocation entries, got {relocations!r}"
         )
     print(
         f"Validated compiler ELF object: {fixture.name} | "
@@ -198,7 +292,12 @@ def main() -> int:
         return 2
 
     try:
-        validate_structure(hexforge, executable, expected_format)
+        if os.name == "nt":
+            validate_pe_content(hexforge, executable, is_library=False)
+        elif sys.platform == "darwin":
+            validate_macho_content(hexforge, executable, is_library=False)
+        else:
+            validate_elf_content(hexforge, executable, is_library=False)
         validate_disassembly(hexforge, executable, expected_format)
         validate_self_comparison(hexforge, executable)
         validate_surface(hexforge, executable, expected_format)
@@ -207,7 +306,12 @@ def main() -> int:
         library = temporary_root / f"hexforge-native-library{library_extension}"
         if not library.is_file():
             raise RuntimeError(f"native shared-library fixture not found: {library}")
-        validate_structure(hexforge, library, expected_format)
+        if os.name == "nt":
+            validate_pe_content(hexforge, library, is_library=True)
+        elif sys.platform == "darwin":
+            validate_macho_content(hexforge, library, is_library=True)
+        else:
+            validate_elf_content(hexforge, library, is_library=True)
         validate_surface(hexforge, library, expected_format)
 
         if os.name == "nt":
