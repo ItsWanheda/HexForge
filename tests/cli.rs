@@ -369,6 +369,30 @@ fn debug_rejects_missing_core_before_starting_optional_engine() {
 }
 
 #[test]
+fn emulator_defaults_to_a_qemu_plan_without_executing_the_sample() {
+    let mut elf = vec![0_u8; 64];
+    elf[..4].copy_from_slice(b"\x7FELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
+    let input = fixture(&elf);
+    let result = run(&["emulate", path_arg(&input), "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "emulate");
+    assert_eq!(report["qemu"], "qemu-x86_64");
+    assert_eq!(report["execution_requested"], false);
+    assert_eq!(report["sandbox_policy"]["network_namespace"], "unshared / disabled");
+    fs::remove_file(input).unwrap();
+}
+
+#[test]
 fn cli_usage_and_invalid_limits_return_exit_code_two() {
     let no_arguments = run(&[]);
     assert_eq!(no_arguments.status.code(), Some(2));
