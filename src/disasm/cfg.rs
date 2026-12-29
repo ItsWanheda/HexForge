@@ -404,7 +404,6 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
     regions.iter().find(|region| region.contains(address))
 }
 
-
 struct FunctionBuildContext<'a> {
     decoder: &'a dyn DisassemblyBackend,
     regions: &'a [CodeRegion],
