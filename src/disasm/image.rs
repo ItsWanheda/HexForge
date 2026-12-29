@@ -1477,6 +1477,47 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
+    #[test]
+    fn rejects_malformed_pe_during_disassembly_image_loading() {
+        let options = ImageOptions::default();
+
+        let truncated_dos = b"MZ";
+        let error = load_image_from_bytes(
+            Path::new("truncated-pe-dos"),
+            truncated_dos,
+            &options,
+        )
+        .unwrap_err();
+        assert!(error.contains("truncated PE DOS header"));
+
+        let mut outside_header = vec![0_u8; 64];
+        outside_header[..2].copy_from_slice(b"MZ");
+        outside_header[0x3C..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
+        let error = load_image_from_bytes(
+            Path::new("pe-header-outside-file"),
+            &outside_header,
+            &options,
+        )
+        .unwrap_err();
+        assert!(error.contains("invalid or truncated PE signature/COFF header"));
+
+        let mut truncated_sections = vec![0_u8; 0x58 + 240 + 20];
+        truncated_sections[..2].copy_from_slice(b"MZ");
+        truncated_sections[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+        truncated_sections[0x40..0x44].copy_from_slice(b"PE\0\0");
+        truncated_sections[0x44..0x46].copy_from_slice(&0x8664_u16.to_le_bytes());
+        truncated_sections[0x46..0x48].copy_from_slice(&1_u16.to_le_bytes());
+        truncated_sections[0x54..0x56].copy_from_slice(&240_u16.to_le_bytes());
+        truncated_sections[0x58..0x5A].copy_from_slice(&0x20B_u16.to_le_bytes());
+        let error = load_image_from_bytes(
+            Path::new("pe-truncated-section-table"),
+            &truncated_sections,
+            &options,
+        )
+        .unwrap_err();
+        assert!(error.contains("PE section table is truncated"));
+    }
+
     fn write_thin_x86_64_macho(bytes: &mut [u8], start: usize, subtype: u32) {
         let thin = &mut bytes[start..start + 104];
         thin[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
