@@ -50,7 +50,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Similarity | Explainable byte histogram, sampled shingle, hash, and parsed-structure scores |
 | Archive inspection | Bounded recursive ZIP inspection for stored/DEFLATE members, CRC checks, traversal detection, and embedded-format identification without extraction |
 | Runtime evidence | Chrome Trace Event JSON/JSONL timelines and offline Windows minidump stream, thread, module, memory, and exception summaries |
-| External analysis adapters | Optional YARA rules scanning and GDB/LLDB post-mortem core inspection with runtime/output limits; target binaries are not launched |
+| External analysis adapters | Optional YARA scanning, GDB/LLDB post-mortem core inspection, and plan-first QEMU user-mode ELF emulation with explicit bubblewrap/prlimit sandboxing |
 
 ### Design principles
 
@@ -59,7 +59,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 - **Honest format detection:** signature and header matches are indicators, not full format validation or security verdicts.
 - **Scriptable output:** `--json` emits versioned JSON on standard output for supported commands.
 - **Portable terminal output:** plain text, no ANSI color dependency, no interactive terminal requirement.
-- **External-tool boundaries:** YARA and GDB/LLDB are explicit optional subprocess adapters with argument arrays, time/output limits, and no shell invocation. Debugging is post-mortem only; it does not start a target or attach to a live process.
+- **External-tool boundaries:** YARA and GDB/LLDB are explicit optional subprocess adapters with argument arrays, time/output limits, and no shell invocation. Debugging is post-mortem only; it does not start a target or attach to a live process. QEMU execution is plan-only by default and, when explicitly requested, requires Linux bubblewrap/prlimit isolation, disabled networking, read-only host/sysroot mounts, bounded temporary storage, and resource limits.
 
 ## Quick start
 
