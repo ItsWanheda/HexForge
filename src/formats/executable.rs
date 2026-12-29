@@ -537,7 +537,7 @@ fn inspect_elf(file: &mut File, file_size: u64) -> io::Result<StructureReport> {
         } else if section.section_type == 4 || section.section_type == 9 {
             let width = usize::try_from(section.entry_size).unwrap_or(0);
             if width > 0 { relocation_count = relocation_count.saturating_add(section.size / width as u64); }
-        } else if section.section_type == 6 && section.link as usize < sections.len() {
+        } else if section.section_type == 6 && (section.link as usize) < sections.len() {
             let strings_section = &sections[section.link as usize];
             let strings = usize::try_from(strings_section.size).ok().filter(|len| *len <= MAX_TABLE_BYTES).and_then(|len| read_at(file, file_size, strings_section.offset, len).ok().flatten()).unwrap_or_default();
             let entry_width = usize::try_from(section.entry_size).unwrap_or(if is_64 { 16 } else { 8 });
