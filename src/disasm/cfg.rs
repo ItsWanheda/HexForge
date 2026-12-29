@@ -499,7 +499,8 @@ fn resolve_indirect_memory_data_reference(
             *straight_line_register_constants_before(instruction, previous, architecture)
                 .get(&base)?
         };
-        return add_signed_cfg(base_value, displacement);
+        return add_signed_cfg(base_value, displacement)
+            .map(|target| normalize_pointer_value(target, architecture));
     }
 
     if matches!(
@@ -522,7 +523,9 @@ fn resolve_indirect_memory_data_reference(
         } else {
             *constants.get(&index)?
         };
-        return base_value.checked_add(index_value);
+        return base_value
+            .checked_add(index_value)
+            .map(|target| normalize_pointer_value(target, architecture));
     }
 
     None
@@ -655,7 +658,10 @@ fn update_register_constants(
                 let source = normalize_register_operand(instruction.operands.trim());
                 let value = source.and_then(|source| previous_constants.get(&source).copied());
                 if let Some(value) = value {
-                    constants.insert("ctr".to_string(), value);
+                    constants.insert(
+                        "ctr".to_string(),
+                        normalize_pointer_value(value, architecture),
+                    );
                 }
                 None
             }
@@ -737,7 +743,7 @@ fn update_register_constants(
         _ => None,
     };
     if let Some(value) = value {
-        constants.insert(destination, value);
+        constants.insert(destination, normalize_pointer_value(value, architecture));
     }
 }
 
@@ -903,9 +909,14 @@ fn build_function(
                 current_architecture,
             ) {
                 let target = normalize_code_target(raw_target, current_architecture);
+                let target_is_current_function =
+                    target >= seed.address
+                        && (declared_end.is_some_and(|end| target < end)
+                            || result.instructions.contains_key(&target));
                 let admissible = find_region(regions, target).is_some()
                     && (instruction.flow == FlowKind::Call
-                        || known_function_starts.contains(&target));
+                        || known_function_starts.contains(&target)
+                        || target_is_current_function);
                 if admissible {
                     instruction.target = Some(target);
                     inferred_indirect_target = true;
@@ -1113,6 +1124,19 @@ fn build_function(
                             &mut scheduled,
                         );
                     }
+                } else if let Some(import) = data_references
+                    .iter()
+                    .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
+                {
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: import.address,
+                        kind: XrefKind::TailCall,
+                        target_name: Some(import.name.clone()),
+                    });
+                    instruction
+                        .annotations
+                        .push(format!("indirect tail call through imported {}", import.name));
                 } else {
                     result.diagnostics.push(format!(
                         "indirect jump at 0x{address:X}; target is unresolved by static analysis"
