@@ -604,17 +604,11 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         },
     ));
 
-
     let mut directory_validation = Vec::new();
     if let Some((resource_rva, resource_size)) = directory_values.get(2).copied() {
         if resource_rva != 0 && resource_size != 0 {
-            let (resources, errors) = pe_resource_report(
-                file,
-                file_size,
-                &address_map,
-                resource_rva,
-                resource_size,
-            )?;
+            let (resources, errors) =
+                pe_resource_report(file, file_size, &address_map, resource_rva, resource_size)?;
             fields.push((
                 "resources",
                 if resources.is_empty() {
@@ -756,8 +750,6 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
     })
 }
 
-
-
 fn read_pe_rva<R: Read + Seek>(
     file: &mut R,
     file_size: u64,
@@ -765,10 +757,9 @@ fn read_pe_rva<R: Read + Seek>(
     rva: u32,
     length: usize,
 ) -> io::Result<Option<Vec<u8>>> {
-    let Some(offset) = address_map.rva_to_file_offset(
-        RelativeVirtualAddress(u64::from(rva)),
-        length as u64,
-    ) else {
+    let Some(offset) =
+        address_map.rva_to_file_offset(RelativeVirtualAddress(u64::from(rva)), length as u64)
+    else {
         return Ok(None);
     };
     read_at(file, file_size, offset.0, length)
@@ -877,7 +868,10 @@ fn pe_resource_report<R: Read + Seek>(
             return Ok(());
         }
         if !visited.insert(relative) {
-            errors.push(format!("resource directory cycle or duplicate at {}", hex(u64::from(relative))));
+            errors.push(format!(
+                "resource directory cycle or duplicate at {}",
+                hex(u64::from(relative))
+            ));
             return Ok(());
         }
         if u64::from(relative).saturating_add(16) > u64::from(resource_size) {
@@ -950,27 +944,41 @@ fn pe_resource_report<R: Read + Seek>(
                 )?;
             } else {
                 if u64::from(target_relative).saturating_add(16) > u64::from(resource_size) {
-                    errors.push(format!("resource data entry for {} exceeds directory bounds", path.join("/")));
+                    errors.push(format!(
+                        "resource data entry for {} exceeds directory bounds",
+                        path.join("/")
+                    ));
                 } else if let Some(data_entry_rva) = root_rva.checked_add(target_relative) {
-                    if let Some(data_entry) = read_pe_rva(file, file_size, address_map, data_entry_rva, 16)? {
+                    if let Some(data_entry) =
+                        read_pe_rva(file, file_size, address_map, data_entry_rva, 16)?
+                    {
                         let data_rva = u32_at(&data_entry, 0, true).unwrap_or(0);
                         let data_size = u32_at(&data_entry, 4, true).unwrap_or(0);
                         let code_page = u32_at(&data_entry, 8, true).unwrap_or(0);
                         let mapped = data_size == 0
-                            || address_map.rva_to_file_offset(
-                                RelativeVirtualAddress(u64::from(data_rva)),
-                                u64::from(data_size),
-                            ).is_some();
+                            || address_map
+                                .rva_to_file_offset(
+                                    RelativeVirtualAddress(u64::from(data_rva)),
+                                    u64::from(data_size),
+                                )
+                                .is_some();
                         output.push(format!(
                             "{} -> RVA {} | {} bytes | code page {}{}",
                             path.join("/"),
                             hex(u64::from(data_rva)),
                             data_size,
                             code_page,
-                            if mapped { "" } else { " | data RVA is not file-backed" }
+                            if mapped {
+                                ""
+                            } else {
+                                " | data RVA is not file-backed"
+                            }
                         ));
                         if !mapped {
-                            errors.push(format!("resource data RVA {} is not file-backed", hex(u64::from(data_rva))));
+                            errors.push(format!(
+                                "resource data RVA {} is not file-backed",
+                                hex(u64::from(data_rva))
+                            ));
                         }
                     } else {
                         errors.push("resource data entry cannot be mapped".to_string());
@@ -991,7 +999,10 @@ fn pe_resource_report<R: Read + Seek>(
     let mut path = Vec::new();
     let mut total_entries = 0;
     if resource_size as usize > MAX_TABLE_BYTES {
-        errors.push(format!("resource directory size exceeds {} byte parser limit", MAX_TABLE_BYTES));
+        errors.push(format!(
+            "resource directory size exceeds {} byte parser limit",
+            MAX_TABLE_BYTES
+        ));
     }
     visit(
         file,
@@ -1045,7 +1056,13 @@ fn pe_relocation_report<R: Read + Seek>(
             errors.push("base-relocation entry offset overflow".to_string());
             break;
         };
-        let Some(entries) = read_at(file, file_size, entries_offset, entry_count.saturating_mul(2))? else {
+        let Some(entries) = read_at(
+            file,
+            file_size,
+            entries_offset,
+            entry_count.saturating_mul(2),
+        )?
+        else {
             errors.push("base-relocation entries are truncated".to_string());
             break;
         };
@@ -1062,7 +1079,9 @@ fn pe_relocation_report<R: Read + Seek>(
                 preview.push(format!(
                     "{} at {}",
                     pe_relocation_type(kind),
-                    target.map(|value| hex(u64::from(value))).unwrap_or_else(|| "<overflow>".to_string())
+                    target
+                        .map(|value| hex(u64::from(value)))
+                        .unwrap_or_else(|| "<overflow>".to_string())
                 ));
             }
         }
@@ -1196,7 +1215,12 @@ fn pe_debug_report<R: Read + Seek>(
             hex(u64::from(timestamp))
         );
         if kind == 2 && data_size >= 24 {
-            if let Some(codeview) = read_at(file, file_size, u64::from(raw_offset), (data_size as usize).min(MAX_STRING_BYTES))? {
+            if let Some(codeview) = read_at(
+                file,
+                file_size,
+                u64::from(raw_offset),
+                (data_size as usize).min(MAX_STRING_BYTES),
+            )? {
                 if codeview.starts_with(b"RSDS") && codeview.len() >= 24 {
                     let age = u32_at(&codeview, 20, true).unwrap_or(0);
                     let path = fixed_name(&codeview[24..]);
@@ -1264,7 +1288,10 @@ fn pe_tls_report<R: Read + Seek>(
         hex(u64::from(characteristics))
     ));
     if callbacks_va != 0 {
-        let Some(callback_rva) = callbacks_va.checked_sub(image_base).and_then(|value| u32::try_from(value).ok()) else {
+        let Some(callback_rva) = callbacks_va
+            .checked_sub(image_base)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
             errors.push("TLS callback array VA cannot be converted to an image RVA".to_string());
             return Ok((lines, errors));
         };
@@ -1327,11 +1354,8 @@ fn pe_load_config_report<R: Read + Seek>(
     }
     let declared_size = u32_at(&config, 0, true).unwrap_or(0) as usize;
     lines.push(format!("declared structure size: {declared_size} bytes"));
-    let (cookie_offset, guard_flags_offset, pointer_width) = if is_64 {
-        (88, 144, 8)
-    } else {
-        (60, 88, 4)
-    };
+    let (cookie_offset, guard_flags_offset, pointer_width) =
+        if is_64 { (88, 144, 8) } else { (60, 88, 4) };
     if config.len() >= cookie_offset + pointer_width {
         let cookie = if is_64 {
             u64_at(&config, cookie_offset, true).unwrap_or(0)
@@ -1761,7 +1785,8 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             }
             let count = section.size / width as u64;
             relocation_count = relocation_count.saturating_add(count);
-            let table_bytes = usize::try_from(section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            let table_bytes =
+                usize::try_from(section.size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
             if let Some(relocations) = read_at(file, file_size, section.offset, table_bytes)? {
                 for index in 0..count.min(64) {
                     let at = index as usize * width;
@@ -1780,16 +1805,26 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                         )
                     };
                     let symbol_index = if is_64 { info >> 32 } else { info >> 8 };
-                    let relocation_type = if is_64 { info as u32 } else { (info & 0xFF) as u32 };
+                    let relocation_type = if is_64 {
+                        info as u32
+                    } else {
+                        (info & 0xFF) as u32
+                    };
                     let target_section = sections
                         .get(section.info as usize)
                         .map(|target| section_name(target.name_offset))
                         .unwrap_or_else(|| "<unknown target section>".to_string());
                     let addend = if with_addend {
                         if is_64 {
-                            format!(", addend {}", u64_at(&relocations, at + 16, little).unwrap_or(0) as i64)
+                            format!(
+                                ", addend {}",
+                                u64_at(&relocations, at + 16, little).unwrap_or(0) as i64
+                            )
                         } else {
-                            format!(", addend {}", u32_at(&relocations, at + 8, little).unwrap_or(0) as i32)
+                            format!(
+                                ", addend {}",
+                                u32_at(&relocations, at + 8, little).unwrap_or(0) as i32
+                            )
                         }
                     } else {
                         String::new()
@@ -1808,7 +1843,10 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                     }
                 }
             } else {
-                note_errors.push(format!("relocation table at {} is outside file bounds", hex(section.offset)));
+                note_errors.push(format!(
+                    "relocation table at {} is outside file bounds",
+                    hex(section.offset)
+                ));
             }
         } else if section.section_type == 6 && (section.link as usize) < sections.len() {
             let strings_section = &sections[section.link as usize];
@@ -1832,7 +1870,9 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                 section.offset,
                 usize::try_from(section.size.min(MAX_DETAILED_TABLE_BYTES as u64)).unwrap_or(0),
             )? {
-                for at in (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width) {
+                for at in
+                    (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width)
+                {
                     if at + entry_width > dynamic.len() {
                         break;
                     }
@@ -1862,16 +1902,22 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         }
     }
     if needed.is_empty() {
-        for (_, dynamic_offset, _, dynamic_size, _) in segments.iter().filter(|(kind, _, _, _, _)| *kind == 2).take(4) {
+        for (_, dynamic_offset, _, dynamic_size, _) in segments
+            .iter()
+            .filter(|(kind, _, _, _, _)| *kind == 2)
+            .take(4)
+        {
             let entry_width = if is_64 { 16_usize } else { 8_usize };
-            let table_size = usize::try_from((*dynamic_size).min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            let table_size =
+                usize::try_from((*dynamic_size).min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
             let Some(dynamic) = read_at(file, file_size, *dynamic_offset, table_size)? else {
                 continue;
             };
             let mut string_table_address = 0_u64;
             let mut string_table_size = 0_u64;
             let mut needed_offsets = Vec::new();
-            for at in (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width) {
+            for at in (0..dynamic.len().min(entry_width.saturating_mul(4096))).step_by(entry_width)
+            {
                 if at + entry_width > dynamic.len() {
                     break;
                 }
@@ -1904,7 +1950,8 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
             ) else {
                 continue;
             };
-            let string_length = usize::try_from(string_table_size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
+            let string_length =
+                usize::try_from(string_table_size.min(MAX_TABLE_BYTES as u64)).unwrap_or(0);
             let Some(strings) = read_at(file, file_size, string_offset, string_length)? else {
                 continue;
             };
@@ -1913,7 +1960,10 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
                     continue;
                 }
                 let tail = &strings[needed_offset as usize..];
-                let end = tail.iter().position(|byte| *byte == 0).unwrap_or(tail.len());
+                let end = tail
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .unwrap_or(tail.len());
                 needed.push(String::from_utf8_lossy(&tail[..end]).into_owned());
             }
         }
@@ -1937,7 +1987,12 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         if dynamic_imports.is_empty() {
             "none parsed".to_string()
         } else {
-            dynamic_imports.iter().take(128).cloned().collect::<Vec<_>>().join(", ")
+            dynamic_imports
+                .iter()
+                .take(128)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         },
     ));
     fields.push((
@@ -1945,7 +2000,12 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
         if dynamic_exports.is_empty() {
             "none parsed".to_string()
         } else {
-            dynamic_exports.iter().take(128).cloned().collect::<Vec<_>>().join(", ")
+            dynamic_exports
+                .iter()
+                .take(128)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         },
     ));
     fields.push((
@@ -2007,7 +2067,6 @@ fn inspect_elf<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struc
     })
 }
 
-
 fn elf_note_report<R: Read + Seek>(
     file: &mut R,
     file_size: u64,
@@ -2057,7 +2116,9 @@ fn elf_note_report<R: Read + Seek>(
             let major = u32_at(description, 4, little).unwrap_or(0);
             let minor = u32_at(description, 8, little).unwrap_or(0);
             let patch = u32_at(description, 12, little).unwrap_or(0);
-            lines.push(format!("GNU ABI tag: OS {os}, version {major}.{minor}.{patch}"));
+            lines.push(format!(
+                "GNU ABI tag: OS {os}, version {major}.{minor}.{patch}"
+            ));
         } else {
             lines.push(format!(
                 "note: owner {name:?}, type {}, description {} bytes",
@@ -2080,7 +2141,10 @@ fn elf_note_report<R: Read + Seek>(
         errors.push("ELF note traversal reached 256-entry limit".to_string());
     }
     if size > MAX_TABLE_BYTES as u64 {
-        errors.push(format!("ELF note region truncated to {} bytes by parser limit", MAX_TABLE_BYTES));
+        errors.push(format!(
+            "ELF note region truncated to {} bytes by parser limit",
+            MAX_TABLE_BYTES
+        ));
     }
     Ok((lines, errors))
 }
@@ -2113,14 +2177,50 @@ fn elf_virtual_to_file_offset(
     None
 }
 
-
 fn elf_relocation_type(machine: u16, value: u32) -> &'static str {
     match machine {
-        3 => match value { 1 => "R_386_32", 2 => "R_386_PC32", 6 => "R_386_GLOB_DAT", 7 => "R_386_JMP_SLOT", 8 => "R_386_RELATIVE", _ => "R_386_OTHER" },
-        62 => match value { 1 => "R_X86_64_64", 2 => "R_X86_64_PC32", 6 => "R_X86_64_GLOB_DAT", 7 => "R_X86_64_JUMP_SLOT", 8 => "R_X86_64_RELATIVE", 10 => "R_X86_64_32", 11 => "R_X86_64_32S", _ => "R_X86_64_OTHER" },
-        40 => match value { 2 => "R_ARM_ABS32", 3 => "R_ARM_REL32", 21 => "R_ARM_GLOB_DAT", 22 => "R_ARM_JUMP_SLOT", 23 => "R_ARM_RELATIVE", _ => "R_ARM_OTHER" },
-        183 => match value { 257 => "R_AARCH64_ABS64", 258 => "R_AARCH64_ABS32", 260 => "R_AARCH64_PREL64", 1025 => "R_AARCH64_GLOB_DAT", 1026 => "R_AARCH64_JUMP_SLOT", 1027 => "R_AARCH64_RELATIVE", _ => "R_AARCH64_OTHER" },
-        243 => match value { 1 => "R_RISCV_32", 2 => "R_RISCV_64", 3 => "R_RISCV_RELATIVE", 5 => "R_RISCV_JUMP_SLOT", _ => "R_RISCV_OTHER" },
+        3 => match value {
+            1 => "R_386_32",
+            2 => "R_386_PC32",
+            6 => "R_386_GLOB_DAT",
+            7 => "R_386_JMP_SLOT",
+            8 => "R_386_RELATIVE",
+            _ => "R_386_OTHER",
+        },
+        62 => match value {
+            1 => "R_X86_64_64",
+            2 => "R_X86_64_PC32",
+            6 => "R_X86_64_GLOB_DAT",
+            7 => "R_X86_64_JUMP_SLOT",
+            8 => "R_X86_64_RELATIVE",
+            10 => "R_X86_64_32",
+            11 => "R_X86_64_32S",
+            _ => "R_X86_64_OTHER",
+        },
+        40 => match value {
+            2 => "R_ARM_ABS32",
+            3 => "R_ARM_REL32",
+            21 => "R_ARM_GLOB_DAT",
+            22 => "R_ARM_JUMP_SLOT",
+            23 => "R_ARM_RELATIVE",
+            _ => "R_ARM_OTHER",
+        },
+        183 => match value {
+            257 => "R_AARCH64_ABS64",
+            258 => "R_AARCH64_ABS32",
+            260 => "R_AARCH64_PREL64",
+            1025 => "R_AARCH64_GLOB_DAT",
+            1026 => "R_AARCH64_JUMP_SLOT",
+            1027 => "R_AARCH64_RELATIVE",
+            _ => "R_AARCH64_OTHER",
+        },
+        243 => match value {
+            1 => "R_RISCV_32",
+            2 => "R_RISCV_64",
+            3 => "R_RISCV_RELATIVE",
+            5 => "R_RISCV_JUMP_SLOT",
+            _ => "R_RISCV_OTHER",
+        },
         _ => "architecture-specific relocation",
     }
 }
@@ -2185,7 +2285,6 @@ fn elf_section_type(value: u32) -> &'static str {
     }
 }
 
-
 fn read_uleb128(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
     let mut value = 0_u64;
     let mut shift = 0_u32;
@@ -2208,7 +2307,10 @@ fn read_uleb128(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
 fn read_blob_c_string(bytes: &[u8], cursor: &mut usize) -> Option<String> {
     let start = *cursor;
     let end_limit = start.checked_add(MAX_STRING_BYTES)?.min(bytes.len());
-    let relative_end = bytes.get(start..end_limit)?.iter().position(|byte| *byte == 0)?;
+    let relative_end = bytes
+        .get(start..end_limit)?
+        .iter()
+        .position(|byte| *byte == 0)?;
     let end = start.checked_add(relative_end)?;
     *cursor = end.checked_add(1)?;
     Some(String::from_utf8_lossy(&bytes[start..end]).into_owned())
@@ -2233,20 +2335,29 @@ fn macho_export_trie_report<R: Read + Seek>(
             return;
         }
         if node_offset >= bytes.len() || !active.insert(node_offset) {
-            errors.push(format!("export trie node {node_offset} is invalid or cyclic"));
+            errors.push(format!(
+                "export trie node {node_offset} is invalid or cyclic"
+            ));
             return;
         }
 
         let mut cursor = node_offset;
-        let terminal_size = read_uleb128(bytes, &mut cursor)
-            .and_then(|value| usize::try_from(value).ok());
+        let terminal_size =
+            read_uleb128(bytes, &mut cursor).and_then(|value| usize::try_from(value).ok());
         let Some(terminal_size) = terminal_size else {
-            errors.push(format!("export trie terminal size at {node_offset} is malformed"));
+            errors.push(format!(
+                "export trie terminal size at {node_offset} is malformed"
+            ));
             active.remove(&node_offset);
             return;
         };
-        let Some(terminal_end) = cursor.checked_add(terminal_size).filter(|end| *end <= bytes.len()) else {
-            errors.push(format!("export trie terminal at {node_offset} exceeds data bounds"));
+        let Some(terminal_end) = cursor
+            .checked_add(terminal_size)
+            .filter(|end| *end <= bytes.len())
+        else {
+            errors.push(format!(
+                "export trie terminal at {node_offset} exceeds data bounds"
+            ));
             active.remove(&node_offset);
             return;
         };
@@ -2260,7 +2371,9 @@ fn macho_export_trie_report<R: Read + Seek>(
             };
             let detail = if flags & 0x08 != 0 {
                 let Some(ordinal) = read_uleb128(bytes, &mut terminal_cursor) else {
-                    errors.push(format!("export trie re-export ordinal at {node_offset} is malformed"));
+                    errors.push(format!(
+                        "export trie re-export ordinal at {node_offset} is malformed"
+                    ));
                     active.remove(&node_offset);
                     return;
                 };
@@ -2276,7 +2389,9 @@ fn macho_export_trie_report<R: Read + Seek>(
                     match read_uleb128(bytes, &mut terminal_cursor) {
                         Some(value) => format!(" | resolver {}", hex(value)),
                         None => {
-                            errors.push(format!("export trie resolver at {node_offset} is malformed"));
+                            errors.push(format!(
+                                "export trie resolver at {node_offset} is malformed"
+                            ));
                             active.remove(&node_offset);
                             return;
                         }
@@ -2284,14 +2399,21 @@ fn macho_export_trie_report<R: Read + Seek>(
                 } else {
                     String::new()
                 };
-                format!("flags {} | address {}{}", hex(flags), hex(address), resolver)
+                format!(
+                    "flags {} | address {}{}",
+                    hex(flags),
+                    hex(address),
+                    resolver
+                )
             };
             exports.push(format!("{prefix}: {detail}"));
         }
 
         cursor = terminal_end;
         let Some(child_count) = bytes.get(cursor).copied() else {
-            errors.push(format!("export trie child count at {node_offset} is missing"));
+            errors.push(format!(
+                "export trie child count at {node_offset} is missing"
+            ));
             active.remove(&node_offset);
             return;
         };
@@ -2301,13 +2423,23 @@ fn macho_export_trie_report<R: Read + Seek>(
                 errors.push(format!("export trie edge at {node_offset} is malformed"));
                 break;
             };
-            let Some(child_offset) = read_uleb128(bytes, &mut cursor)
-                .and_then(|value| usize::try_from(value).ok())
+            let Some(child_offset) =
+                read_uleb128(bytes, &mut cursor).and_then(|value| usize::try_from(value).ok())
             else {
-                errors.push(format!("export trie child offset at {node_offset} is malformed"));
+                errors.push(format!(
+                    "export trie child offset at {node_offset} is malformed"
+                ));
                 break;
             };
-            visit(bytes, child_offset, &format!("{prefix}{edge}"), depth + 1, active, exports, errors);
+            visit(
+                bytes,
+                child_offset,
+                &format!("{prefix}{edge}"),
+                depth + 1,
+                active,
+                exports,
+                errors,
+            );
             if exports.len() >= 256 {
                 break;
             }
@@ -2343,7 +2475,8 @@ fn macho_code_signature_report<R: Read + Seek>(
         file_size,
         u64::from(offset),
         (size as usize).min(MAX_TABLE_BYTES),
-    )? else {
+    )?
+    else {
         errors.push("Mach-O code-signature blob exceeds file bounds".to_string());
         return Ok((lines, errors));
     };
@@ -2393,7 +2526,9 @@ fn macho_code_signature_report<R: Read + Seek>(
         0xFADE_0CC0 => {
             let blob_length = u32_at(&bytes, 4, false).unwrap_or(0) as usize;
             let count = (u32_at(&bytes, 8, false).unwrap_or(0) as usize).min(128);
-            lines.push(format!("embedded signature SuperBlob: {count} indexed blobs"));
+            lines.push(format!(
+                "embedded signature SuperBlob: {count} indexed blobs"
+            ));
             for index in 0..count {
                 let at = 12 + index * 8;
                 if at + 8 > bytes.len() || at + 8 > blob_length {
@@ -2402,7 +2537,10 @@ fn macho_code_signature_report<R: Read + Seek>(
                 }
                 let slot_type = u32_at(&bytes, at, false).unwrap_or(0);
                 let child_offset = u32_at(&bytes, at + 4, false).unwrap_or(0) as usize;
-                if child_offset.checked_add(8).is_none_or(|end| end > bytes.len()) {
+                if child_offset
+                    .checked_add(8)
+                    .is_none_or(|end| end > bytes.len())
+                {
                     errors.push("code-signature child blob offset is invalid".to_string());
                     continue;
                 }
@@ -2415,7 +2553,9 @@ fn macho_code_signature_report<R: Read + Seek>(
                     child_length
                 ));
                 if child_length <= bytes.len().saturating_sub(child_offset) {
-                    if let Some(directory) = parse_code_directory(&bytes[child_offset..child_offset + child_length]) {
+                    if let Some(directory) =
+                        parse_code_directory(&bytes[child_offset..child_offset + child_length])
+                    {
                         lines.push(directory);
                     }
                 } else {
@@ -2430,7 +2570,10 @@ fn macho_code_signature_report<R: Read + Seek>(
                 errors.push("CodeDirectory header is malformed".to_string());
             }
         }
-        _ => lines.push(format!("unrecognized code-signature blob magic {}", hex(u64::from(magic)))),
+        _ => lines.push(format!(
+            "unrecognized code-signature blob magic {}",
+            hex(u64::from(magic))
+        )),
     }
     if size as usize > MAX_TABLE_BYTES {
         errors.push("code-signature blob truncated to parser byte limit".to_string());
@@ -2665,7 +2808,9 @@ fn inspect_macho<R: Read + Seek>(
                 } else {
                     for section_index in 0..nsects {
                         if section_count >= MAX_TABLE_ENTRIES as u64 {
-                            command_errors.push("Mach-O total section count exceeds parser limit".to_string());
+                            command_errors.push(
+                                "Mach-O total section count exceeds parser limit".to_string(),
+                            );
                             break;
                         }
                         let at = sections_start + section_index * section_width;
@@ -2679,26 +2824,32 @@ fn inspect_macho<R: Read + Seek>(
                         }
                         let section_name = fixed_name(&cmd[at..at + 16]);
                         let section_segment = fixed_name(&cmd[at + 16..at + 32]);
-                        let (address, section_size, offset, relocation_offset, relocations, section_flags) =
-                            if command == 0x19 {
-                                (
-                                    u64_at(cmd, at + 32, little).unwrap_or(0),
-                                    u64_at(cmd, at + 40, little).unwrap_or(0),
-                                    u64::from(u32_at(cmd, at + 48, little).unwrap_or(0)),
-                                    u32_at(cmd, at + 56, little).unwrap_or(0),
-                                    u32_at(cmd, at + 60, little).unwrap_or(0),
-                                    u32_at(cmd, at + 64, little).unwrap_or(0),
-                                )
-                            } else {
-                                (
-                                    u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)),
-                                    u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)),
-                                    u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)),
-                                    u32_at(cmd, at + 48, little).unwrap_or(0),
-                                    u32_at(cmd, at + 52, little).unwrap_or(0),
-                                    u32_at(cmd, at + 56, little).unwrap_or(0),
-                                )
-                            };
+                        let (
+                            address,
+                            section_size,
+                            offset,
+                            relocation_offset,
+                            relocations,
+                            section_flags,
+                        ) = if command == 0x19 {
+                            (
+                                u64_at(cmd, at + 32, little).unwrap_or(0),
+                                u64_at(cmd, at + 40, little).unwrap_or(0),
+                                u64::from(u32_at(cmd, at + 48, little).unwrap_or(0)),
+                                u32_at(cmd, at + 56, little).unwrap_or(0),
+                                u32_at(cmd, at + 60, little).unwrap_or(0),
+                                u32_at(cmd, at + 64, little).unwrap_or(0),
+                            )
+                        } else {
+                            (
+                                u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)),
+                                u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)),
+                                u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)),
+                                u32_at(cmd, at + 48, little).unwrap_or(0),
+                                u32_at(cmd, at + 52, little).unwrap_or(0),
+                                u32_at(cmd, at + 56, little).unwrap_or(0),
+                            )
+                        };
                         segment_lines.push(format!("  {section_segment},{section_name}: VA {} | size {} | file {} | relocations {} at {} | flags {}", hex(address), section_size, hex(offset), relocations, hex(u64::from(relocation_offset)), hex(u64::from(section_flags))));
                         let section_type = section_flags & 0xFF;
                         if !matches!(section_type, 0x01 | 0x0C | 0x12)
@@ -2727,28 +2878,32 @@ fn inspect_macho<R: Read + Seek>(
                                     if relocation_at + 8 > relocation_bytes.len() {
                                         break;
                                     }
-                                    let raw_address = u32_at(&relocation_bytes, relocation_at, little).unwrap_or(0);
-                                    let info = u32_at(&relocation_bytes, relocation_at + 4, little).unwrap_or(0);
+                                    let raw_address =
+                                        u32_at(&relocation_bytes, relocation_at, little)
+                                            .unwrap_or(0);
+                                    let info = u32_at(&relocation_bytes, relocation_at + 4, little)
+                                        .unwrap_or(0);
                                     let scattered = raw_address & 0x8000_0000 != 0;
-                                    let (address_value, symbol, kind, pcrel, length, external) = if scattered {
-                                        (
-                                            raw_address & 0x00FF_FFFF,
-                                            0,
-                                            ((raw_address >> 24) & 0x0F) as u8,
-                                            raw_address & (1 << 30) != 0,
-                                            ((raw_address >> 28) & 0x03) as u8,
-                                            false,
-                                        )
-                                    } else {
-                                        (
-                                            raw_address,
-                                            info & 0x00FF_FFFF,
-                                            ((info >> 28) & 0x0F) as u8,
-                                            info & (1 << 24) != 0,
-                                            ((info >> 25) & 0x03) as u8,
-                                            info & (1 << 27) != 0,
-                                        )
-                                    };
+                                    let (address_value, symbol, kind, pcrel, length, external) =
+                                        if scattered {
+                                            (
+                                                raw_address & 0x00FF_FFFF,
+                                                0,
+                                                ((raw_address >> 24) & 0x0F) as u8,
+                                                raw_address & (1 << 30) != 0,
+                                                ((raw_address >> 28) & 0x03) as u8,
+                                                false,
+                                            )
+                                        } else {
+                                            (
+                                                raw_address,
+                                                info & 0x00FF_FFFF,
+                                                ((info >> 28) & 0x0F) as u8,
+                                                info & (1 << 24) != 0,
+                                                ((info >> 25) & 0x03) as u8,
+                                                info & (1 << 27) != 0,
+                                            )
+                                        };
                                     if relocation_lines.len() < 128 {
                                         relocation_lines.push(format!(
                                             "{section_segment},{section_name}: address {} | {} | symbol {}{} | pcrel {} | width {}",
@@ -2969,11 +3124,19 @@ fn inspect_macho<R: Read + Seek>(
         ));
         fields.push((
             "symbol imports",
-            if imports.is_empty() { "none parsed".to_string() } else { imports.join(", ") },
+            if imports.is_empty() {
+                "none parsed".to_string()
+            } else {
+                imports.join(", ")
+            },
         ));
         fields.push((
             "symbol exports",
-            if exports.is_empty() { "none parsed".to_string() } else { exports.join(", ") },
+            if exports.is_empty() {
+                "none parsed".to_string()
+            } else {
+                exports.join(", ")
+            },
         ));
     } else {
         fields.push(("symbol table", "LC_SYMTAB not present".to_string()));
@@ -3087,7 +3250,6 @@ fn inspect_macho_fat<R: Read + Seek>(
         fields,
     })
 }
-
 
 fn macho_platform(value: u32) -> &'static str {
     match value {
@@ -3418,9 +3580,10 @@ mod tests {
         assert!(report.fields.iter().any(|(name, value)| {
             *name == "resources" && value.contains("RCDATA/#1") && value.contains("4 bytes")
         }));
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "base relocations" && value.contains("HIGHLOW")
-        }));
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "base relocations" && value.contains("HIGHLOW") }));
         assert!(report.fields.iter().any(|(name, value)| {
             *name == "certificates" && value.contains("PKCS#7 signed data")
         }));
@@ -3545,12 +3708,14 @@ mod tests {
         bytes[0x80] = 0x80;
         let prefix = bytes[..64].to_vec();
         let (path, mut file) = temporary_file(&bytes);
-        let report = inspect(&mut file, &prefix, bytes.len() as u64).unwrap().unwrap();
-        assert!(report.fields.iter().any(|(name, value)| {
-            *name == "validation" && value.contains("export trie")
-        }));
+        let report = inspect(&mut file, &prefix, bytes.len() as u64)
+            .unwrap()
+            .unwrap();
+        assert!(report
+            .fields
+            .iter()
+            .any(|(name, value)| { *name == "validation" && value.contains("export trie") }));
         drop(file);
         fs::remove_file(path).unwrap();
     }
-
 }
