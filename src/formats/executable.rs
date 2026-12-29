@@ -827,12 +827,7 @@ struct PeResourceWalker<'a, R> {
 }
 
 impl<R: Read + Seek> PeResourceWalker<'_, R> {
-    fn visit(
-        &mut self,
-        relative: u32,
-        depth: usize,
-        path: &mut Vec<String>,
-    ) -> io::Result<()> {
+    fn visit(&mut self, relative: u32, depth: usize, path: &mut Vec<String>) -> io::Result<()> {
         if depth > 3 || self.output.len() >= 128 {
             return Ok(());
         }
@@ -844,11 +839,13 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
             return Ok(());
         }
         if u64::from(relative).saturating_add(16) > u64::from(self.resource_size) {
-            self.errors.push("resource directory header exceeds directory bounds".to_string());
+            self.errors
+                .push("resource directory header exceeds directory bounds".to_string());
             return Ok(());
         }
         let Some(directory_rva) = self.root_rva.checked_add(relative) else {
-            self.errors.push("resource directory RVA overflow".to_string());
+            self.errors
+                .push("resource directory RVA overflow".to_string());
             return Ok(());
         };
         let Some(header) = read_pe_rva(
@@ -857,8 +854,10 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
             self.address_map,
             directory_rva,
             16,
-        )? else {
-            self.errors.push("resource directory header cannot be mapped".to_string());
+        )?
+        else {
+            self.errors
+                .push("resource directory header cannot be mapped".to_string());
             return Ok(());
         };
         let named = usize::from(u16_at(&header, 12, true).unwrap_or(0));
@@ -868,9 +867,8 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
             .saturating_sub(self.total_entries)
             .min(count);
         if allowed < count {
-            self.errors.push(
-                "resource directory traversal reached the 4096-entry limit".to_string(),
-            );
+            self.errors
+                .push("resource directory traversal reached the 4096-entry limit".to_string());
         }
 
         for index in 0..allowed {
@@ -878,25 +876,24 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
                 .checked_add(16)
                 .and_then(|value| value.checked_add((index as u32).saturating_mul(8)))
             else {
-                self.errors.push("resource entry offset overflow".to_string());
+                self.errors
+                    .push("resource entry offset overflow".to_string());
                 break;
             };
             if u64::from(entry_relative).saturating_add(8) > u64::from(self.resource_size) {
-                self.errors.push("resource entry exceeds directory bounds".to_string());
+                self.errors
+                    .push("resource entry exceeds directory bounds".to_string());
                 break;
             }
             let Some(entry_rva) = self.root_rva.checked_add(entry_relative) else {
                 self.errors.push("resource entry RVA overflow".to_string());
                 break;
             };
-            let Some(entry) = read_pe_rva(
-                self.file,
-                self.file_size,
-                self.address_map,
-                entry_rva,
-                8,
-            )? else {
-                self.errors.push("resource entry cannot be mapped".to_string());
+            let Some(entry) =
+                read_pe_rva(self.file, self.file_size, self.address_map, entry_rva, 8)?
+            else {
+                self.errors
+                    .push("resource entry cannot be mapped".to_string());
                 break;
             };
             let name_value = u32_at(&entry, 0, true).unwrap_or(0);
@@ -916,8 +913,7 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
             let target_relative = target & 0x7fff_ffff;
             if target & 0x8000_0000 != 0 {
                 self.visit(target_relative, depth + 1, path)?;
-            } else if u64::from(target_relative).saturating_add(16)
-                > u64::from(self.resource_size)
+            } else if u64::from(target_relative).saturating_add(16) > u64::from(self.resource_size)
             {
                 self.errors.push(format!(
                     "resource data entry for {} exceeds directory bounds",
@@ -961,7 +957,8 @@ impl<R: Read + Seek> PeResourceWalker<'_, R> {
                         ));
                     }
                 } else {
-                    self.errors.push("resource data entry cannot be mapped".to_string());
+                    self.errors
+                        .push("resource data entry cannot be mapped".to_string());
                 }
             }
 
