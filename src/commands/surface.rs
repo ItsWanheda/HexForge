@@ -274,10 +274,19 @@ fn imported_symbols(value: &str) -> BTreeSet<String> {
             && normalized
                 .chars()
                 .any(|character| character.is_ascii_alphabetic())
-            && !normalized.chars().any(|character| character.is_ascii_digit())
+            && !normalized
+                .chars()
+                .any(|character| character.is_ascii_digit())
             && !matches!(
                 normalized.as_str(),
-                "dll" | "dylib" | "imports" | "import" | "ordinal" | "hint" | "library" | "libraries"
+                "dll"
+                    | "dylib"
+                    | "imports"
+                    | "import"
+                    | "ordinal"
+                    | "hint"
+                    | "library"
+                    | "libraries"
             )
         {
             symbols.insert(token.trim_matches('_').to_string());
@@ -338,9 +347,7 @@ fn parse_hex_marker(value: &str, marker: &str) -> Option<u64> {
     let token = tail
         .trim_start()
         .chars()
-        .take_while(|character| {
-            character.is_ascii_hexdigit() || matches!(*character, 'x' | 'X')
-        })
+        .take_while(|character| character.is_ascii_hexdigit() || matches!(*character, 'x' | 'X'))
         .collect::<String>();
     let digits = token
         .strip_prefix("0x")
