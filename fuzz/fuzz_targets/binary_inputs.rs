@@ -3,8 +3,11 @@
 use hexforge::binary::{parse_binary_pattern, parse_hex_pattern, search_bytes};
 use hexforge::formats::{elf, executable, macho, png, zip};
 use std::io::Cursor;
+use std::path::Path;
+use hexforge::disasm::cfg::analyze_image;
 use hexforge::disasm::engine::Decoder;
-use hexforge::disasm::model::{DisasmArchitecture, Endianness};
+use hexforge::disasm::image::{load_image_from_bytes, ImageOptions};
+use hexforge::disasm::model::{AnalysisLimits, DisasmArchitecture, Endianness};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -32,6 +35,8 @@ fuzz_target!(|data: &[u8]| {
     let prefix = &data[..data.len().min(64)];
     let _ = executable::inspect(&mut reader, prefix, data.len() as u64);
 
+    // Exercise the same PE/ELF/Mach-O image loader and CFG builder used by
+    // the CLI. The input is parsed from memory and is never executed or written.
     let architectures = [
         DisasmArchitecture::X86_16,
         DisasmArchitecture::X86_32,
@@ -59,6 +64,37 @@ fuzz_target!(|data: &[u8]| {
     } else {
         Endianness::Little
     };
+    let is_executable = data.starts_with(b"MZ")
+        || data.starts_with(b"\x7FELF")
+        || matches!(
+            data.get(..4),
+            Some([0xCE, 0xFA, 0xED, 0xFE])
+                | Some([0xFE, 0xED, 0xFA, 0xCE])
+                | Some([0xCF, 0xFA, 0xED, 0xFE])
+                | Some([0xFE, 0xED, 0xFA, 0xCF])
+                | Some([0xCA, 0xFE, 0xBA, 0xBE])
+                | Some([0xBE, 0xBA, 0xFE, 0xCA])
+                | Some([0xCA, 0xFE, 0xBA, 0xBF])
+                | Some([0xBF, 0xBA, 0xFE, 0xCA])
+        );
+    let mut image_options = ImageOptions::default();
+    if !is_executable {
+        image_options.architecture = Some(architecture);
+        image_options.endianness = Some(endian);
+        image_options.length = Some(data.len().min(64 * 1024) as u64);
+    }
+    if let Ok(image) = load_image_from_bytes(Path::new("<fuzz-input>"), data, &image_options) {
+        let _ = analyze_image(
+            image,
+            &[],
+            AnalysisLimits {
+                max_functions: 16,
+                max_blocks: 128,
+                max_instructions: 512,
+            },
+        );
+    }
+
     if let Ok(decoder) = Decoder::new(architecture, endian) {
         let mut offset = 0_usize;
         for _ in 0..64 {
