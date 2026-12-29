@@ -39,5 +39,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
-      - name: Run bounded fuzz session
-        run: cargo fuzz run binary_inputs -- -max_total_time=300 -timeout=5
+      - name: Run per-change fuzz smoke
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: cargo fuzz run binary_inputs -- -max_total_time=30 -timeout=5 -max_len=65536
+
+      - name: Run scheduled or manual fuzz session
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: cargo fuzz run binary_inputs -- -max_total_time=300 -timeout=5 -max_len=65536
