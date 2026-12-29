@@ -61,6 +61,26 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release
 
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build native ELF or Mach-O fixture
+        if: runner.os != 'Windows'
+        run: cc -g -O0 -fno-omit-frame-pointer tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-fixture"
+
+      - name: Build native PE fixture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location $env:RUNNER_TEMP
+          cl /nologo /Zi /Od /D_CRT_SECURE_NO_WARNINGS /Fe:hexforge-native-fixture.exe "$env:GITHUB_WORKSPACE\tests\fixtures\native\format_smoke.c"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Validate native executable fixture with HexForge
+        run: python tests/validate_native_fixture.py
+
   msrv:
     name: Minimum supported Rust version (1.87)
     runs-on: ubuntu-latest
