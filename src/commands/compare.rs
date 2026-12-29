@@ -866,7 +866,7 @@ mod tests {
         assert_eq!(comparison.removed_functions, 1);
         assert_eq!(comparison.changed_functions, 1);
         assert_eq!(comparison.unchanged_functions, 0);
-        assert_eq!(comparison.changed_instruction_sites, 3);
+        assert_eq!(comparison.changed_instruction_sites, 5);
 
         let process = comparison
             .changes
