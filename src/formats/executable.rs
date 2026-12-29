@@ -1984,8 +1984,8 @@ fn pe_overlay_report(
 
 fn pe_machine_expected_class(machine: u16) -> Option<bool> {
     match machine {
-        0x014C | 0x01C0 | 0x01C4 | 0x5032 => Some(false),
-        0x8664 | 0xAA64 | 0x0200 | 0x5064 => Some(true),
+        0x014C | 0x0166 | 0x01C0 | 0x01C2 | 0x01C4 | 0x01F0 | 0x01F1 | 0x5032 => Some(false),
+        0x0200 | 0x8664 | 0xAA64 | 0xA641 | 0xA64E | 0x5064 => Some(true),
         _ => None,
     }
 }
@@ -1993,10 +1993,17 @@ fn pe_machine_expected_class(machine: u16) -> Option<bool> {
 fn pe_machine(machine: u16) -> &'static str {
     match machine {
         0x014C => "x86",
-        0x8664 => "x86-64",
-        0x01C0 | 0x01C4 => "ARM",
-        0xAA64 => "ARM64",
+        0x0166 => "MIPS R4000",
+        0x01C0 => "ARM",
+        0x01C2 => "Thumb",
+        0x01C4 => "ARMNT (Thumb-2)",
+        0x01F0 => "PowerPC",
+        0x01F1 => "PowerPC with floating-point support",
         0x0200 => "IA-64",
+        0x8664 => "x86-64",
+        0xAA64 => "ARM64",
+        0xA641 => "ARM64EC",
+        0xA64E => "ARM64X",
         0x5032 => "RISC-V 32",
         0x5064 => "RISC-V 64",
         _ => "unknown",
@@ -4310,8 +4317,8 @@ fn macho_command(value: u32) -> &'static str {
 mod tests {
     use super::{
         inspect, pe_bound_import_report, pe_clr_report, pe_delay_import_report,
-        pe_exception_report, pe_rich_header_report, read_at, AddressMap, AddressMapping,
-        BoundedSliceReader, FileOffset,
+        pe_exception_report, pe_machine, pe_machine_expected_class, pe_rich_header_report,
+        read_at, AddressMap, AddressMapping, BoundedSliceReader, FileOffset,
     };
     use std::fs::{self, File};
     use std::io::Write;
@@ -4433,6 +4440,94 @@ mod tests {
         }));
         drop(file);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn names_supported_and_metadata_only_pe_machine_variants() {
+        let cases = [
+            (0x014C, "x86", Some(false)),
+            (0x0166, "MIPS R4000", Some(false)),
+            (0x01C0, "ARM", Some(false)),
+            (0x01C2, "Thumb", Some(false)),
+            (0x01C4, "ARMNT (Thumb-2)", Some(false)),
+            (0x01F0, "PowerPC", Some(false)),
+            (0x01F1, "PowerPC with floating-point support", Some(false)),
+            (0x0200, "IA-64", Some(true)),
+            (0x8664, "x86-64", Some(true)),
+            (0xAA64, "ARM64", Some(true)),
+            (0xA641, "ARM64EC", Some(true)),
+            (0xA64E, "ARM64X", Some(true)),
+            (0x5032, "RISC-V 32", Some(false)),
+            (0x5064, "RISC-V 64", Some(true)),
+        ];
+
+        for (machine, expected_name, expected_class) in cases {
+            assert_eq!(pe_machine(machine), expected_name, "machine {machine:#06X}");
+            assert_eq!(
+                pe_machine_expected_class(machine),
+                expected_class,
+                "machine {machine:#06X}"
+            );
+        }
+        assert_eq!(pe_machine(0xFFFF), "unknown");
+        assert_eq!(pe_machine_expected_class(0xFFFF), None);
+    }
+
+    #[test]
+    fn rejects_adversarial_pe_offsets_counts_and_truncated_tables() {
+        let inspect_bytes = |bytes: &[u8]| {
+            let prefix = bytes[..bytes.len().min(64)].to_vec();
+            let (path, mut file) = temporary_file(bytes);
+            let report = inspect(&mut file, &prefix, bytes.len() as u64)
+                .unwrap()
+                .unwrap();
+            drop(file);
+            fs::remove_file(path).unwrap();
+            report
+        };
+
+        let mut outside_offset = vec![0_u8; 64];
+        outside_offset[..2].copy_from_slice(b"MZ");
+        outside_offset[0x3C..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
+        let report = inspect_bytes(&outside_offset);
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("outside the file")
+        }));
+
+        let mut excessive_sections = vec![0_u8; 0x100];
+        excessive_sections[..2].copy_from_slice(b"MZ");
+        excessive_sections[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+        excessive_sections[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        excessive_sections[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
+        excessive_sections[0x46..0x48].copy_from_slice(&4097_u16.to_le_bytes());
+        let report = inspect_bytes(&excessive_sections);
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("parser limit")
+        }));
+
+        let mut truncated_optional = vec![0_u8; 0x80];
+        truncated_optional[..2].copy_from_slice(b"MZ");
+        truncated_optional[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+        truncated_optional[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        truncated_optional[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
+        truncated_optional[0x54..0x56].copy_from_slice(&224_u16.to_le_bytes());
+        let report = inspect_bytes(&truncated_optional);
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("optional header is truncated")
+        }));
+
+        let mut truncated_sections = vec![0_u8; 0x58 + 224 + 20];
+        truncated_sections[..2].copy_from_slice(b"MZ");
+        truncated_sections[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+        truncated_sections[0x40..0x44].copy_from_slice(b"PE\\0\\0");
+        truncated_sections[0x44..0x46].copy_from_slice(&0x014C_u16.to_le_bytes());
+        truncated_sections[0x46..0x48].copy_from_slice(&1_u16.to_le_bytes());
+        truncated_sections[0x54..0x56].copy_from_slice(&224_u16.to_le_bytes());
+        truncated_sections[0x58..0x5A].copy_from_slice(&0x10B_u16.to_le_bytes());
+        let report = inspect_bytes(&truncated_sections);
+        assert!(report.fields.iter().any(|(name, value)| {
+            *name == "validation" && value.contains("section table is truncated")
+        }));
     }
 
     #[test]

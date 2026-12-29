@@ -72,14 +72,15 @@ jobs:
         if: runner.os == 'Linux'
         run: cc -g -O0 -fno-omit-frame-pointer -fPIC -shared -DHEXFORGE_LIBRARY_ONLY -Wl,--build-id=sha1 tests/fixtures/native/format_smoke.c -o "$RUNNER_TEMP/hexforge-native-library.so"
 
-      - name: Install or locate Clang for cross-architecture ELF fixtures
+      - name: Install Clang and LLD for cross-architecture fixtures
         if: runner.os == 'Linux'
         run: |
-          if ! command -v clang >/dev/null 2>&1; then
+          if ! command -v clang >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y clang
+            sudo apt-get install -y clang lld
           fi
           clang --version
+          lld-link --version
 
       - name: Build independent ELF32 and big-endian architecture objects
         if: runner.os == 'Linux'
@@ -92,6 +93,14 @@ jobs:
           clang --target=powerpc64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-powerpc.o"
           clang --target=riscv64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-riscv.o"
           clang --target=aarch64-unknown-linux-gnu -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-elf64-aarch64.o"
+
+      - name: Build independent ARM and ARM64 PE compiler fixtures
+        if: runner.os == 'Linux'
+        run: |
+          clang --target=armv7-pc-windows-msvc -mthumb -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-pe-arm.obj"
+          lld-link /nologo /machine:arm /entry:hexforge_arch_transform /subsystem:console /nodefaultlib /out:"$RUNNER_TEMP/hexforge-pe-arm.exe" "$RUNNER_TEMP/hexforge-pe-arm.obj"
+          clang --target=aarch64-pc-windows-msvc -O0 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -c tests/fixtures/native/architecture_smoke.c -o "$RUNNER_TEMP/hexforge-pe-arm64.obj"
+          lld-link /nologo /machine:arm64 /entry:hexforge_arch_transform /subsystem:console /nodefaultlib /out:"$RUNNER_TEMP/hexforge-pe-arm64.exe" "$RUNNER_TEMP/hexforge-pe-arm64.obj"
 
       - name: Install QEMU and Linux sandbox tools
         if: runner.os == 'Linux'

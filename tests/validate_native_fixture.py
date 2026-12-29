@@ -125,6 +125,37 @@ def validate_macho_content(hexforge: Path, fixture: Path, is_library: bool) -> N
     )
 
 
+def validate_pe_compiler_architecture(
+    hexforge: Path,
+    fixture: Path,
+    expected_machine: str,
+    expected_architecture: str,
+) -> None:
+    report = validate_structure(hexforge, fixture, "PE")
+    pe_reports = [
+        item for item in report.get("structures", []) if item.get("format") == "PE"
+    ]
+    if len(pe_reports) != 1:
+        raise RuntimeError(
+            f"{fixture.name}: expected exactly one PE structure report, got {len(pe_reports)}"
+        )
+    fields = pe_reports[0].get("fields", {})
+    require_field_contains(fields, "machine", f"({expected_machine})", fixture)
+    require_field_contains(fields, "sections", ".text", fixture)
+
+    analysis = validate_disassembly(hexforge, fixture, "PE")
+    if analysis.get("architecture") != expected_architecture:
+        raise RuntimeError(
+            f"{fixture.name}: expected {expected_architecture} disassembly, "
+            f"received {analysis.get('architecture')!r}"
+        )
+    validate_self_comparison(hexforge, fixture)
+    print(
+        f"Validated compiler PE image: {fixture.name} | "
+        f"{expected_machine} | {expected_architecture}"
+    )
+
+
 def validate_elf_compiler_object(
     hexforge: Path,
     fixture: Path,
@@ -422,6 +453,18 @@ def main() -> int:
                 )
 
         if sys.platform == "linux":
+            pe_architecture_fixtures = (
+                ("hexforge-pe-arm.exe", "ARMNT (Thumb-2)", "Thumb"),
+                ("hexforge-pe-arm64.exe", "ARM64", "AArch64"),
+            )
+            for filename, machine, architecture in pe_architecture_fixtures:
+                fixture = temporary_root / filename
+                if not fixture.is_file():
+                    raise RuntimeError(f"cross-architecture PE fixture not found: {fixture}")
+                validate_pe_compiler_architecture(
+                    hexforge, fixture, machine, architecture
+                )
+
             elf_fixtures = (
                 ("hexforge-elf32-i386.o", "x86", "little-endian", "32-bit (ELF32)", "x86-32", "x86-32"),
                 ("hexforge-elf32-mipsel.o", "MIPS", "little-endian", "32-bit (ELF32)", "mips32", "MIPS32"),

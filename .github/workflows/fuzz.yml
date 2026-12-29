@@ -41,7 +41,7 @@ jobs:
         run: cargo install cargo-fuzz --locked
       - name: Run per-change fuzz smoke
         if: github.event_name == 'push' || github.event_name == 'pull_request'
-        run: cargo fuzz run binary_inputs -- -max_total_time=30 -timeout=5 -max_len=65536
+        run: cargo fuzz run binary_inputs -- -max_total_time=60 -timeout=5 -max_len=65536
 
       - name: Run scheduled or manual fuzz session
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

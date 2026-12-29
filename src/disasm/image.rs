@@ -1595,10 +1595,44 @@ mod tests {
         );
         assert_eq!(pe_architecture(0x8664, false), None);
         assert_eq!(
+            pe_architecture(0x01C0, false),
+            Some(DisasmArchitecture::Arm)
+        );
+        assert_eq!(
             pe_architecture(0x01C2, false),
             Some(DisasmArchitecture::Thumb)
         );
+        assert_eq!(
+            pe_architecture(0x01C4, false),
+            Some(DisasmArchitecture::Thumb)
+        );
+        assert_eq!(
+            pe_architecture(0xAA64, true),
+            Some(DisasmArchitecture::Aarch64)
+        );
         assert_eq!(pe_architecture(0xAA64, false), None);
+        assert_eq!(
+            pe_architecture(0x0166, false),
+            Some(DisasmArchitecture::Mips32)
+        );
+        assert_eq!(
+            pe_architecture(0x01F0, false),
+            Some(DisasmArchitecture::PowerPc32)
+        );
+        assert_eq!(
+            pe_architecture(0x01F1, false),
+            Some(DisasmArchitecture::PowerPc32)
+        );
+        assert_eq!(
+            pe_architecture(0x5032, false),
+            Some(DisasmArchitecture::RiscV32)
+        );
+        assert_eq!(
+            pe_architecture(0x5064, true),
+            Some(DisasmArchitecture::RiscV64)
+        );
+        assert_eq!(pe_architecture(0xA641, true), None);
+        assert_eq!(pe_architecture(0xA64E, true), None);
         assert_eq!(pe_architecture(0x01F2, true), None);
 
         assert_eq!(elf_architecture(3, false), Some(DisasmArchitecture::X86_32));
