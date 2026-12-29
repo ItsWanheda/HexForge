@@ -98,6 +98,7 @@ pub fn analyze_image(
             &image.regions,
             &image.symbols,
             &known_function_starts,
+            image.architecture,
             &seed,
             remaining_instructions,
         );
@@ -190,6 +191,7 @@ fn build_function(
     regions: &[CodeRegion],
     symbols: &[FunctionSymbol],
     known_function_starts: &HashSet<u64>,
+    image_architecture: DisasmArchitecture,
     seed: &FunctionSeed,
     instruction_budget: usize,
 ) -> FunctionBuild {
@@ -306,7 +308,7 @@ fn build_function(
                                 .and_then(|symbol| symbol.architecture)
                                 .or_else(|| {
                                     matches!(
-                                        seed.architecture.unwrap_or(image_architecture_fallback()),
+                                        seed.architecture.unwrap_or(image_architecture),
                                         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
                                     )
                                     .then_some(target & 1 != 0)
