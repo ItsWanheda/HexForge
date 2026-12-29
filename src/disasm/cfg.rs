@@ -1704,12 +1704,8 @@ mod tests {
         let previous = BTreeMap::from([(0xA000, adrp), (0xA004, add)]);
         let load = instruction(0xA008, FlowKind::Normal, None);
         assert_eq!(
-            straight_line_register_constants_before(
-                &load,
-                &previous,
-                DisasmArchitecture::Aarch64
-            )
-            .get("x0"),
+            straight_line_register_constants_before(&load, &previous, DisasmArchitecture::Aarch64)
+                .get("x0"),
             Some(&0x1234_5678)
         );
     }
