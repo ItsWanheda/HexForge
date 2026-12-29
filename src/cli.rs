@@ -97,25 +97,50 @@ pub enum Commands {
         fail_on_diff: bool,
     },
 
-    /// Apply a bounded byte or bit edit to a copy of a binary file.
+    /// Apply a bounded byte, bit, integer, text, or fill edit to a copy of a binary file.
     #[command(aliases = ["patch", "spoof"])]
     Edit {
         /// Input file to edit.
         file: PathBuf,
-        /// Byte offset for --bytes mode (decimal or 0x-prefixed hexadecimal).
+        /// Byte offset for byte, integer, text, or fill edits (decimal or 0x-prefixed hexadecimal).
         #[arg(long, value_parser = parse_number, conflicts_with = "bit_offset")]
         offset: Option<u64>,
         /// Hexadecimal bytes to write, e.g. "90 90 C3" or "9090C3".
-        #[arg(long, conflicts_with = "bits", required_unless_present = "bits")]
+        #[arg(
+            long,
+            conflicts_with_all = ["bits", "integer", "text", "fill_byte"],
+            required_unless_present_any = ["bits", "integer", "text", "fill_byte"]
+        )]
         bytes: Option<String>,
         /// MSB-first bit sequence to write, e.g. "10110010".
-        #[arg(long, conflicts_with = "bytes", required_unless_present = "bytes")]
+        #[arg(long, conflicts_with_all = ["bytes", "integer", "text", "fill_byte"])]
         bits: Option<String>,
+        /// Integer value to encode using --type and --endian (decimal or 0x-prefixed hexadecimal).
+        #[arg(long, conflicts_with_all = ["bytes", "bits", "text", "fill_byte"])]
+        integer: Option<String>,
+        /// Integer width and signedness for --integer.
+        #[arg(long = "type", value_enum, default_value = "u32", requires = "integer")]
+        integer_type: IntegerType,
+        /// Byte order for --integer.
+        #[arg(long, value_enum, default_value = "little", requires = "integer")]
+        endian: Endian,
+        /// UTF-8 or UTF-16 text to encode without an automatic terminator.
+        #[arg(long, conflicts_with_all = ["bytes", "bits", "integer", "fill_byte"])]
+        text: Option<String>,
+        /// Encoding used by --text.
+        #[arg(long, value_enum, default_value = "utf8", requires = "text")]
+        text_encoding: EditTextEncoding,
+        /// Repeat this byte value for --fill-count bytes.
+        #[arg(long, value_parser = parse_number, conflicts_with_all = ["bytes", "bits", "integer", "text"])]
+        fill_byte: Option<u64>,
+        /// Number of bytes to fill.
+        #[arg(long, value_parser = parse_number, requires = "fill_byte")]
+        fill_count: Option<u64>,
         /// Starting bit offset for --bits mode (bit zero is the high bit of byte zero).
         #[arg(long, value_parser = parse_number, requires = "bits")]
         bit_offset: Option<u64>,
-        /// Require the existing bytes to match this hex sequence before editing.
-        #[arg(long, requires = "bytes", conflicts_with = "bits")]
+        /// Require the existing affected bytes to match this hex sequence before editing.
+        #[arg(long)]
         expect: Option<String>,
         /// New destination path. Existing files are never overwritten.
         #[arg(short, long, required_unless_present = "dry_run")]
@@ -335,9 +360,11 @@ pub enum OutputFormat {
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum IntegerType {
+    U8,
     U16,
     U32,
     U64,
+    I8,
     I16,
     I32,
     I64,
@@ -346,17 +373,24 @@ pub enum IntegerType {
 impl IntegerType {
     pub fn byte_width(self) -> usize {
         match self {
+            Self::U8 | Self::I8 => 1,
             Self::U16 | Self::I16 => 2,
             Self::U32 | Self::I32 => 4,
             Self::U64 | Self::I64 => 8,
         }
     }
 
+    pub fn is_signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
+            Self::U8 => "u8",
             Self::U16 => "u16",
             Self::U32 => "u32",
             Self::U64 => "u64",
+            Self::I8 => "i8",
             Self::I16 => "i16",
             Self::I32 => "i32",
             Self::I64 => "i64",
@@ -377,6 +411,15 @@ impl Endian {
             Self::Big => "big",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum EditTextEncoding {
+    Utf8,
+    #[value(name = "utf16le")]
+    Utf16Le,
+    #[value(name = "utf16be")]
+    Utf16Be,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
