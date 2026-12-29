@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn verifies_stored_entry_crc_and_detects_embedded_executable() {
         let payload = b"MZfixture";
-        let zip = stored_zip("bin/sample.exe", payload);
+        let zip = stored_zip("../sample.exe", payload);
         let mut state = ScanState::default();
         scan_zip(&zip, "", 0, &mut state).unwrap();
         assert_eq!(state.entries.len(), 1);
@@ -482,7 +482,7 @@ mod tests {
         let outer = stored_zip("inner.zip", &inner);
         let mut state = ScanState::default();
         scan_zip(&outer, "", 0, &mut state).unwrap();
-        assert_eq!(state.archive_count, 0);
+        assert_eq!(state.archive_count, 1);
         assert_eq!(state.entries.len(), 2);
         assert!(state.entries.iter().any(|entry| entry.depth == 1));
         assert!(state.entries.iter().any(|entry| entry.detected_format == Some("ELF")));
