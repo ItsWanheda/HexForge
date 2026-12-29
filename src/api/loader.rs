@@ -46,7 +46,6 @@ impl ImageLoader for ExecutableImageLoader {
         bytes: &[u8],
         options: &ImageLoadOptions,
     ) -> Result<ExecutableImage, WorkbenchError> {
-        image::load_image_from_bytes(source_name, bytes, options)
-            .map_err(WorkbenchError::ImageLoad)
+        image::load_image_from_bytes(source_name, bytes, options).map_err(WorkbenchError::ImageLoad)
     }
 }

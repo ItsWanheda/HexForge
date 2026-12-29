@@ -119,7 +119,11 @@ impl AnalysisPipeline {
     where
         P: AnalysisPass + 'static,
     {
-        if self.passes.iter().any(|existing| existing.id() == pass.id()) {
+        if self
+            .passes
+            .iter()
+            .any(|existing| existing.id() == pass.id())
+        {
             return Err(WorkbenchError::DuplicatePass(pass.id().to_string()));
         }
         self.passes.push(Box::new(pass));
@@ -139,13 +143,11 @@ impl AnalysisPipeline {
             .image
             .warnings
             .iter()
-            .map(|warning| {
-                Diagnostic {
-                    code: "IMAGE_LOADER_NOTE",
-                    severity: DiagnosticSeverity::Warning,
-                    file_offset: None,
-                    message: warning.clone(),
-                }
+            .map(|warning| Diagnostic {
+                code: "IMAGE_LOADER_NOTE",
+                severity: DiagnosticSeverity::Warning,
+                file_offset: None,
+                message: warning.clone(),
             })
             .collect();
 
@@ -225,20 +227,12 @@ pub struct Workbench {
 }
 
 impl Workbench {
-    pub fn new<L, A>(
-        loader: L,
-        architecture_provider: A,
-        pipeline: AnalysisPipeline,
-    ) -> Self
+    pub fn new<L, A>(loader: L, architecture_provider: A, pipeline: AnalysisPipeline) -> Self
     where
         L: ImageLoader + 'static,
         A: ArchitectureProvider + 'static,
     {
-        Self::from_components(
-            Box::new(loader),
-            Box::new(architecture_provider),
-            pipeline,
-        )
+        Self::from_components(Box::new(loader), Box::new(architecture_provider), pipeline)
     }
 
     pub fn from_components(
@@ -298,11 +292,7 @@ impl Workbench {
         request: &AnalysisRequest,
     ) -> Result<AnalysisResult, WorkbenchError> {
         request.validate()?;
-        let image = self.load_bytes(
-            Path::new(source_name),
-            bytes,
-            &request.image_options,
-        )?;
+        let image = self.load_bytes(Path::new(source_name), bytes, &request.image_options)?;
         self.analyze_loaded_image(source_name.to_string(), image, request)
     }
 
@@ -365,7 +355,10 @@ impl WorkbenchReport for AnalysisResult {
             })
             .collect::<Vec<_>>();
         JsonValue::object([
-            ("schema_version", JsonValue::U64(u64::from(self.schema_version()))),
+            (
+                "schema_version",
+                JsonValue::U64(u64::from(self.schema_version())),
+            ),
             ("source", JsonValue::string(self.source_name.clone())),
             ("format", JsonValue::string(self.image.format.clone())),
             ("architecture", JsonValue::string(self.architecture.label())),
@@ -382,12 +375,7 @@ impl WorkbenchReport for AnalysisResult {
             ),
             (
                 "completed_passes",
-                JsonValue::array(
-                    self.completed_passes
-                        .iter()
-                        .cloned()
-                        .map(JsonValue::string),
-                ),
+                JsonValue::array(self.completed_passes.iter().cloned().map(JsonValue::string)),
             ),
             ("diagnostics", JsonValue::array(diagnostics)),
             (
@@ -455,7 +443,10 @@ mod tests {
         assert_eq!(result.image.format, "raw");
         assert_eq!(result.architecture.architecture, DisasmArchitecture::X86_64);
         assert_eq!(result.architecture.pointer_width, 64);
-        assert_eq!(result.completed_passes, vec!["capstone-control-flow".to_string()]);
+        assert_eq!(
+            result.completed_passes,
+            vec!["capstone-control-flow".to_string()]
+        );
         let report = result.disassembly.as_ref().unwrap();
         assert_eq!(report.functions.len(), 1);
         assert_eq!(report.instruction_count(), 1);
@@ -527,7 +518,9 @@ mod tests {
         let error = Workbench::default()
             .analyze_bytes("invalid-budget.bin", &[0xC3], &request)
             .unwrap_err();
-        assert!(error.to_string().contains("limits must all be greater than zero"));
+        assert!(error
+            .to_string()
+            .contains("limits must all be greater than zero"));
     }
 
     #[test]

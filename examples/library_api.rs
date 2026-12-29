@@ -1,5 +1,5 @@
-use hexforge::api::{AnalysisRequest, Workbench, WorkbenchReport};
 use hexforge::api::model::DisasmArchitecture;
+use hexforge::api::{AnalysisRequest, Workbench, WorkbenchReport};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A one-instruction x86-64 RET sample at a caller-selected address.

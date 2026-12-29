@@ -33,12 +33,7 @@ impl WorkbenchReport for StructureReport {
         let fields = self
             .fields
             .iter()
-            .map(|(name, value)| {
-                (
-                    *name,
-                    JsonValue::string(value.clone()),
-                )
-            })
+            .map(|(name, value)| (*name, JsonValue::string(value.clone())))
             .collect::<Vec<_>>();
         let diagnostics = self
             .diagnostics()
@@ -66,9 +61,20 @@ impl WorkbenchReport for StructureReport {
             })
             .collect::<Vec<_>>();
         JsonValue::object([
-            ("schema_version", JsonValue::U64(u64::from(self.schema_version()))),
+            (
+                "schema_version",
+                JsonValue::U64(u64::from(self.schema_version())),
+            ),
             ("format", JsonValue::string(self.format)),
-            ("fields", JsonValue::Object(fields.into_iter().map(|(key, value)| (key.to_string(), value)).collect())),
+            (
+                "fields",
+                JsonValue::Object(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key.to_string(), value))
+                        .collect(),
+                ),
+            ),
             ("diagnostics", JsonValue::array(diagnostics)),
         ])
         .to_json()

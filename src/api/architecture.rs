@@ -40,10 +40,7 @@ impl ArchitectureProfile {
 /// Future providers can supplement container metadata with user configuration or
 /// additional object-format metadata without changing analysis passes.
 pub trait ArchitectureProvider: Send + Sync {
-    fn resolve(
-        &self,
-        image: &ExecutableImage,
-    ) -> Result<ArchitectureProfile, WorkbenchError>;
+    fn resolve(&self, image: &ExecutableImage) -> Result<ArchitectureProfile, WorkbenchError>;
 }
 
 /// Uses the architecture, byte order, and entry-point mode supplied by the loader.
@@ -51,10 +48,7 @@ pub trait ArchitectureProvider: Send + Sync {
 pub struct ImageMetadataArchitectureProvider;
 
 impl ArchitectureProvider for ImageMetadataArchitectureProvider {
-    fn resolve(
-        &self,
-        image: &ExecutableImage,
-    ) -> Result<ArchitectureProfile, WorkbenchError> {
+    fn resolve(&self, image: &ExecutableImage) -> Result<ArchitectureProfile, WorkbenchError> {
         Ok(ArchitectureProfile::new(
             image.architecture,
             image.entrypoint_architecture,

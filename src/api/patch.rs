@@ -384,8 +384,8 @@ where
 {
     let mut buffer = [0_u8; COPY_BUFFER_SIZE];
     while remaining > 0 {
-        let requested = usize::try_from(remaining.min(COPY_BUFFER_SIZE as u64))
-            .unwrap_or(COPY_BUFFER_SIZE);
+        let requested =
+            usize::try_from(remaining.min(COPY_BUFFER_SIZE as u64)).unwrap_or(COPY_BUFFER_SIZE);
         let count = read_retry(reader, &mut buffer[..requested])?;
         if count == 0 {
             return Err(PatchError::Io(io::Error::new(
@@ -439,14 +439,29 @@ impl Drop for OutputCleanup {
 impl WorkbenchReport for PatchReport {
     fn to_json(&self) -> String {
         JsonValue::object([
-            ("schema_version", JsonValue::U64(u64::from(self.schema_version()))),
-            ("operation_count", JsonValue::U64(self.operation_count as u64)),
+            (
+                "schema_version",
+                JsonValue::U64(u64::from(self.schema_version())),
+            ),
+            (
+                "operation_count",
+                JsonValue::U64(self.operation_count as u64),
+            ),
             ("changed_bytes", JsonValue::U64(self.changed_bytes)),
-            ("input", JsonValue::string(self.input_path.display().to_string())),
-            ("output", JsonValue::string(self.output_path.display().to_string())),
+            (
+                "input",
+                JsonValue::string(self.input_path.display().to_string()),
+            ),
+            (
+                "output",
+                JsonValue::string(self.output_path.display().to_string()),
+            ),
             ("input_size_bytes", JsonValue::U64(self.input_size_bytes)),
             ("output_size_bytes", JsonValue::U64(self.output_size_bytes)),
-            ("sha256_before", JsonValue::string(self.sha256_before.clone())),
+            (
+                "sha256_before",
+                JsonValue::string(self.sha256_before.clone()),
+            ),
             ("sha256_after", JsonValue::string(self.sha256_after.clone())),
             ("verified", JsonValue::Bool(true)),
         ])
@@ -509,14 +524,10 @@ mod tests {
 
         let mut patches = PatchSet::new();
         patches
-            .push(
-                PatchOperation::replace_guarded(2, b"cd".to_vec(), b"XY".to_vec()).unwrap(),
-            )
+            .push(PatchOperation::replace_guarded(2, b"cd".to_vec(), b"XY".to_vec()).unwrap())
             .unwrap();
         patches
-            .push(
-                PatchOperation::replace_guarded(8, b"ij".to_vec(), b"ZZ".to_vec()).unwrap(),
-            )
+            .push(PatchOperation::replace_guarded(8, b"ij".to_vec(), b"ZZ".to_vec()).unwrap())
             .unwrap();
 
         let report = apply_patch_copy(&input, &output, &patches).unwrap();
@@ -539,9 +550,7 @@ mod tests {
 
         let mut patches = PatchSet::new();
         patches
-            .push(
-                PatchOperation::replace_guarded(0, b"wrong".to_vec(), b"right".to_vec()).unwrap(),
-            )
+            .push(PatchOperation::replace_guarded(0, b"wrong".to_vec(), b"right".to_vec()).unwrap())
             .unwrap();
 
         let error = apply_patch_copy(&input, &output, &patches).unwrap_err();

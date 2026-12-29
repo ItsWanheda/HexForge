@@ -20,7 +20,9 @@ impl fmt::Display for WorkbenchError {
                 write!(formatter, "architecture resolution failed: {message}")
             }
             Self::Analysis(message) => write!(formatter, "analysis failed: {message}"),
-            Self::DuplicatePass(pass) => write!(formatter, "analysis pass '{pass}' is already registered"),
+            Self::DuplicatePass(pass) => {
+                write!(formatter, "analysis pass '{pass}' is already registered")
+            }
             Self::PassFailed { pass, message } => {
                 write!(formatter, "analysis pass '{pass}' failed: {message}")
             }

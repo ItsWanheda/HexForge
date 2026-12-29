@@ -38,9 +38,7 @@ pub use architecture::{
 pub use disassembly::{CapstoneDisassembler, Disassembler};
 pub use error::WorkbenchError;
 pub use loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
-pub use patch::{
-    apply_patch_copy, PatchError, PatchOperation, PatchReport, PatchSet,
-};
+pub use patch::{apply_patch_copy, PatchError, PatchOperation, PatchReport, PatchSet};
 pub use report::WorkbenchReport;
 
 /// Parse supported executable structures using the same implementation as the CLI.
