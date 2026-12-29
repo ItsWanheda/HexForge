@@ -1,8 +1,10 @@
 use crate::output::JsonValue;
 use crc32fast::hash as crc32;
+use flate2::read::DeflateDecoder;
+use std::borrow::Cow;
 use std::error::Error;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
 const EOCD_SIGNATURE: &[u8; 4] = b"PK\x05\x06";
@@ -159,7 +161,8 @@ fn scan_zip(
         ));
         return Ok(());
     }
-    let (central_offset, central_size, entry_count) = locate_central_directory(bytes)?;
+    let (central_offset, central_size, entry_count, eocd_offset) =
+        locate_central_directory(bytes)?;
     if entry_count > MAX_ENTRIES.saturating_sub(state.entries.len()) {
         state.diagnostics.push(format!(
             "entry limit {MAX_ENTRIES} reached at {prefix}; remaining entries skipped"
@@ -169,8 +172,10 @@ fn scan_zip(
     let central_end = central_offset
         .checked_add(central_size)
         .ok_or_else(|| invalid("ZIP central-directory range overflows"))?;
-    if central_end > bytes.len() {
-        return Err(invalid("ZIP central directory exceeds file bounds"));
+    if central_end > bytes.len() || central_end > eocd_offset {
+        return Err(invalid(
+            "ZIP central directory exceeds file bounds or overlaps the end record",
+        ));
     }
 
     let mut cursor = central_offset;
@@ -245,32 +250,37 @@ fn scan_zip(
             break;
         }
         if !is_directory && uncompressed_size <= MAX_ENTRY_BYTES {
-            if let Some(payload) = stored_entry_payload(
+            if let Some(payload) = archive_entry_payload(
                 bytes,
                 local_offset,
+                central_offset,
+                name_bytes,
                 flags,
                 method,
                 compressed_size,
                 uncompressed_size,
             )? {
-                entry.crc_status = if crc32(payload) == expected_crc {
-                    "verified"
+                if crc32(payload.as_ref()) == expected_crc {
+                    entry.crc_status = "verified";
+                    entry.detected_format = detect_format(payload.as_ref());
+                    if payload.starts_with(b"PK\x03\x04") && depth < MAX_DEPTH {
+                        entry.nested_archive = true;
+                        scan_zip(payload.as_ref(), &full_path, depth + 1, state)?;
+                        state.archive_count += 1;
+                    }
                 } else {
-                    "mismatch"
-                };
-                entry.detected_format = detect_format(payload);
-                if payload.starts_with(b"PK\x03\x04") && depth < MAX_DEPTH {
-                    entry.nested_archive = true;
-                    scan_zip(payload, &full_path, depth + 1, state)?;
-                    state.archive_count += 1;
+                    entry.crc_status = "mismatch";
+                    state.diagnostics.push(format!(
+                        "CRC32 mismatch; embedded content not followed: {full_path}"
+                    ));
                 }
-            } else if flags & 1 != 0 {
+            } else if flags & 0x41 != 0 {
                 state
                     .diagnostics
                     .push(format!("encrypted ZIP member not inspected: {full_path}"));
-            } else if method != 0 {
+            } else if method != 0 && method != 8 {
                 state.diagnostics.push(format!(
-                    "compression method {} is not decompressed; metadata only: {full_path}",
+                    "compression method {} is not supported; metadata only: {full_path}",
                     method_name(method)
                 ));
             }
@@ -293,7 +303,9 @@ fn scan_zip(
     Ok(())
 }
 
-fn locate_central_directory(bytes: &[u8]) -> Result<(usize, usize, usize), Box<dyn Error>> {
+fn locate_central_directory(
+    bytes: &[u8],
+) -> Result<(usize, usize, usize, usize), Box<dyn Error>> {
     if bytes.len() < 22 {
         return Err(invalid("truncated ZIP end-of-central-directory record"));
     }
@@ -323,22 +335,36 @@ fn locate_central_directory(bytes: &[u8]) -> Result<(usize, usize, usize), Box<d
             "ZIP64 archives are not supported by this bounded reader",
         ));
     }
+    let central_offset = central_offset as usize;
+    let central_size = central_size as usize;
+    let central_end = central_offset
+        .checked_add(central_size)
+        .ok_or_else(|| invalid("ZIP central-directory range overflows"))?;
+    if central_end > eocd {
+        return Err(invalid("ZIP central directory overlaps its end record"));
+    }
     Ok((
-        central_offset as usize,
-        central_size as usize,
+        central_offset,
+        central_size,
         entries_total as usize,
+        eocd,
     ))
 }
 
-fn stored_entry_payload<'a>(
+fn archive_entry_payload<'a>(
     bytes: &'a [u8],
     local_offset: u64,
+    central_offset: usize,
+    central_name: &[u8],
     flags: u16,
     central_method: u16,
     compressed_size: u64,
     uncompressed_size: u64,
-) -> Result<Option<&'a [u8]>, Box<dyn Error>> {
-    if flags & 1 != 0 || central_method != 0 || compressed_size != uncompressed_size {
+) -> Result<Option<Cow<'a, [u8]>>, Box<dyn Error>> {
+    if flags & 0x41 != 0 || !matches!(central_method, 0 | 8) {
+        return Ok(None);
+    }
+    if uncompressed_size > MAX_ENTRY_BYTES {
         return Ok(None);
     }
     let offset = usize::try_from(local_offset)
@@ -353,22 +379,69 @@ fn stored_entry_payload<'a>(
     let local_method = u16_at(local, 8)?;
     let name_length = u16_at(local, 26)? as usize;
     let extra_length = u16_at(local, 28)? as usize;
-    if local_flags & 1 != 0 || local_method != central_method {
+    if local_flags & 0x41 != flags & 0x41 || local_method != central_method {
         return Ok(None);
     }
-    let payload_start = offset
+    let local_name_start = offset
         .checked_add(30)
-        .and_then(|value| value.checked_add(name_length))
-        .and_then(|value| value.checked_add(extra_length))
+        .ok_or_else(|| invalid("ZIP local filename offset overflows"))?;
+    let local_name_end = local_name_start
+        .checked_add(name_length)
+        .ok_or_else(|| invalid("ZIP local filename range overflows"))?;
+    let local_name = bytes
+        .get(local_name_start..local_name_end)
+        .ok_or_else(|| invalid("ZIP local filename exceeds file bounds"))?;
+    if local_name != central_name {
+        return Err(invalid(
+            "ZIP local filename does not match its central-directory entry",
+        ));
+    }
+    let payload_start = local_name_end
+        .checked_add(extra_length)
         .ok_or_else(|| invalid("ZIP local payload offset overflows"))?;
     let payload_size = usize::try_from(compressed_size)
         .map_err(|_| invalid("ZIP payload size does not fit this platform"))?;
     let payload_end = payload_start
         .checked_add(payload_size)
         .ok_or_else(|| invalid("ZIP local payload range overflows"))?;
-    Ok(Some(bytes.get(payload_start..payload_end).ok_or_else(
-        || invalid("ZIP local payload exceeds file bounds"),
-    )?))
+    if payload_end > central_offset {
+        return Err(invalid("ZIP local payload overlaps the central directory"));
+    }
+    let compressed = bytes
+        .get(payload_start..payload_end)
+        .ok_or_else(|| invalid("ZIP local payload exceeds file bounds"))?;
+
+    match central_method {
+        0 => {
+            if compressed_size != uncompressed_size {
+                return Err(invalid("stored ZIP member has inconsistent compressed and uncompressed sizes"));
+            }
+            Ok(Some(Cow::Borrowed(compressed)))
+        }
+        8 => {
+            let mut decoder = DeflateDecoder::new(compressed);
+            let mut output = Vec::with_capacity(
+                usize::try_from(uncompressed_size)
+                    .unwrap_or(MAX_ENTRY_BYTES as usize)
+                    .min(1024 * 1024),
+            );
+            decoder
+                .by_ref()
+                .take(MAX_ENTRY_BYTES + 1)
+                .read_to_end(&mut output)?;
+            if output.len() as u64 > MAX_ENTRY_BYTES {
+                return Err(invalid("DEFLATE output exceeds per-entry inspection limit"));
+            }
+            if output.len() as u64 != uncompressed_size {
+                return Err(invalid(format!(
+                    "DEFLATE size mismatch: declared {uncompressed_size}, decoded {}",
+                    output.len()
+                )));
+            }
+            Ok(Some(Cow::Owned(output)))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn safe_archive_name(name: &str) -> bool {
