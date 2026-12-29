@@ -1,0 +1,601 @@
+use super::engine::{DecodedInstruction, Decoder};
+use super::model::{
+    AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, ExecutableImage,
+    FlowKind, Function, FunctionSymbol, XrefKind,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+#[derive(Clone, Debug)]
+struct FunctionSeed {
+    address: u64,
+    name: String,
+    source: String,
+    declared_size: Option<u64>,
+}
+
+#[derive(Default)]
+struct FunctionBuild {
+    instructions: BTreeMap<u64, super::model::Instruction>,
+    cross_references: Vec<CrossReference>,
+    call_seeds: Vec<FunctionSeed>,
+    diagnostics: Vec<String>,
+    invalid_decode: bool,
+}
+
+pub fn analyze_image(
+    image: ExecutableImage,
+    user_entries: &[u64],
+    limits: AnalysisLimits,
+) -> Result<AnalysisReport, String> {
+    let decoder = Decoder::new(image.architecture, image.endianness)
+        .map_err(|error| error.to_string())?;
+    let symbol_map = image
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.address, symbol.clone()))
+        .collect::<HashMap<_, _>>();
+    let mut seeds = VecDeque::new();
+    if let Some(entrypoint) = image.entrypoint {
+        seeds.push_back(FunctionSeed {
+            address: entrypoint,
+            name: "entry".to_string(),
+            source: "entry-point".to_string(),
+            declared_size: None,
+        });
+    }
+    for symbol in &image.symbols {
+        seeds.push_back(seed_from_symbol(symbol, "symbol"));
+    }
+    for address in user_entries {
+        seeds.push_back(FunctionSeed {
+            address: *address,
+            name: format!("entry_{address:X}"),
+            source: "user-entry".to_string(),
+            declared_size: None,
+        });
+    }
+
+    let mut seen_seeds = HashSet::new();
+    let mut functions = Vec::new();
+    let mut cross_references = BTreeSet::new();
+    let mut diagnostics = image.warnings.clone();
+    let mut instruction_total = 0_usize;
+    let mut block_total = 0_usize;
+    let mut limits_reached = false;
+
+    while let Some(seed) = seeds.pop_front() {
+        if functions.len() >= limits.max_functions {
+            diagnostics.push(format!(
+                "function limit reached: {}",
+                limits.max_functions
+            ));
+            limits_reached = true;
+            break;
+        }
+        if !seen_seeds.insert(seed.address) {
+            continue;
+        }
+        let Some(region) = find_region(&image.regions, seed.address) else {
+            diagnostics.push(format!(
+                "function seed '{}' at 0x{:X} is outside selected executable regions",
+                seed.name, seed.address
+            ));
+            continue;
+        };
+        if instruction_total >= limits.max_instructions {
+            diagnostics.push(format!(
+                "instruction limit reached: {}",
+                limits.max_instructions
+            ));
+            limits_reached = true;
+            break;
+        }
+
+        let remaining_instructions = limits.max_instructions - instruction_total;
+        let build = build_function(
+            &decoder,
+            &image.regions,
+            region,
+            &seed,
+            remaining_instructions,
+        );
+        instruction_total = instruction_total.saturating_add(build.instructions.len());
+        diagnostics.extend(build.diagnostics);
+
+        for xref in build.cross_references {
+            cross_references.insert(xref);
+        }
+        for call_seed in build.call_seeds {
+            if !seen_seeds.contains(&call_seed.address) {
+                seeds.push_back(call_seed);
+            }
+        }
+
+        let mut blocks = form_basic_blocks(&build.instructions);
+        if block_total.saturating_add(blocks.len()) > limits.max_blocks {
+            let remaining = limits.max_blocks.saturating_sub(block_total);
+            blocks.truncate(remaining);
+            diagnostics.push(format!("basic-block limit reached: {}", limits.max_blocks));
+            limits_reached = true;
+        }
+        block_total = block_total.saturating_add(blocks.len());
+
+        if blocks.is_empty() {
+            if build.invalid_decode {
+                diagnostics.push(format!(
+                    "function '{}' at 0x{:X} contains no decodable instructions",
+                    seed.name, seed.address
+                ));
+            }
+        } else {
+            functions.push(Function {
+                address: seed.address,
+                name: seed.name,
+                source: seed.source,
+                declared_size: seed.declared_size,
+                blocks,
+            });
+        }
+        if limits_reached {
+            break;
+        }
+    }
+
+    if functions.is_empty() {
+        diagnostics.push("no reachable instructions were decoded from available function seeds".to_string());
+    }
+    let mut xrefs = cross_references.into_iter().collect::<Vec<_>>();
+    xrefs.sort_by_key(|xref| (xref.to, xref.from, xref.kind));
+    functions.sort_by_key(|function| function.address);
+
+    Ok(AnalysisReport {
+        path: image.path,
+        format: image.format,
+        architecture: image.architecture,
+        endianness: image.endianness,
+        entrypoint: image.entrypoint,
+        functions,
+        cross_references: xrefs,
+        diagnostics,
+        limits_reached,
+    })
+}
+
+fn seed_from_symbol(symbol: &FunctionSymbol, source: &str) -> FunctionSeed {
+    FunctionSeed {
+        address: symbol.address,
+        name: symbol.name.clone(),
+        source: source.to_string(),
+        declared_size: symbol.size,
+    }
+}
+
+fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
+    regions.iter().find(|region| region.contains(address))
+}
+
+fn build_function(
+    decoder: &Decoder,
+    regions: &[CodeRegion],
+    initial_region: &CodeRegion,
+    seed: &FunctionSeed,
+    instruction_budget: usize,
+) -> FunctionBuild {
+    let mut result = FunctionBuild::default();
+    let declared_end = seed
+        .declared_size
+        .and_then(|size| seed.address.checked_add(size));
+    let mut worklist = VecDeque::from([seed.address]);
+    let mut scheduled = HashSet::from([seed.address]);
+    let mut decoded_count = 0_usize;
+    let mut call_targets = HashSet::new();
+
+    while let Some(address) = worklist.pop_front() {
+        if decoded_count >= instruction_budget {
+            result
+                .diagnostics
+                .push(format!("instruction budget exhausted while analyzing '{}'", seed.name));
+            break;
+        }
+        if result.instructions.contains_key(&address) {
+            continue;
+        }
+        if declared_end.is_some_and(|end| address >= end) {
+            continue;
+        }
+        let Some(region) = find_region(regions, address) else {
+            continue;
+        };
+        let Some(offset) = usize::try_from(address - region.virtual_address).ok() else {
+            result.diagnostics.push(format!("virtual offset for 0x{address:X} does not fit this platform"));
+            continue;
+        };
+        let Some(file_offset) = region.file_offset.checked_add(offset as u64) else {
+            result.diagnostics.push(format!("file offset for 0x{address:X} overflows"));
+            continue;
+        };
+        let Some(bytes) = region.bytes.get(offset..) else {
+            result.diagnostics.push(format!("code bytes for 0x{address:X} are outside region '{}'", region.name));
+            continue;
+        };
+        let decoded: Option<DecodedInstruction> = match decoder.decode_one(bytes, file_offset, address) {
+            Ok(value) => value,
+            Err(error) => {
+                result.diagnostics.push(format!("{} at 0x{address:X}", error));
+                result.invalid_decode = true;
+                continue;
+            }
+        };
+        let Some(decoded) = decoded else {
+            result.diagnostics.push(format!(
+                "invalid or unsupported instruction bytes at 0x{address:X}; decoding stopped on this path"
+            ));
+            result.invalid_decode = true;
+            continue;
+        };
+        let instruction = decoded.instruction;
+        let next = instruction.next_address();
+        decoded_count = decoded_count.saturating_add(1);
+
+        for target in decoded.data_references {
+            result.cross_references.push(CrossReference {
+                from: address,
+                to: target,
+                kind: XrefKind::Data,
+            });
+        }
+
+        match instruction.flow {
+            FlowKind::Call => {
+                if let Some(target) = instruction.target {
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: target,
+                        kind: XrefKind::Call,
+                    });
+                    if find_region(regions, target).is_some() && call_targets.insert(target) {
+                        let target_symbol = regions
+                            .iter()
+                            .filter(|region| region.contains(target))
+                            .find_map(|_| None::<FunctionSeed>);
+                        let _ = target_symbol;
+                        result.call_seeds.push(FunctionSeed {
+                            address: target,
+                            name: format!("sub_{target:X}"),
+                            source: "direct-call".to_string(),
+                            declared_size: None,
+                        });
+                    }
+                } else {
+                    result.diagnostics.push(format!(
+                        "indirect call at 0x{address:X}; target is unresolved by static analysis"
+                    ));
+                }
+                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+            }
+            FlowKind::ConditionalJump => {
+                if let Some(target) = instruction.target {
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: target,
+                        kind: XrefKind::Branch,
+                    });
+                    schedule(
+                        Some(target),
+                        regions,
+                        declared_end,
+                        &mut worklist,
+                        &mut scheduled,
+                    );
+                } else {
+                    result.diagnostics.push(format!(
+                        "indirect conditional branch at 0x{address:X}; target is unresolved"
+                    ));
+                }
+                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+            }
+            FlowKind::Jump => {
+                if let Some(target) = instruction.target {
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: target,
+                        kind: XrefKind::Branch,
+                    });
+                    schedule(
+                        Some(target),
+                        regions,
+                        declared_end,
+                        &mut worklist,
+                        &mut scheduled,
+                    );
+                } else {
+                    result.diagnostics.push(format!(
+                        "indirect jump at 0x{address:X}; target is unresolved by static analysis"
+                    ));
+                }
+            }
+            FlowKind::Normal => {
+                schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
+            }
+            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+        }
+        result.instructions.insert(address, instruction);
+        if scheduled.len() > instruction_budget.saturating_mul(2).max(64) {
+            result.diagnostics.push(format!(
+                "control-flow worklist safety cap reached while analyzing '{}'",
+                seed.name
+            ));
+            break;
+        }
+    }
+    let _ = initial_region;
+    result
+}
+
+fn schedule(
+    address: Option<u64>,
+    regions: &[CodeRegion],
+    declared_end: Option<u64>,
+    worklist: &mut VecDeque<u64>,
+    scheduled: &mut HashSet<u64>,
+) {
+    let Some(address) = address else {
+        return;
+    };
+    if declared_end.is_some_and(|end| address >= end) || find_region(regions, address).is_none() {
+        return;
+    }
+    if scheduled.insert(address) {
+        worklist.push_back(address);
+    }
+}
+
+fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) -> Vec<BasicBlock> {
+    if instructions.is_empty() {
+        return Vec::new();
+    }
+    let mut leaders = BTreeSet::new();
+    if let Some(first) = instructions.keys().next() {
+        leaders.insert(*first);
+    }
+    for instruction in instructions.values() {
+        match instruction.flow {
+            FlowKind::ConditionalJump | FlowKind::Jump => {
+                if instruction
+                    .target
+                    .is_some_and(|target| instructions.contains_key(&target))
+                {
+                    leaders.insert(instruction.target.unwrap_or_default());
+                }
+                if let Some(next) = instruction.next_address() {
+                    if instructions.contains_key(&next) {
+                        leaders.insert(next);
+                    }
+                }
+            }
+            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {
+                if let Some(next) = instruction.next_address() {
+                    if instructions.contains_key(&next) {
+                        leaders.insert(next);
+                    }
+                }
+            }
+            FlowKind::Normal | FlowKind::Call => {}
+        }
+    }
+
+    let mut blocks = Vec::new();
+    let mut assigned = HashSet::new();
+    for leader in leaders {
+        if assigned.contains(&leader) {
+            continue;
+        }
+        let mut block_instructions = Vec::new();
+        let mut current = leader;
+        loop {
+            let Some(instruction) = instructions.get(&current) else {
+                break;
+            };
+            if assigned.contains(&current) {
+                break;
+            }
+            assigned.insert(current);
+            block_instructions.push(instruction.clone());
+            let terminal = matches!(
+                instruction.flow,
+                FlowKind::ConditionalJump
+                    | FlowKind::Jump
+                    | FlowKind::Return
+                    | FlowKind::Trap
+                    | FlowKind::Invalid
+            );
+            if terminal {
+                break;
+            }
+            let Some(next) = instruction.next_address() else {
+                break;
+            };
+            if leaders_contains_next(&instructions, next) {
+                break;
+            }
+            current = next;
+        }
+        if block_instructions.is_empty() {
+            continue;
+        }
+        let last = block_instructions.last().expect("non-empty basic block");
+        let mut successors = Vec::new();
+        match last.flow {
+            FlowKind::ConditionalJump => {
+                if let Some(target) = last.target {
+                    if instructions.contains_key(&target) {
+                        successors.push(target);
+                    }
+                }
+                if let Some(next) = last.next_address() {
+                    if instructions.contains_key(&next) {
+                        successors.push(next);
+                    }
+                }
+            }
+            FlowKind::Jump => {
+                if let Some(target) = last.target {
+                    if instructions.contains_key(&target) {
+                        successors.push(target);
+                    }
+                }
+            }
+            FlowKind::Normal | FlowKind::Call => {
+                if let Some(next) = last.next_address() {
+                    if instructions.contains_key(&next) {
+                        successors.push(next);
+                    }
+                }
+            }
+            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+        }
+        successors.sort_unstable();
+        successors.dedup();
+        let end = last.next_address().unwrap_or(last.address);
+        blocks.push(BasicBlock {
+            start: leader,
+            end,
+            instructions: block_instructions,
+            successors,
+        });
+    }
+    for (address, instruction) in instructions {
+        if assigned.contains(address) {
+            continue;
+        }
+        blocks.push(BasicBlock {
+            start: *address,
+            end: instruction.next_address().unwrap_or(*address),
+            instructions: vec![instruction.clone()],
+            successors: Vec::new(),
+        });
+    }
+    blocks.sort_by_key(|block| block.start);
+    blocks
+}
+
+fn leaders_contains_next(
+    instructions: &BTreeMap<u64, super::model::Instruction>,
+    next: u64,
+) -> bool {
+    if !instructions.contains_key(&next) {
+        return false;
+    }
+    instructions.values().any(|instruction| {
+        matches!(
+            instruction.flow,
+            FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return | FlowKind::Trap
+        ) && instruction.next_address() == Some(next)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{analyze_image, form_basic_blocks};
+    use crate::disasm::model::{
+        AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, Instruction,
+    };
+    use crate::disasm::model::ExecutableImage;
+    use std::collections::BTreeMap;
+
+    fn instruction(address: u64, flow: FlowKind, target: Option<u64>) -> Instruction {
+        Instruction {
+            file_offset: address - 0x1000,
+            address,
+            size: 1,
+            bytes: vec![0x90],
+            mnemonic: "test".to_string(),
+            operands: String::new(),
+            flow,
+            target,
+        }
+    }
+
+    #[test]
+    fn splits_conditional_control_flow_into_blocks_with_two_successors() {
+        let instructions = BTreeMap::from([
+            (0x1000, instruction(0x1000, FlowKind::ConditionalJump, Some(0x1003))),
+            (0x1001, instruction(0x1001, FlowKind::Return, None)),
+            (0x1003, instruction(0x1003, FlowKind::Return, None)),
+        ]);
+        let blocks = form_basic_blocks(&instructions);
+        let entry = blocks.iter().find(|block| block.start == 0x1000).unwrap();
+        assert_eq!(entry.successors, vec![0x1001, 0x1003]);
+        assert_eq!(blocks.len(), 3);
+    }
+
+    #[test]
+    fn creates_one_block_for_linear_instructions() {
+        let instructions = BTreeMap::from([
+            (0x1000, instruction(0x1000, FlowKind::Normal, None)),
+            (0x1001, instruction(0x1001, FlowKind::Normal, None)),
+            (0x1002, instruction(0x1002, FlowKind::Return, None)),
+        ]);
+        let blocks = form_basic_blocks(&instructions);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].instructions.len(), 3);
+        assert!(blocks[0].successors.is_empty());
+    }
+
+    #[test]
+    fn analyzes_entrypoint_and_discovers_direct_call_targets() {
+        let bytes = vec![
+            0xE8, 0x03, 0x00, 0x00, 0x00, // call 0x1008
+            0xC3, // ret
+            0x90, 0x90,
+            0x55, 0x48, 0x89, 0xE5, 0xC3,
+        ];
+        let image = ExecutableImage {
+            path: "synthetic.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: Some(0x1000),
+            regions: vec![CodeRegion {
+                name: "raw".to_string(),
+                file_offset: 0,
+                virtual_address: 0x1000,
+                bytes,
+            }],
+            symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert_eq!(report.functions.len(), 2);
+        assert!(report.cross_references.iter().any(|xref| xref.kind.label() == "call"));
+        assert_eq!(report.instruction_count(), 7);
+    }
+
+    #[test]
+    fn enforces_instruction_and_function_limits() {
+        let image = ExecutableImage {
+            path: "limits.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: Some(0x1000),
+            regions: vec![CodeRegion {
+                name: "raw".to_string(),
+                file_offset: 0,
+                virtual_address: 0x1000,
+                bytes: vec![0x90; 32],
+            }],
+            symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let limits = AnalysisLimits {
+            max_functions: 1,
+            max_blocks: 1,
+            max_instructions: 4,
+        };
+        let report = analyze_image(image, &[], limits).unwrap();
+        assert!(report.limits_reached);
+        assert!(report.instruction_count() <= 4);
+        assert!(report.block_count() <= 1);
+    }
+}
