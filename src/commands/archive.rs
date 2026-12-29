@@ -671,7 +671,7 @@ mod tests {
     fn first_central_entry(bytes: &[u8]) -> usize {
         bytes
             .windows(4)
-            .position(|window| window == b"PK\\x01\\x02")
+            .position(|window| window == b"PK\x01\x02")
             .expect("central directory entry exists")
     }
 
@@ -697,7 +697,7 @@ mod tests {
 
     #[test]
     fn does_not_follow_nested_archive_after_crc_mismatch() {
-        let inner = stored_zip("nested.bin", b"\\x7FELFsample");
+        let inner = stored_zip("nested.bin", b"\x7FELFsample");
         let mut outer = deflated_zip("inner.zip", &inner);
         let central = first_central_entry(&outer);
         outer[central + 16] ^= 0x80;
