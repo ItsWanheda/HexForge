@@ -1647,6 +1647,74 @@ mod tests {
     }
 
     #[test]
+    fn sign_extends_64_bit_mips_and_powerpc_high_immediates() {
+        use super::resolve_indirect_memory_data_reference;
+
+        let mut mips_lui = instruction(0x8000, FlowKind::Normal, None);
+        mips_lui.size = 4;
+        mips_lui.mnemonic = "lui".to_string();
+        mips_lui.operands = "$t0, 0xFFFF".to_string();
+        mips_lui.registers_written = vec!["t0".to_string()];
+        let mips_previous = BTreeMap::from([(0x8000, mips_lui)]);
+        let mut mips_load = instruction(0x8004, FlowKind::Normal, None);
+        mips_load.mnemonic = "ld".to_string();
+        mips_load.operands = "$v0, 0($t0)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &mips_load,
+                &mips_previous,
+                DisasmArchitecture::Mips64
+            ),
+            Some(0xFFFF_FFFF_FFFF_0000)
+        );
+
+        let mut ppc_lis = instruction(0x9000, FlowKind::Normal, None);
+        ppc_lis.size = 4;
+        ppc_lis.mnemonic = "lis".to_string();
+        ppc_lis.operands = "r3, -1".to_string();
+        ppc_lis.registers_written = vec!["r3".to_string()];
+        let ppc_previous = BTreeMap::from([(0x9000, ppc_lis)]);
+        let mut ppc_load = instruction(0x9004, FlowKind::Normal, None);
+        ppc_load.mnemonic = "ld".to_string();
+        ppc_load.operands = "r4, 0(r3)".to_string();
+        assert_eq!(
+            resolve_indirect_memory_data_reference(
+                &ppc_load,
+                &ppc_previous,
+                DisasmArchitecture::PowerPc64
+            ),
+            Some(0xFFFF_FFFF_FFFF_0000)
+        );
+    }
+
+    #[test]
+    fn resolves_aarch64_adrp_page_base_before_add() {
+        use super::straight_line_register_constants_before;
+
+        let mut adrp = instruction(0xA000, FlowKind::Normal, None);
+        adrp.size = 4;
+        adrp.mnemonic = "adrp".to_string();
+        adrp.operands = "x0, #0x12345000".to_string();
+        adrp.registers_written = vec!["x0".to_string()];
+        let mut add = instruction(0xA004, FlowKind::Normal, None);
+        add.size = 4;
+        add.mnemonic = "add".to_string();
+        add.operands = "x0, x0, #0x678".to_string();
+        add.registers_written = vec!["x0".to_string()];
+        let previous = BTreeMap::from([(0xA000, adrp), (0xA004, add)]);
+        let load = instruction(0xA008, FlowKind::Normal, None);
+        assert_eq!(
+            straight_line_register_constants_before(
+                &load,
+                &previous,
+                DisasmArchitecture::Aarch64
+            )
+            .get("x0"),
+            Some(&0x1234_5678)
+        );
+    }
+
+    #[test]
     fn splits_conditional_control_flow_into_blocks_with_two_successors() {
         let instructions = BTreeMap::from([
             (
