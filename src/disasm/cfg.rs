@@ -1847,9 +1847,7 @@ mod tests {
         let heuristic = report
             .functions
             .iter()
-            .find(|function| {
-                function.address == 0x3002 && function.source == "prologue-heuristic"
-            })
+            .find(|function| function.address == 0x3002 && function.source == "prologue-heuristic")
             .expect("stripped prologue candidate should be discovered");
         assert_eq!(heuristic.discovery_confidence(), "low");
         assert!(report
