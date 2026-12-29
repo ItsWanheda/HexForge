@@ -87,6 +87,43 @@ def main() -> int:
         print(json.dumps(analysis, indent=2), file=sys.stderr)
         return 1
 
+    comparison = subprocess.run(
+        [
+            str(hexforge),
+            "compare",
+            str(fixture),
+            str(fixture),
+            "--disasm",
+            "--json",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if comparison.returncode != 0:
+        print(comparison.stderr, file=sys.stderr)
+        return comparison.returncode
+    try:
+        comparison_report = json.loads(comparison.stdout)
+    except json.JSONDecodeError as error:
+        print(f"HexForge returned invalid disassembly-comparison JSON: {error}", file=sys.stderr)
+        print(comparison.stdout, file=sys.stderr)
+        return 1
+    change_count = sum(
+        comparison_report.get(field, 0)
+        for field in ("added_functions", "removed_functions", "changed_functions")
+    )
+    if (
+        comparison_report.get("command") != "compare"
+        or comparison_report.get("mode") != "disassembly"
+        or change_count != 0
+        or comparison_report.get("analysis_incomplete") is not False
+    ):
+        print("identical native executable inputs did not produce an identical structural report",
+              file=sys.stderr)
+        print(json.dumps(comparison_report, indent=2), file=sys.stderr)
+        return 1
+
     print(f"Validated {expected_format} fixture: {fixture.name}")
     print(f"Detected structures: {', '.join(formats)}")
     print(
