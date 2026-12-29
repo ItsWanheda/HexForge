@@ -18,7 +18,8 @@ def main() -> int:
     fixture_name = (
         "hexforge-native-fixture.exe" if os.name == "nt" else "hexforge-native-fixture"
     )
-    fixture = Path(tempfile.gettempdir()) / fixture_name
+    temporary_root = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()))
+    fixture = temporary_root / fixture_name
 
     expected_format = "PE" if os.name == "nt" else "Mach-O" if sys.platform == "darwin" else "ELF"
 
