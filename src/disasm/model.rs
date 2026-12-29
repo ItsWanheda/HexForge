@@ -261,11 +261,9 @@ pub struct Function {
 impl Function {
     pub fn discovery_confidence(&self) -> &'static str {
         match self.source.as_str() {
-            "entry-point"
-            | "symbol"
-            | "symbol-call"
-            | "symbol-indirect-call"
-            | "user-entry" => "high",
+            "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => {
+                "high"
+            },
             "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call" => "medium",
             "prologue-heuristic" => "low",
             _ => "unknown",
@@ -313,11 +311,7 @@ impl Function {
             ("confidence", JsonValue::string(self.discovery_confidence())),
             (
                 "boundary_evidence",
-                JsonValue::array(
-                    self.discovery_evidence()
-                        .into_iter()
-                        .map(JsonValue::string),
-                ),
+                JsonValue::array(self.discovery_evidence().into_iter().map(JsonValue::string)),
             ),
             ("architecture", JsonValue::string(self.architecture.label())),
             (
