@@ -1641,6 +1641,98 @@ mod tests {
         }
     }
 
+    fn mips_diamond_instructions(right_high: u64) -> BTreeMap<u64, Instruction> {
+        let mut branch = instruction(0x1000, FlowKind::ConditionalJump, Some(0x1010));
+        branch.size = 4;
+        let mut left_lui = instruction(0x1004, FlowKind::Normal, None);
+        left_lui.size = 4;
+        left_lui.mnemonic = "lui".to_string();
+        left_lui.operands = "$t9, 0x40".to_string();
+        left_lui.registers_written = vec!["t9".to_string()];
+        let mut left_ori = instruction(0x1008, FlowKind::Normal, None);
+        left_ori.size = 4;
+        left_ori.mnemonic = "ori".to_string();
+        left_ori.operands = "$t9, $t9, 0x1234".to_string();
+        left_ori.registers_written = vec!["t9".to_string()];
+        let mut left_jump = instruction(0x100C, FlowKind::Jump, Some(0x1020));
+        left_jump.size = 4;
+
+        let mut right_lui = instruction(0x1010, FlowKind::Normal, None);
+        right_lui.size = 4;
+        right_lui.mnemonic = "lui".to_string();
+        right_lui.operands = format!("$t9, 0x{right_high:X}");
+        right_lui.registers_written = vec!["t9".to_string()];
+        let mut right_ori = instruction(0x1014, FlowKind::Normal, None);
+        right_ori.size = 4;
+        right_ori.mnemonic = "ori".to_string();
+        right_ori.operands = "$t9, $t9, 0x1234".to_string();
+        right_ori.registers_written = vec!["t9".to_string()];
+        let mut right_jump = instruction(0x1018, FlowKind::Jump, Some(0x1020));
+        right_jump.size = 4;
+
+        let mut indirect = instruction(0x1020, FlowKind::Jump, None);
+        indirect.size = 4;
+        indirect.mnemonic = "jr".to_string();
+        indirect.operands = "$t9".to_string();
+
+        BTreeMap::from([
+            (0x1000, branch),
+            (0x1004, left_lui),
+            (0x1008, left_ori),
+            (0x100C, left_jump),
+            (0x1010, right_lui),
+            (0x1014, right_ori),
+            (0x1018, right_jump),
+            (0x1020, indirect),
+        ])
+    }
+
+    #[test]
+    fn propagates_register_constants_across_diamond_when_all_paths_agree() {
+        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+
+        let instructions = mips_diamond_instructions(0x40);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x1000,
+            DisasmArchitecture::Mips32,
+        );
+        assert!(!limited);
+        let join_constants = incoming.get(&0x1020).unwrap();
+        assert_eq!(join_constants.get("t9"), Some(&0x0040_1234));
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                instructions.get(&0x1020).unwrap(),
+                join_constants,
+                DisasmArchitecture::Mips32,
+            ),
+            Some(0x0040_1234)
+        );
+    }
+
+    #[test]
+    fn drops_register_constants_at_diamond_when_predecessors_disagree() {
+        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+
+        let instructions = mips_diamond_instructions(0x50);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x1000,
+            DisasmArchitecture::Mips32,
+        );
+        assert!(!limited);
+        let join_constants = incoming.get(&0x1020).unwrap();
+        assert!(!join_constants.contains_key("t9"));
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                instructions.get(&0x1020).unwrap(),
+                join_constants,
+                DisasmArchitecture::Mips32,
+            ),
+            None
+        );
+    }
+
     #[test]
     fn resolves_architecture_specific_indirect_call_and_branch_registers() {
         use super::resolve_indirect_register_target;
