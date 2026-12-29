@@ -577,11 +577,16 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                         let ordinal = u16_at(&ordinal_bytes, 0, true).unwrap_or(0);
                         if let Some(name_offset) = map_rva(name_rva, 1) {
                             if let Some(name) = read_c_string(file, file_size, name_offset)? {
-                                let export_ordinal = ordinal_base.saturating_add(u32::from(ordinal));
                                 if u32::from(ordinal) >= function_count {
-                                    // Ordinal-table entries outside NumberOfFunctions are reported below.
+                                    export_lines.push(format!(
+                                        "invalid ordinal index {} (function count {})",
+                                        ordinal, function_count
+                                    ));
+                                } else {
+                                    let export_ordinal =
+                                        ordinal_base.saturating_add(u32::from(ordinal));
+                                    export_lines.push(format!("{export_ordinal}: {name}"));
                                 }
-                                export_lines.push(format!("{}: {name}", export_ordinal));
                             }
                         }
                     }
