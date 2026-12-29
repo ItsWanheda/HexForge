@@ -181,7 +181,6 @@ pub fn run(
     Ok(())
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FunctionChangeStatus {
     Added,
@@ -266,8 +265,8 @@ fn run_disassembly_comparison(
 ) -> Result<(), Box<dyn Error>> {
     let image_options = ImageOptions::default();
     let limits = AnalysisLimits::default();
-    let original = crate::disasm::analyze(original_path, &image_options, &[], limits).map_err(
-        |error| {
+    let original =
+        crate::disasm::analyze(original_path, &image_options, &[], limits).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
@@ -275,10 +274,9 @@ fn run_disassembly_comparison(
                     original_path.display()
                 ),
             )
-        },
-    )?;
-    let modified = crate::disasm::analyze(modified_path, &image_options, &[], limits).map_err(
-        |error| {
+        })?;
+    let modified =
+        crate::disasm::analyze(modified_path, &image_options, &[], limits).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
@@ -286,24 +284,23 @@ fn run_disassembly_comparison(
                     modified_path.display()
                 ),
             )
-        },
-    )?;
+        })?;
 
     let comparison = compare_disassembly_reports(&original, &modified);
-    let total_changes = comparison.added_functions
-        + comparison.removed_functions
-        + comparison.changed_functions;
-    let displayed_changes = comparison.changes.iter().take(max_diffs).collect::<Vec<_>>();
+    let total_changes =
+        comparison.added_functions + comparison.removed_functions + comparison.changed_functions;
+    let displayed_changes = comparison
+        .changes
+        .iter()
+        .take(max_diffs)
+        .collect::<Vec<_>>();
     let truncated = total_changes > displayed_changes.len();
 
     if json {
         let changes = displayed_changes.iter().map(|change| {
             JsonValue::object([
                 ("name", JsonValue::string(change.name.clone())),
-                (
-                    "status",
-                    JsonValue::string(change.status.label()),
-                ),
+                ("status", JsonValue::string(change.status.label())),
                 (
                     "original_address",
                     change
@@ -409,10 +406,7 @@ fn run_disassembly_comparison(
                     "changed_instruction_sites",
                     JsonValue::U64(comparison.changed_instruction_sites as u64),
                 ),
-                (
-                    "cfg_changes",
-                    JsonValue::U64(comparison.cfg_changes as u64),
-                ),
+                ("cfg_changes", JsonValue::U64(comparison.cfg_changes as u64),),
                 (
                     "analysis_incomplete",
                     JsonValue::Bool(comparison.analysis_incomplete),
@@ -625,10 +619,7 @@ fn compare_disassembly_reports(
     comparison
 }
 
-fn pair_functions<'a>(
-    original: &'a [Function],
-    modified: &'a [Function],
-) -> Vec<FunctionPair<'a>> {
+fn pair_functions<'a>(original: &'a [Function], modified: &'a [Function]) -> Vec<FunctionPair<'a>> {
     let mut matched_modified = vec![false; modified.len()];
     let mut pairs = Vec::new();
 
@@ -682,10 +673,7 @@ fn pair_functions<'a>(
 
 fn stable_function_name(function: &Function) -> Option<&str> {
     let name = function.name.as_str();
-    if name.is_empty()
-        || name == "entry"
-        || name.starts_with("entry_")
-        || name.starts_with("sub_")
+    if name.is_empty() || name == "entry" || name.starts_with("entry_") || name.starts_with("sub_")
     {
         None
     } else {
@@ -697,7 +685,12 @@ fn instruction_fingerprints(function: &Function) -> BTreeMap<u64, InstructionFin
     let addresses = function
         .blocks
         .iter()
-        .flat_map(|block| block.instructions.iter().map(|instruction| instruction.address))
+        .flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .map(|instruction| instruction.address)
+        })
         .collect::<HashSet<_>>();
     let mut instructions = BTreeMap::new();
     for instruction in function
@@ -734,10 +727,7 @@ fn instruction_fingerprints(function: &Function) -> BTreeMap<u64, InstructionFin
     instructions
 }
 
-fn changed_instruction_offsets(
-    original: &Function,
-    modified: &Function,
-) -> (Vec<u64>, usize) {
+fn changed_instruction_offsets(original: &Function, modified: &Function) -> (Vec<u64>, usize) {
     let left = instruction_fingerprints(original);
     let right = instruction_fingerprints(modified);
     let offsets = left
@@ -789,13 +779,11 @@ fn format_byte(value: Option<u8>) -> String {
     value.map_or_else(|| "null/EOF".to_string(), |byte| format!("0x{byte:02X}"))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::compare_disassembly_reports;
     use crate::disasm::model::{
-        AnalysisReport, BasicBlock, DisasmArchitecture, Endianness, FlowKind, Function,
-        Instruction,
+        AnalysisReport, BasicBlock, DisasmArchitecture, Endianness, FlowKind, Function, Instruction,
     };
 
     fn function(address: u64, name: &str, immediate: u8) -> Function {
@@ -914,4 +902,3 @@ mod tests {
         assert!(comparison.changes.is_empty());
     }
 }
-
