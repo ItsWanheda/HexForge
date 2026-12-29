@@ -1769,14 +1769,13 @@ mod tests {
 
     #[test]
     fn propagates_powerpc64_data_reference_across_agreeing_cfg_paths() {
-        use super::{propagate_register_constants, resolve_indirect_memory_data_reference_from_constants};
+        use super::{
+            propagate_register_constants, resolve_indirect_memory_data_reference_from_constants,
+        };
 
         let instructions = powerpc_diamond_data_reference_instructions(0x1234);
-        let (incoming, limited) = propagate_register_constants(
-            &instructions,
-            0x2000,
-            DisasmArchitecture::PowerPc64,
-        );
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x2000, DisasmArchitecture::PowerPc64);
         assert!(!limited);
         let constants = incoming.get(&0x2020).unwrap();
         assert_eq!(constants.get("r3"), Some(&0x1234_5678_0000));
