@@ -3558,6 +3558,7 @@ mod tests {
         bytes[6] = 1;
         bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
         bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
         bytes[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
         bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
         bytes[40..48].copy_from_slice(&120_u64.to_le_bytes());
@@ -3814,7 +3815,7 @@ mod tests {
             .unwrap_or_default();
 
         assert!(validation.contains("ELF extended numbering requires a valid section header zero"));
-        assert!(validation.contains("ELF header declares size 63, expected 64"));
+        assert!(validation.contains("invalid ELF header size 63; expected 64"));
 
         drop(file);
         fs::remove_file(path).unwrap();
@@ -3957,6 +3958,7 @@ mod tests {
         bytes[6] = 1;
         bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
         bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
         bytes[24..32].copy_from_slice(&0x401000_u64.to_le_bytes());
         bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
         bytes[40..48].copy_from_slice(&0x120_u64.to_le_bytes());
