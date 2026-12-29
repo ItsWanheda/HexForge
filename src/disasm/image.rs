@@ -900,6 +900,12 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         match command {
             0x1 | 0x19 => {
                 let is_segment64 = command == 0x19;
+                let minimum_size = if is_segment64 { 72 } else { 56 };
+                if size < minimum_size {
+                    return Err(format!(
+                        "Mach-O segment command {index} is shorter than its {minimum_size}-byte header"
+                    ));
+                }
                 let segment_name = fixed_name(&cmd[8..24]);
                 let init_protection =
                     read_u32(cmd, if is_segment64 { 60 } else { 44 }, little).unwrap_or(0);
@@ -1214,4 +1220,24 @@ mod tests {
         assert_eq!(image.regions[0].name, ".text");
         std::fs::remove_file(file).unwrap();
     }
+
+    #[test]
+    fn rejects_undersized_macho_segment_commands_without_panicking() {
+        let mut bytes = vec![0_u8; 40];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+        bytes[4..8].copy_from_slice(&0x01000007_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&16_u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&0x19_u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&8_u32.to_le_bytes());
+        let result = super::load_image_from_bytes(
+            Path::new("malformed-macho"),
+            &bytes,
+            &ImageOptions::default(),
+        );
+        assert!(result.unwrap_err().contains("shorter than its 72-byte header"));
+    }
+
+
 }
