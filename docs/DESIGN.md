@@ -108,4 +108,18 @@ Diagnostics are derived only from parser validation fields. Resource-limit notic
 
 ## Performance baselines
 
-Run `cargo bench --bench binary_engine` to measure the streaming byte-search engine on a deterministic in-memory sample. The harness reports scanned MiB/s and match totals for short and longer signatures. Use the same hardware, Rust toolchain, build profile, and sample when comparing results; this benchmark intentionally does not enforce a universal throughput threshold because CI runners and host hardware vary. CI compiles the benchmark on every platform to prevent it from silently drifting out of date.
+Run `cargo bench --locked --bench binary_engine` to measure the streaming byte-search engine on a deterministic 8 MiB sample with short and longer signatures. The harness reports scanned MiB/s and match totals. CI compiles the benchmark on Linux, Windows, and macOS, then executes the release-mode measurement on Linux. The result is informational: compare runs only on equivalent hardware and toolchains; CI does not enforce a hardware-dependent throughput threshold.
+
+
+## Range invariants and fuzzing
+
+The address model includes deterministic exhaustive reference-model tests over small input domains. These compare half-open byte-range membership and RVA-to-file-offset mapping against simple checked arithmetic, including virtual zero-fill and file-backed limits, without introducing a property-testing dependency.
+
+The parser fuzz target is `fuzz/fuzz_targets/binary_inputs.rs`. Run it locally with a nightly toolchain and cargo-fuzz:
+
+```sh
+cargo install cargo-fuzz --locked
+cargo fuzz run binary_inputs -- -max_total_time=30 -timeout=5 -max_len=65536
+```
+
+The parser-fuzz workflow runs a bounded smoke session when parser code or the fuzz target changes, and also supports weekly and manual runs. Fuzzing is supplementary to deterministic regression tests; a clean bounded run is not proof that all malformed inputs are handled correctly.
