@@ -3300,6 +3300,80 @@ fn inspect_macho<R: Read + Seek>(
     })
 }
 
+
+struct BoundedSliceReader<'a, R> {
+    source: &'a mut R,
+    base: u64,
+    length: u64,
+    position: u64,
+}
+
+impl<'a, R: Read + Seek> BoundedSliceReader<'a, R> {
+    fn new(source: &'a mut R, base: u64, length: u64) -> Self {
+        Self {
+            source,
+            base,
+            length,
+            position: 0,
+        }
+    }
+}
+
+impl<R: Read + Seek> Read for BoundedSliceReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.position >= self.length || buffer.is_empty() {
+            return Ok(0);
+        }
+        let remaining = self.length - self.position;
+        let allowed = buffer.len().min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        let absolute = self
+            .base
+            .checked_add(self.position)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "slice offset overflow"))?;
+        self.source.seek(SeekFrom::Start(absolute))?;
+        let read = self.source.read(&mut buffer[..allowed])?;
+        self.position = self
+            .position
+            .checked_add(read as u64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "slice position overflow"))?;
+        Ok(read)
+    }
+}
+
+impl<R: Read + Seek> Seek for BoundedSliceReader<'_, R> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let target = match position {
+            SeekFrom::Start(value) => i128::from(value),
+            SeekFrom::Current(delta) => i128::from(self.position) + i128::from(delta),
+            SeekFrom::End(delta) => i128::from(self.length) + i128::from(delta),
+        };
+        if target < 0 || target > i128::from(self.length) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek outside bounded Mach-O slice",
+            ));
+        }
+        let target = target as u64;
+        let absolute = self
+            .base
+            .checked_add(target)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "slice seek overflow"))?;
+        self.source.seek(SeekFrom::Start(absolute))?;
+        self.position = target;
+        Ok(target)
+    }
+}
+
+fn is_thin_macho_magic(magic: &[u8]) -> bool {
+    matches!(
+        magic,
+        [0xCE, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCE]
+            | [0xCF, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCF]
+    )
+}
+
 fn inspect_macho_fat<R: Read + Seek>(
     file: &mut R,
     magic: [u8; 4],
@@ -3346,41 +3420,136 @@ fn inspect_macho_fat<R: Read + Seek>(
             fields,
         });
     };
+    let table_end = 8_u64.saturating_add(table_len as u64);
     let mut architectures = Vec::new();
+    let mut slice_details = Vec::new();
     let mut validation = Vec::new();
+    let mut slice_ranges = Vec::new();
+
     for index in 0..count {
         let at = index * entry_width;
         let cpu = u32_at(&table, at, little).unwrap_or(0);
         let subtype = u32_at(&table, at + 4, little).unwrap_or(0);
-        let (offset, size) = if is_64 {
+        let (offset, size, alignment) = if is_64 {
             (
                 u64_at(&table, at + 8, little).unwrap_or(0),
                 u64_at(&table, at + 16, little).unwrap_or(0),
+                u32_at(&table, at + 24, little).unwrap_or(u32::MAX),
             )
         } else {
             (
                 u64::from(u32_at(&table, at + 8, little).unwrap_or(0)),
                 u64::from(u32_at(&table, at + 12, little).unwrap_or(0)),
+                u32_at(&table, at + 16, little).unwrap_or(u32::MAX),
             )
         };
-        if offset.checked_add(size).is_none_or(|end| end > file_size) {
+        let end = offset.checked_add(size);
+        if end.is_none_or(|value| value > file_size) {
             validation.push(format!("architecture slice {index} exceeds file bounds"));
+        } else {
+            if offset < table_end {
+                validation.push(format!(
+                    "architecture slice {index} overlaps the universal header/table"
+                ));
+            }
+            slice_ranges.push((offset, end.unwrap_or(offset), index));
+        }
+        if alignment >= 64 {
+            validation.push(format!("architecture slice {index} has invalid alignment exponent {alignment}"));
+        } else {
+            let alignment_bytes = 1_u64 << alignment;
+            if offset % alignment_bytes != 0 {
+                validation.push(format!(
+                    "architecture slice {index} offset {} violates {}-byte alignment",
+                    hex(offset),
+                    alignment_bytes
+                ));
+            }
         }
         architectures.push(format!(
-            "{}: {} ({}) | subtype {} | offset {} | size {}",
+            "{}: {} ({}) | subtype {} | offset {} | size {} | align {}",
             index,
             macho_cpu(cpu),
             hex(u64::from(cpu)),
             hex(u64::from(subtype)),
             hex(offset),
-            size
+            size,
+            alignment
         ));
+
+        if let Some(slice_end) = end.filter(|value| *value <= file_size) {
+            if size >= 4 {
+                if let Some(slice_magic) = read_at(file, file_size, offset, 4)? {
+                    if is_thin_macho_magic(&slice_magic) {
+                        let prefix_length = usize::try_from(size.min(64)).unwrap_or(64);
+                        if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)? {
+                            let mut bounded = BoundedSliceReader::new(file, offset, size);
+                            if let Some(report) = inspect_macho(&mut bounded, &slice_prefix, size)? {
+                                let mut summary = Vec::new();
+                                for (name, value) in report.fields {
+                                    if matches!(
+                                        name,
+                                        "architecture width"
+                                            | "CPU"
+                                            | "file type"
+                                            | "segments and sections"
+                                            | "linked dylibs"
+                                            | "symbol table"
+                                            | "symbol imports"
+                                            | "symbol exports"
+                                            | "exports"
+                                            | "relocations"
+                                            | "validation"
+                                    ) && !value.is_empty()
+                                    {
+                                        let compact = value.lines().take(8).collect::<Vec<_>>().join("; ");
+                                        if !compact.is_empty() {
+                                            summary.push(format!("{name}: {compact}"));
+                                        }
+                                    }
+                                }
+                                slice_details.push(format!(
+                                    "slice {index} ({}): {}",
+                                    macho_cpu(cpu),
+                                    summary.join(" | ")
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else {
+                validation.push(format!("architecture slice {index} is too short to contain a Mach-O magic"));
+            }
+            if slice_end <= offset {
+                validation.push(format!("architecture slice {index} has an invalid empty range"));
+            }
+        }
     }
+
+    slice_ranges.sort_unstable_by_key(|range| range.0);
+    for pair in slice_ranges.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            validation.push(format!(
+                "architecture slices {} and {} overlap",
+                pair[0].2,
+                pair[1].2
+            ));
+        }
+    }
+
     fields.push(("architectures", architectures.join("\n")));
+    fields.push((
+        "slice analysis",
+        if slice_details.is_empty() {
+            "no thin Mach-O architecture slices were parsed".to_string()
+        } else {
+            slice_details.join("\n")
+        },
+    ));
     fields.push((
         "validation",
         if validation.is_empty() {
-            "architecture slices passed basic file-range checks".to_string()
+            "architecture table, alignment, slice ranges and thin images passed basic bounds checks".to_string()
         } else {
             validation.join("; ")
         },
