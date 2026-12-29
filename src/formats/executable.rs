@@ -415,10 +415,16 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
     let mut import_budget = 8192_usize;
     if let Some((import_rva, import_size)) = directory_values.get(1).copied() {
         if import_rva != 0 && import_size != 0 {
-            if let Some(import_offset) = map_rva(import_rva, 20) {
+            if map_rva(import_rva, 20).is_some() {
                 for descriptor_index in 0..(u64::from(import_size) / 20).min(1024) {
-                    let Some(descriptor_offset) = import_offset.checked_add(descriptor_index * 20)
+                    let Some(descriptor_rva) = descriptor_index
+                        .checked_mul(20)
+                        .and_then(|delta| u64::from(import_rva).checked_add(delta))
+                        .and_then(|value| u32::try_from(value).ok())
                     else {
+                        break;
+                    };
+                    let Some(descriptor_offset) = map_rva(descriptor_rva, 20) else {
                         break;
                     };
                     let Some(descriptor) = read_at(file, file_size, descriptor_offset, 20)? else {
@@ -442,8 +448,17 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                     };
                     let width = if is_64 { 8 } else { 4 };
                     let mut names = Vec::new();
-                    if let Some(mut thunk_offset) = map_rva(thunk_rva, width) {
-                        for _ in 0..2048.min(import_budget) {
+                    if map_rva(thunk_rva, width).is_some() {
+                        for thunk_index in 0..2048.min(import_budget) {
+                            let Some(current_thunk_rva) = u64::from(thunk_rva)
+                                .checked_add((thunk_index * width) as u64)
+                                .and_then(|value| u32::try_from(value).ok())
+                            else {
+                                break;
+                            };
+                            let Some(thunk_offset) = map_rva(current_thunk_rva, width) else {
+                                break;
+                            };
                             let Some(thunk) = read_at(file, file_size, thunk_offset, width)? else {
                                 break;
                             };
@@ -474,10 +489,6 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                             }
                             import_total += 1;
                             import_budget = import_budget.saturating_sub(1);
-                            thunk_offset = match thunk_offset.checked_add(width as u64) {
-                                Some(value) => value,
-                                None => break,
-                            };
                         }
                     }
                     let preview = names
@@ -531,10 +542,22 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                         "{function_count} functions, {name_count} named exports"
                     ));
                     for index in 0..name_count.min(64) {
-                        let name_entry =
-                            map_rva(names_rva.saturating_add(index.saturating_mul(4)), 4);
-                        let ordinal_entry =
-                            map_rva(ordinals_rva.saturating_add(index.saturating_mul(2)), 2);
+                        let Some(name_entry_rva) = index
+                            .checked_mul(4)
+                            .and_then(|delta| names_rva.checked_add(delta))
+                        else {
+                            export_lines.push("export name-table RVA overflow".to_string());
+                            break;
+                        };
+                        let Some(ordinal_entry_rva) = index
+                            .checked_mul(2)
+                            .and_then(|delta| ordinals_rva.checked_add(delta))
+                        else {
+                            export_lines.push("export ordinal-table RVA overflow".to_string());
+                            break;
+                        };
+                        let name_entry = map_rva(name_entry_rva, 4);
+                        let ordinal_entry = map_rva(ordinal_entry_rva, 2);
                         let (Some(name_entry), Some(ordinal_entry)) = (name_entry, ordinal_entry)
                         else {
                             break;
@@ -555,9 +578,15 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                                         ordinal, function_count
                                     ));
                                 } else {
-                                    let export_ordinal =
-                                        ordinal_base.saturating_add(u32::from(ordinal));
-                                    export_lines.push(format!("{export_ordinal}: {name}"));
+                                    if let Some(export_ordinal) =
+                                        ordinal_base.checked_add(u32::from(ordinal))
+                                    {
+                                        export_lines.push(format!("{export_ordinal}: {name}"));
+                                    } else {
+                                        export_lines.push(format!(
+                                            "export ordinal overflow for name {name}"
+                                        ));
+                                    }
                                 }
                             }
                         }
