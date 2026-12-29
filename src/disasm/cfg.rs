@@ -1037,4 +1037,34 @@ mod tests {
         assert_eq!(report.functions[0].blocks[0].instructions[0].flow, FlowKind::Return);
     }
 
+
+    #[test]
+    fn discovers_stripped_x86_functions_from_bounded_prologue_scan() {
+        let image = ExecutableImage {
+            path: "stripped.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            entrypoint_architecture: None,
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x3000,
+                bytes: vec![0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3],
+            }],
+            symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
+        assert!(report.functions.iter().any(|function| {
+            function.address == 0x3002 && function.source == "prologue-heuristic"
+        }));
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("lower-confidence")));
+    }
+
 }
