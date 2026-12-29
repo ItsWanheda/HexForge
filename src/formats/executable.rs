@@ -4865,4 +4865,127 @@ mod tests {
         drop(file);
         fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn parses_pe_bound_import_module_names() {
+        let mut bytes = vec![0_u8; 0x300];
+        bytes[0x100..0x104].copy_from_slice(&0x12345678_u32.to_le_bytes());
+        bytes[0x104..0x106].copy_from_slice(&0x20_u16.to_le_bytes());
+        bytes[0x106..0x108].copy_from_slice(&0_u16.to_le_bytes());
+        bytes[0x120..0x12A].copy_from_slice(b"bound.dll\0");
+        let size = bytes.len() as u64;
+        let map = AddressMap::new(
+            0x100,
+            size,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x200,
+                file_start: FileOffset(0x100),
+                file_size: 0x200,
+            }],
+        );
+        let mut reader = std::io::Cursor::new(bytes);
+        let (lines, errors) =
+            pe_bound_import_report(&mut reader, size, &map, 0x1000, 16).unwrap();
+        assert!(errors.is_empty());
+        assert!(lines.iter().any(|line| line.contains("bound.dll")));
+    }
+
+    #[test]
+    fn parses_pe_delay_import_descriptors() {
+        let mut bytes = vec![0_u8; 0x300];
+        bytes[0x100..0x104].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x104..0x108].copy_from_slice(&0x1040_u32.to_le_bytes());
+        bytes[0x10C..0x110].copy_from_slice(&0x1050_u32.to_le_bytes());
+        bytes[0x140..0x14A].copy_from_slice(b"delay.dll\0");
+        let size = bytes.len() as u64;
+        let map = AddressMap::new(
+            0x100,
+            size,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x200,
+                file_start: FileOffset(0x100),
+                file_size: 0x200,
+            }],
+        );
+        let mut reader = std::io::Cursor::new(bytes);
+        let (lines, errors) =
+            pe_delay_import_report(&mut reader, size, &map, 0x1000, 64, false, 0x400000)
+                .unwrap();
+        assert!(errors.is_empty());
+        assert!(lines.iter().any(|line| line.contains("delay.dll")));
+    }
+
+    #[test]
+    fn parses_pe_clr_header_and_checks_metadata_range() {
+        let mut bytes = vec![0_u8; 0x300];
+        bytes[0x100..0x104].copy_from_slice(&72_u32.to_le_bytes());
+        bytes[0x104..0x106].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[0x106..0x108].copy_from_slice(&5_u16.to_le_bytes());
+        bytes[0x108..0x10C].copy_from_slice(&0x1060_u32.to_le_bytes());
+        bytes[0x10C..0x110].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[0x110..0x114].copy_from_slice(&1_u32.to_le_bytes());
+        let size = bytes.len() as u64;
+        let map = AddressMap::new(
+            0x100,
+            size,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x200,
+                file_start: FileOffset(0x100),
+                file_size: 0x200,
+            }],
+        );
+        let mut reader = std::io::Cursor::new(bytes);
+        let (lines, errors) =
+            pe_clr_report(&mut reader, size, &map, 0x1000, 72).unwrap();
+        assert!(errors.is_empty());
+        assert!(lines.iter().any(|line| line.contains("runtime 2.5")));
+        assert!(lines.iter().any(|line| line.contains("metadata RVA 0x1060")));
+    }
+
+    #[test]
+    fn parses_pe_rich_header_product_build_records() {
+        let mut bytes = vec![0_u8; 0x100];
+        let key = 0x12345678_u32;
+        bytes[0x50..0x54].copy_from_slice(&(0x536E6144_u32 ^ key).to_le_bytes());
+        for offset in [0x54, 0x58, 0x5C] {
+            bytes[offset..offset + 4].copy_from_slice(&key.to_le_bytes());
+        }
+        bytes[0x60..0x64].copy_from_slice(&(0x00100002_u32 ^ key).to_le_bytes());
+        bytes[0x64..0x68].copy_from_slice(&(10_u32 ^ key).to_le_bytes());
+        bytes[0x68..0x6C].copy_from_slice(b"Rich");
+        bytes[0x6C..0x70].copy_from_slice(&key.to_le_bytes());
+        let size = bytes.len() as u64;
+        let mut reader = std::io::Cursor::new(bytes);
+        let (lines, errors) = pe_rich_header_report(&mut reader, size, 0x100).unwrap();
+        assert!(errors.is_empty());
+        assert!(lines.iter().any(|line| line.contains("product 16 | build 2 | count 10")));
+    }
+
+    #[test]
+    fn parses_pe_amd64_runtime_function_entries() {
+        let mut bytes = vec![0_u8; 0x300];
+        bytes[0x100..0x104].copy_from_slice(&0x1080_u32.to_le_bytes());
+        bytes[0x104..0x108].copy_from_slice(&0x1090_u32.to_le_bytes());
+        bytes[0x108..0x10C].copy_from_slice(&0x10A0_u32.to_le_bytes());
+        let size = bytes.len() as u64;
+        let map = AddressMap::new(
+            0x100,
+            size,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x200,
+                file_start: FileOffset(0x100),
+                file_size: 0x200,
+            }],
+        );
+        let mut reader = std::io::Cursor::new(bytes);
+        let (lines, errors) =
+            pe_exception_report(&mut reader, size, &map, 0x1000, 12, 0x8664).unwrap();
+        assert!(errors.is_empty());
+        assert!(lines.iter().any(|line| line.contains("0x1080..0x1090")));
+    }
+
 }
