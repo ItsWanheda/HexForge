@@ -173,7 +173,7 @@ impl Function {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CrossReference {
     pub from: u64,
     pub to: u64,
