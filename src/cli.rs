@@ -253,8 +253,14 @@ pub enum Commands {
         #[arg(long, default_value_t = 250000)]
         max_instructions: usize,
         /// Emit a Graphviz DOT control-flow graph instead of text or JSON.
-        #[arg(long, conflicts_with = "json")]
+        #[arg(long, conflicts_with_all = ["json", "asm", "call_graph_dot"])]
         dot: bool,
+        /// Emit a GNU-style assembly listing.
+        #[arg(long, conflicts_with_all = ["json", "dot", "call_graph_dot"])]
+        asm: bool,
+        /// Emit a function call-graph DOT document.
+        #[arg(long, conflicts_with_all = ["json", "dot", "asm"])]
+        call_graph_dot: bool,
     },
 
     /// Analyze PE, ELF, Mach-O, PNG, ZIP, and PDF structure, including executable tables.
