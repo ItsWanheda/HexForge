@@ -260,8 +260,9 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
         (3, 1, 1) => "qemu-i386",
         (62, 2, 1) => "qemu-x86_64",
         (40, 1, 1) => "qemu-arm",
-        // Current QEMU uses qemu-aarch64 for little- and big-endian ELF.
-        (183, 2, 1 | 2) => "qemu-aarch64",
+        (183, 2, 1) => "qemu-aarch64",
+        // Retained by current QEMU as a compatibility alias for big-endian ELF.
+        (183, 2, 2) => "qemu-aarch64_be",
         (8, 1, 1) if mips_n32 => "qemu-mipsn32el",
         (8, 1, 2) if mips_n32 => "qemu-mipsn32",
         (8, 1, 1) => "qemu-mipsel",
@@ -695,6 +696,16 @@ mod tests {
         for path in [ppc_little, x86_big, riscv_big] {
             fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn maps_big_endian_aarch64_to_compatibility_emulator() {
+        let little = elf_fixture(2, 1, 183);
+        let big = elf_fixture(2, 2, 183);
+        assert_eq!(detect_elf_target(&little).unwrap().emulator, "qemu-aarch64");
+        assert_eq!(detect_elf_target(&big).unwrap().emulator, "qemu-aarch64_be");
+        fs::remove_file(little).unwrap();
+        fs::remove_file(big).unwrap();
     }
 
     #[test]
