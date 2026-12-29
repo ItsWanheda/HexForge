@@ -243,10 +243,7 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
     file.read_exact(&mut bytes[20..header_size])?;
     let file_type = read_u16(&bytes, 16, endian)?;
     if !matches!(file_type, 2 | 3) {
-        return Err(invalid(
-            "QEMU user-mode requires an ELF executable or PIE image",
-        )
-        .into());
+        return Err(invalid("QEMU user-mode requires an ELF executable or PIE image").into());
     }
     let entry_width = if class == 1 { 4 } else { 8 };
     if bytes[24..24 + entry_width].iter().all(|byte| *byte == 0) {
