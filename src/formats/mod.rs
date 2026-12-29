@@ -1,6 +1,7 @@
 pub mod elf;
 pub mod executable;
 pub mod macho;
+pub mod model;
 pub mod pe;
 pub mod png;
 pub mod zip;
