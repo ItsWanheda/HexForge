@@ -1,6 +1,20 @@
 name: Fuzzing
 
 on:
+  push:
+    branches:
+      - feat/hexforge-reverse-engineering-platform
+    paths:
+      - "src/**/*.rs"
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+  pull_request:
+    branches:
+      - feat/hexforge-reverse-engineering-platform
+    paths:
+      - "src/**/*.rs"
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
   workflow_dispatch:
   schedule:
     - cron: "41 6 * * 2"
