@@ -157,7 +157,7 @@ fn filter_regions(
             .map_err(|_| "region end does not fit this platform")?;
         let virtual_address = region
             .virtual_address
-            .checked_add((start - region_start) as u64)
+            .checked_add(start - region_start)
             .ok_or_else(|| format!("{} virtual address overflows", region.name))?;
         filtered.push(CodeRegion {
             name: region.name.clone(),
@@ -481,9 +481,8 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     let mut phnum = usize::from(read_u16(data, if is_64 { 56 } else { 44 }, little).unwrap_or(0));
     let shentsize = usize::from(read_u16(data, if is_64 { 58 } else { 46 }, little).unwrap_or(0));
     let mut shnum = usize::from(read_u16(data, if is_64 { 60 } else { 48 }, little).unwrap_or(0));
-    let mut shstrndx =
-        usize::from(read_u16(data, if is_64 { 62 } else { 50 }, little).unwrap_or(0));
-    if phnum == 0xFFFF || (shnum == 0 && shoff != 0) || shstrndx == 0xFFFF {
+    let raw_shstrndx = read_u16(data, if is_64 { 62 } else { 50 }, little).unwrap_or(0);
+    if phnum == 0xFFFF || (shnum == 0 && shoff != 0) || raw_shstrndx == 0xFFFF {
         if shoff == 0 || shentsize < if is_64 { 64 } else { 40 } {
             return Err("ELF extended numbering requires section header zero".to_string());
         }
@@ -496,11 +495,6 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             } else {
                 shnum
             };
-            shstrndx = if shstrndx == 0xFFFF {
-                read_u32(data, zero_offset.saturating_add(40), little).unwrap_or(u32::MAX) as usize
-            } else {
-                shstrndx
-            };
             phnum = if phnum == 0xFFFF {
                 read_u32(data, zero_offset.saturating_add(44), little).unwrap_or(u32::MAX) as usize
             } else {
@@ -511,11 +505,6 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                 read_u32(data, zero_offset.saturating_add(20), little).unwrap_or(u32::MAX) as usize
             } else {
                 shnum
-            };
-            shstrndx = if shstrndx == 0xFFFF {
-                read_u32(data, zero_offset.saturating_add(24), little).unwrap_or(u32::MAX) as usize
-            } else {
-                shstrndx
             };
             phnum = if phnum == 0xFFFF {
                 read_u32(data, zero_offset.saturating_add(28), little).unwrap_or(u32::MAX) as usize
@@ -951,13 +940,12 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                 if section_count > MAX_REGIONS {
                     return Err("Mach-O section count exceeds parser limit".to_string());
                 }
-                if sections_offset
-                    .checked_add(section_count.saturating_mul(section_width))
-                    .is_none_or(|end| end > cmd.len())
+                if section_count > 0
+                    && sections_offset
+                        .checked_add(section_count.saturating_mul(section_width))
+                        .is_none_or(|end| end > cmd.len())
                 {
-                    if section_count > 0 {
-                        return Err("Mach-O segment section table is truncated".to_string());
-                    }
+                    return Err("Mach-O segment section table is truncated".to_string());
                 }
             }
             0x2 if size >= 24 => {
