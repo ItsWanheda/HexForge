@@ -1,5 +1,4 @@
 use crate::output::JsonValue;
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -406,8 +405,8 @@ mod tests {
         bytes[40..44].copy_from_slice(&44_u32.to_le_bytes());
         bytes[44..46].copy_from_slice(&9_u16.to_le_bytes());
         bytes[52..56].copy_from_slice(&10_u32.to_le_bytes());
-        bytes[56..60].copy_from_slice(&0x1DB1_u32.to_le_bytes());
-        bytes[60..64].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[56..60].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[60..64].copy_from_slice(&19045_u32.to_le_bytes());
         bytes[64..68].copy_from_slice(&2_u32.to_le_bytes());
         bytes
     }
