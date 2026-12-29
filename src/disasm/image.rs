@@ -1,4 +1,4 @@
-use super::model::{CodeRegion, DisasmArchitecture, ExecutableImage, FunctionSymbol};
+use super::model::{CodeRegion, DataSymbol, DisasmArchitecture, ExecutableImage, FunctionSymbol};
 use crate::formats::model::Endianness;
 use std::fs;
 use std::path::Path;
@@ -93,6 +93,7 @@ pub fn load_image_from_bytes(
             entrypoint_architecture: None,
             regions: vec![region],
             symbols: Vec::new(),
+            data_symbols: Vec::new(),
             warnings: vec![
                 "raw input has no executable metadata; address and architecture are user-supplied"
                     .to_string(),
@@ -301,6 +302,119 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     }
 
     let mut symbols = Vec::new();
+    let mut data_symbols = Vec::new();
+    let import_rva = u32le(optional, directory_offset + 8).unwrap_or(0);
+    let import_size = u32le(optional, directory_offset + 12).unwrap_or(0);
+    if import_rva != 0 && import_size >= 20 {
+        let width = if is_64 { 8_usize } else { 4_usize };
+        let ordinal_flag = if is_64 { 1_u64 << 63 } else { 1_u64 << 31 };
+        let descriptor_count = (import_size as usize / 20).min(1024);
+        let mut total_imports = 0_usize;
+        for descriptor_index in 0..descriptor_count {
+            let Some(descriptor_rva) = (descriptor_index as u32)
+                .checked_mul(20)
+                .and_then(|delta| import_rva.checked_add(delta))
+            else {
+                break;
+            };
+            let Some(descriptor_offset) = pe_rva_to_offset(
+                descriptor_rva,
+                20,
+                header_size,
+                data.len() as u64,
+                &section_maps,
+            ) else {
+                break;
+            };
+            let Some(descriptor) = data.get(descriptor_offset..descriptor_offset + 20) else {
+                break;
+            };
+            let original_thunk = u32le(descriptor, 0).unwrap_or(0);
+            let name_rva = u32le(descriptor, 12).unwrap_or(0);
+            let first_thunk = u32le(descriptor, 16).unwrap_or(0);
+            if original_thunk == 0 && name_rva == 0 && first_thunk == 0 {
+                break;
+            }
+            let Some(dll_name) = read_pe_rva_c_string(
+                data,
+                name_rva,
+                header_size,
+                &section_maps,
+            ) else {
+                continue;
+            };
+            let lookup_rva = if original_thunk != 0 {
+                original_thunk
+            } else {
+                first_thunk
+            };
+            if lookup_rva == 0 || first_thunk == 0 {
+                continue;
+            }
+            for thunk_index in 0..4096_usize {
+                if total_imports >= 8192 {
+                    break;
+                }
+                let delta = (thunk_index as u64).saturating_mul(width as u64);
+                let Some(current_lookup_rva) = u64::from(lookup_rva)
+                    .checked_add(delta)
+                    .and_then(|value| u32::try_from(value).ok())
+                else {
+                    break;
+                };
+                let Some(lookup_offset) = pe_rva_to_offset(
+                    current_lookup_rva,
+                    width,
+                    header_size,
+                    data.len() as u64,
+                    &section_maps,
+                ) else {
+                    break;
+                };
+                let value = if is_64 {
+                    u64le(data, lookup_offset).unwrap_or(0)
+                } else {
+                    u64::from(u32le(data, lookup_offset).unwrap_or(0))
+                };
+                if value == 0 {
+                    break;
+                }
+                let import_name = if value & ordinal_flag != 0 {
+                    format!("ordinal_{}", value & 0xFFFF)
+                } else {
+                    let Ok(name_rva) = u32::try_from(value) else {
+                        break;
+                    };
+                    let Some(name_data_rva) = name_rva.checked_add(2) else {
+                        break;
+                    };
+                    read_pe_rva_c_string(
+                        data,
+                        name_data_rva,
+                        header_size,
+                        &section_maps,
+                    )
+                    .unwrap_or_else(|| format!("unresolved_{thunk_index}"))
+                };
+                let Some(iat_rva) = u64::from(first_thunk)
+                    .checked_add(delta)
+                    .and_then(|value| u32::try_from(value).ok())
+                else {
+                    break;
+                };
+                if let Some(address) = image_base.checked_add(u64::from(iat_rva)) {
+                    data_symbols.push(DataSymbol {
+                        address,
+                        name: format!("{dll_name}!{import_name}"),
+                    });
+                }
+                total_imports = total_imports.saturating_add(1);
+            }
+            if total_imports >= 8192 {
+                break;
+            }
+        }
+    }
     if export_rva != 0 && export_size >= 40 {
         if let Some(export_offset) = pe_rva_to_offset(
             export_rva,
@@ -411,6 +525,7 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             .then_some(architecture),
         regions,
         symbols,
+        data_symbols,
         warnings,
     })
 }
@@ -431,6 +546,32 @@ fn pe_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
         // safely provide. Refuse to guess rather than silently misdecode.
         _ => None,
     }
+}
+
+
+fn read_pe_rva_c_string(
+    data: &[u8],
+    rva: u32,
+    header_size: u32,
+    sections: &[(u32, u32, u32, u32)],
+) -> Option<String> {
+    let mut bytes = Vec::new();
+    for index in 0..4096_u32 {
+        let current_rva = rva.checked_add(index)?;
+        let offset = pe_rva_to_offset(
+            current_rva,
+            1,
+            header_size,
+            data.len() as u64,
+            sections,
+        )?;
+        let byte = *data.get(offset)?;
+        if byte == 0 {
+            return Some(String::from_utf8_lossy(&bytes).into_owned());
+        }
+        bytes.push(byte);
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn pe_rva_to_offset(
@@ -636,6 +777,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         entrypoint_architecture,
         regions,
         symbols,
+        data_symbols: Vec::new(),
         warnings,
     })
 }
@@ -1159,6 +1301,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         entrypoint_architecture: None,
         regions,
         symbols,
+        data_symbols: Vec::new(),
         warnings,
     })
 }
