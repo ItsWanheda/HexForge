@@ -311,7 +311,6 @@ fn emits_assembly_and_call_graph_exports() {
     fs::remove_file(path).expect("remove raw fixture");
 }
 
-
 #[test]
 fn edits_bytes_to_a_new_file_and_preserves_the_original() {
     let input = fixture(&[0xAA, 0xBB, 0xCC, 0xDD]);
@@ -346,7 +345,10 @@ fn edits_bytes_to_a_new_file_and_preserves_the_original() {
     assert_eq!(report["changed_bytes"], 2);
     assert_eq!(report["verified"], true);
     assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0xBB, 0xCC, 0xDD]);
-    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAA, 0x90, 0xC3, 0xDD]);
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        vec![0xAA, 0x90, 0xC3, 0xDD]
+    );
 
     fs::remove_file(input).unwrap();
     fs::remove_file(output_path).unwrap();
