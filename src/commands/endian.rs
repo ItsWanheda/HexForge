@@ -32,9 +32,7 @@ pub fn run(
         IntegerType::I8 | IntegerType::I16 | IntegerType::I32 | IntegerType::I64
     );
     let decimal = match integer_type {
-        IntegerType::U8 | IntegerType::U16 | IntegerType::U32 | IntegerType::U64 => {
-            raw.to_string()
-        }
+        IntegerType::U8 | IntegerType::U16 | IntegerType::U32 | IntegerType::U64 => raw.to_string(),
         IntegerType::I8 => (raw as u8 as i8).to_string(),
         IntegerType::I16 => (raw as u16 as i16).to_string(),
         IntegerType::I32 => (raw as u32 as i32).to_string(),
