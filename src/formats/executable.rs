@@ -3485,6 +3485,7 @@ fn inspect_macho_fat<R: Read + Seek>(
                         if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)? {
                             let mut bounded = BoundedSliceReader::new(file, offset, size);
                             if let Some(report) = inspect_macho(&mut bounded, &slice_prefix, size)? {
+                                let image_format = report.format;
                                 let mut summary = Vec::new();
                                 for (name, value) in report.fields {
                                     if matches!(
@@ -3509,7 +3510,7 @@ fn inspect_macho_fat<R: Read + Seek>(
                                     }
                                 }
                                 slice_details.push(format!(
-                                    "slice {index} ({}): {}",
+                                    "slice {index} ({}; {image_format}): {}",
                                     macho_cpu(cpu),
                                     summary.join(" | ")
                                 ));
