@@ -42,11 +42,10 @@ pub use loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
 pub use patch::{apply_patch_copy, PatchError, PatchOperation, PatchReport, PatchSet};
 pub use project::{
     ArtifactFingerprint, ArtifactRevision, CodeComment, FunctionLabel, FunctionPrototype,
-    PatchHistoryEntry, PatchHistoryOperation, Project, ProjectAnalysisSnapshot,
-    ProjectAnnotations, ProjectBookmark, ProjectError, ProjectOptions, ProjectStore,
-    StructureDefinition, StructureField, TargetVerification, UserCrossReference,
-    MAX_ANNOTATION_TEXT_BYTES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_NAME_BYTES,
-    PROJECT_SCHEMA_VERSION,
+    PatchHistoryEntry, PatchHistoryOperation, Project, ProjectAnalysisSnapshot, ProjectAnnotations,
+    ProjectBookmark, ProjectError, ProjectOptions, ProjectStore, StructureDefinition,
+    StructureField, TargetVerification, UserCrossReference, MAX_ANNOTATION_TEXT_BYTES,
+    MAX_PROJECT_FILE_BYTES, MAX_PROJECT_NAME_BYTES, PROJECT_SCHEMA_VERSION,
 };
 pub use report::WorkbenchReport;
 

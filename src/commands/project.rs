@@ -44,14 +44,20 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
             emit_project(&project, &output, json_output, "created");
             Ok(())
         }
-        ProjectCommands::Relink { project: path, file } => {
+        ProjectCommands::Relink {
+            project: path,
+            file,
+        } => {
             let mut project = ProjectStore::load(&path)?;
             project.relink_target(&file)?;
             ProjectStore::save(&path, &mut project)?;
             emit_project(&project, &path, json_output, "relinked");
             Ok(())
         }
-        ProjectCommands::AcceptTarget { project: path, file } => {
+        ProjectCommands::AcceptTarget {
+            project: path,
+            file,
+        } => {
             let mut project = ProjectStore::load(&path)?;
             project.accept_changed_target(&file)?;
             ProjectStore::save(&path, &mut project)?;
@@ -85,7 +91,14 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
             } else {
                 println!("Project: {}", project.name());
                 println!("Target: {}", verification.path);
-                println!("Fingerprint: {}", if verification.matches { "matches" } else { "MISMATCH" });
+                println!(
+                    "Fingerprint: {}",
+                    if verification.matches {
+                        "matches"
+                    } else {
+                        "MISMATCH"
+                    }
+                );
                 println!("Expected SHA-256: {}", verification.expected_sha256);
                 println!("Observed SHA-256: {}", verification.observed_sha256);
             }
@@ -115,7 +128,11 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
                     })
                 );
             } else {
-                println!("Project: {} (revision {})", project.name(), project.revision());
+                println!(
+                    "Project: {} (revision {})",
+                    project.name(),
+                    project.revision()
+                );
                 println!("Target: {}", project.artifact().path);
                 println!("Analysis snapshot saved.");
                 print!("{}", result.to_text());
@@ -152,14 +169,25 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
             emit_annotation(&project, "prototype", "saved", json_output);
             Ok(())
         }
-        ProjectCommands::PrototypeRemove { project: path, address } => {
+        ProjectCommands::PrototypeRemove {
+            project: path,
+            address,
+        } => {
             let mut project = ProjectStore::load(&path)?;
             let removed = project.remove_prototype(address);
             ProjectStore::save(&path, &mut project)?;
-            emit_annotation(&project, "prototype", if removed { "removed" } else { "not-found" }, json_output);
+            emit_annotation(
+                &project,
+                "prototype",
+                if removed { "removed" } else { "not-found" },
+                json_output,
+            );
             Ok(())
         }
-        ProjectCommands::StructureSet { project: path, definition } => {
+        ProjectCommands::StructureSet {
+            project: path,
+            definition,
+        } => {
             let metadata = std::fs::metadata(&definition)?;
             if metadata.len() > 1024 * 1024 {
                 return Err("structure definition JSON exceeds the 1 MiB input limit".into());
@@ -172,25 +200,54 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
             emit_annotation(&project, "structure", "saved", json_output);
             Ok(())
         }
-        ProjectCommands::StructureRemove { project: path, name } => {
+        ProjectCommands::StructureRemove {
+            project: path,
+            name,
+        } => {
             let mut project = ProjectStore::load(&path)?;
             let removed = project.remove_structure(&name);
             ProjectStore::save(&path, &mut project)?;
-            emit_annotation(&project, "structure", if removed { "removed" } else { "not-found" }, json_output);
+            emit_annotation(
+                &project,
+                "structure",
+                if removed { "removed" } else { "not-found" },
+                json_output,
+            );
             Ok(())
         }
-        ProjectCommands::XrefAdd { project: path, from, to, kind, note } => {
+        ProjectCommands::XrefAdd {
+            project: path,
+            from,
+            to,
+            kind,
+            note,
+        } => {
             let mut project = ProjectStore::load(&path)?;
-            project.add_cross_reference(UserCrossReference { from, to, kind, note })?;
+            project.add_cross_reference(UserCrossReference {
+                from,
+                to,
+                kind,
+                note,
+            })?;
             ProjectStore::save(&path, &mut project)?;
             emit_annotation(&project, "xref", "saved", json_output);
             Ok(())
         }
-        ProjectCommands::XrefRemove { project: path, from, to, kind } => {
+        ProjectCommands::XrefRemove {
+            project: path,
+            from,
+            to,
+            kind,
+        } => {
             let mut project = ProjectStore::load(&path)?;
             let removed = project.remove_cross_reference(from, to, &kind);
             ProjectStore::save(&path, &mut project)?;
-            emit_annotation(&project, "xref", if removed { "removed" } else { "not-found" }, json_output);
+            emit_annotation(
+                &project,
+                "xref",
+                if removed { "removed" } else { "not-found" },
+                json_output,
+            );
             Ok(())
         }
         ProjectCommands::Label {
@@ -243,14 +300,14 @@ pub fn run(action: ProjectCommands, json_output: bool) -> Result<(), Box<dyn Err
                     })
                 );
             } else {
-                println!("Saved comment {id} in project revision {}.", project.revision());
+                println!(
+                    "Saved comment {id} in project revision {}.",
+                    project.revision()
+                );
             }
             Ok(())
         }
-        ProjectCommands::CommentRemove {
-            project: path,
-            id,
-        } => {
+        ProjectCommands::CommentRemove { project: path, id } => {
             let mut project = ProjectStore::load(&path)?;
             let removed = project.remove_comment(&id);
             ProjectStore::save(&path, &mut project)?;
@@ -341,7 +398,10 @@ fn emit_project(project: &Project, path: &Path, json_output: bool, action: &str)
             project.annotations().cross_references.len(),
             project.annotations().patch_history.len()
         );
-        println!("Current analysis snapshot: {}", project.analysis_is_current());
+        println!(
+            "Current analysis snapshot: {}",
+            project.analysis_is_current()
+        );
     }
 }
 

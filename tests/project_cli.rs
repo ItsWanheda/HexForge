@@ -54,68 +54,127 @@ fn project_cli_persists_annotations_and_analysis_snapshot() {
     )
     .unwrap();
 
-    let mut create = strings(&[
-        "project", "create", "--name", "CLI workspace", "--output",
-    ]);
+    let mut create = strings(&["project", "create", "--name", "CLI workspace", "--output"]);
     create.push(project.display().to_string());
     create.push(target.display().to_string());
     create.extend(strings(&[
-        "--architecture", "x86-64", "--base-address", "0x401000",
+        "--architecture",
+        "x86-64",
+        "--base-address",
+        "0x401000",
     ]));
     let output = invoke(&create);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "label"]);
     args.push(project.display().to_string());
     args.extend(strings(&["--address", "0x401000", "--name", "entry"]));
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "comment-add"]);
     args.push(project.display().to_string());
-    args.extend(strings(&["--location", "0x401000", "--text", "review this entry"]));
+    args.extend(strings(&[
+        "--location",
+        "0x401000",
+        "--text",
+        "review this entry",
+    ]));
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "bookmark"]);
     args.push(project.display().to_string());
-    args.extend(strings(&["--address", "0x401000", "--title", "entry bookmark"]));
+    args.extend(strings(&[
+        "--address",
+        "0x401000",
+        "--title",
+        "entry bookmark",
+    ]));
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "prototype-set"]);
     args.push(project.display().to_string());
     args.extend(strings(&[
-        "--address", "0x401000", "--calling-convention", "sysv64",
-        "--return-type", "int", "--parameter", "count:u32",
+        "--address",
+        "0x401000",
+        "--calling-convention",
+        "sysv64",
+        "--return-type",
+        "int",
+        "--parameter",
+        "count:u32",
     ]));
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "structure-set"]);
     args.push(project.display().to_string());
     args.push(structure.display().to_string());
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "xref-add"]);
     args.push(project.display().to_string());
     args.extend(strings(&[
-        "--from", "0x401000", "--to", "0x401001",
-        "--kind", "manual-call", "--note", "confirmed",
+        "--from",
+        "0x401000",
+        "--to",
+        "0x401001",
+        "--kind",
+        "manual-call",
+        "--note",
+        "confirmed",
     ]));
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["project", "analyze"]);
     args.push(project.display().to_string());
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut args = strings(&["--json", "project", "show"]);
     args.push(project.display().to_string());
     let output = invoke(&args);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["name"], "CLI workspace");
     assert_eq!(value["analysis_snapshot_current"], true);
@@ -140,20 +199,26 @@ fn project_cli_distinguishes_changed_targets_and_supports_explicit_relink_or_acc
     let project = directory.path("session.hfp");
     fs::write(&target, b"same bytes").unwrap();
 
-    let mut create = strings(&[
-        "project", "create", "--name", "move test", "--output",
-    ]);
+    let mut create = strings(&["project", "create", "--name", "move test", "--output"]);
     create.push(project.display().to_string());
     create.push(target.display().to_string());
     let output = invoke(&create);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     fs::rename(&target, &moved).unwrap();
     let mut relink = strings(&["project", "relink"]);
     relink.push(project.display().to_string());
     relink.push(moved.display().to_string());
     let output = invoke(&relink);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     fs::write(&changed, b"new target bytes").unwrap();
     let mut changed_verify = strings(&["project", "verify"]);
@@ -164,13 +229,24 @@ fn project_cli_distinguishes_changed_targets_and_supports_explicit_relink_or_acc
     accept.push(project.display().to_string());
     accept.push(changed.display().to_string());
     let output = invoke(&accept);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let mut show = strings(&["--json", "project", "show"]);
     show.push(project.display().to_string());
     let output = invoke(&show);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["artifact_revisions"], 1);
-    assert_eq!(value["artifact"]["path"], fs::canonicalize(changed).unwrap().display().to_string());
+    assert_eq!(
+        value["artifact"]["path"],
+        fs::canonicalize(changed).unwrap().display().to_string()
+    );
 }

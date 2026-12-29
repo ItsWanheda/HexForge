@@ -52,10 +52,15 @@ impl fmt::Display for ProjectError {
             Self::Io(error) => write!(formatter, "project I/O failed: {error}"),
             Self::Invalid(message) => formatter.write_str(message),
             Self::UnsupportedSchema(version) => {
-                write!(formatter, "project schema version {version} is not supported")
+                write!(
+                    formatter,
+                    "project schema version {version} is not supported"
+                )
             }
             Self::Conflict(message) => write!(formatter, "project save conflict: {message}"),
-            Self::TargetMismatch(message) => write!(formatter, "project target mismatch: {message}"),
+            Self::TargetMismatch(message) => {
+                write!(formatter, "project target mismatch: {message}")
+            }
         }
     }
 }
@@ -64,7 +69,10 @@ impl Error for ProjectError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::Invalid(_) | Self::UnsupportedSchema(_) | Self::Conflict(_) | Self::TargetMismatch(_) => None,
+            Self::Invalid(_)
+            | Self::UnsupportedSchema(_)
+            | Self::Conflict(_)
+            | Self::TargetMismatch(_) => None,
         }
     }
 }
@@ -91,7 +99,9 @@ impl ArtifactFingerprint {
         let mut file = File::open(&canonical)?;
         let before = file.metadata()?;
         if !before.is_file() {
-            return Err(ProjectError::Invalid("project target must be a regular file".to_string()));
+            return Err(ProjectError::Invalid(
+                "project target must be a regular file".to_string(),
+            ));
         }
         let sha256 = hash_reader(&mut file)?;
         let after = fs::metadata(&canonical)?;
@@ -108,8 +118,7 @@ impl ArtifactFingerprint {
     }
 
     pub fn matches(&self, other: &Self) -> bool {
-        self.size_bytes == other.size_bytes
-            && self.sha256.eq_ignore_ascii_case(&other.sha256)
+        self.size_bytes == other.size_bytes && self.sha256.eq_ignore_ascii_case(&other.sha256)
     }
 }
 
@@ -150,7 +159,10 @@ impl Default for ProjectOptions {
 impl ProjectOptions {
     pub fn from_request(request: &AnalysisRequest) -> Self {
         Self {
-            architecture: request.image_options.architecture.map(|value| value.label().to_string()),
+            architecture: request
+                .image_options
+                .architecture
+                .map(|value| value.label().to_string()),
             endianness: request.image_options.endianness.map(|value| match value {
                 Endianness::Little => "little".to_string(),
                 Endianness::Big => "big".to_string(),
@@ -167,12 +179,22 @@ impl ProjectOptions {
     }
 
     pub fn to_request(&self) -> Result<AnalysisRequest, ProjectError> {
-        let architecture = self.architecture.as_deref().map(parse_architecture).transpose()?;
-        let endianness = self.endianness.as_deref().map(|value| match value {
-            "little" => Ok(Endianness::Little),
-            "big" => Ok(Endianness::Big),
-            other => Err(ProjectError::Invalid(format!("unsupported project endianness '{other}'"))),
-        }).transpose()?;
+        let architecture = self
+            .architecture
+            .as_deref()
+            .map(parse_architecture)
+            .transpose()?;
+        let endianness = self
+            .endianness
+            .as_deref()
+            .map(|value| match value {
+                "little" => Ok(Endianness::Little),
+                "big" => Ok(Endianness::Big),
+                other => Err(ProjectError::Invalid(format!(
+                    "unsupported project endianness '{other}'"
+                ))),
+            })
+            .transpose()?;
         let request = AnalysisRequest {
             image_options: crate::api::ImageLoadOptions {
                 architecture,
@@ -210,7 +232,9 @@ fn parse_architecture(value: &str) -> Result<DisasmArchitecture, ProjectError> {
         "PowerPC64" => Ok(DisasmArchitecture::PowerPc64),
         "RISC-V32" => Ok(DisasmArchitecture::RiscV32),
         "RISC-V64" => Ok(DisasmArchitecture::RiscV64),
-        other => Err(ProjectError::Invalid(format!("unsupported project architecture '{other}'"))),
+        other => Err(ProjectError::Invalid(format!(
+            "unsupported project architecture '{other}'"
+        ))),
     }
 }
 
@@ -503,7 +527,8 @@ impl Project {
         let observed = ArtifactFingerprint::capture(new_path)?;
         if !self.document.artifact.matches(&observed) {
             return Err(ProjectError::TargetMismatch(
-                "the selected file does not match the project's recorded size and SHA-256".to_string(),
+                "the selected file does not match the project's recorded size and SHA-256"
+                    .to_string(),
             ));
         }
         self.document.artifact.path = observed.path;
@@ -534,10 +559,13 @@ impl Project {
         report: &AnalysisReport,
         completed_passes: Vec<String>,
     ) -> Result<(), ProjectError> {
-        let report_value: Value = serde_json::from_str(&report.json().to_json())
-            .map_err(|error| ProjectError::Invalid(format!("cannot encode analysis snapshot: {error}")))?;
-        let encoded = serde_json::to_vec(&report_value)
-            .map_err(|error| ProjectError::Invalid(format!("cannot encode analysis snapshot: {error}")))?;
+        let report_value: Value =
+            serde_json::from_str(&report.json().to_json()).map_err(|error| {
+                ProjectError::Invalid(format!("cannot encode analysis snapshot: {error}"))
+            })?;
+        let encoded = serde_json::to_vec(&report_value).map_err(|error| {
+            ProjectError::Invalid(format!("cannot encode analysis snapshot: {error}"))
+        })?;
         if encoded.len() > MAX_ANALYSIS_SNAPSHOT_BYTES {
             return Err(ProjectError::Invalid(format!(
                 "analysis snapshot exceeds the {}-byte project limit",
@@ -559,18 +587,33 @@ impl Project {
 
     pub fn upsert_label(&mut self, label: FunctionLabel) -> Result<(), ProjectError> {
         validate_text("label", &label.name, MAX_ANNOTATION_TEXT_BYTES, false)?;
-        if let Some(existing) = self.document.annotations.labels.iter_mut().find(|item| item.address == label.address) {
+        if let Some(existing) = self
+            .document
+            .annotations
+            .labels
+            .iter_mut()
+            .find(|item| item.address == label.address)
+        {
             *existing = label;
         } else {
-            ensure_capacity(self.document.annotations.labels.len(), MAX_LABELS, "function labels")?;
+            ensure_capacity(
+                self.document.annotations.labels.len(),
+                MAX_LABELS,
+                "function labels",
+            )?;
             self.document.annotations.labels.push(label);
-            self.document.annotations.labels.sort_by_key(|item| item.address);
+            self.document
+                .annotations
+                .labels
+                .sort_by_key(|item| item.address);
         }
         Ok(())
     }
 
     pub fn remove_label(&mut self, address: u64) -> bool {
-        remove_first(&mut self.document.annotations.labels, |item| item.address == address)
+        remove_first(&mut self.document.annotations.labels, |item| {
+            item.address == address
+        })
     }
 
     pub fn add_comment(
@@ -580,11 +623,17 @@ impl Project {
         text: impl Into<String>,
     ) -> Result<String, ProjectError> {
         if address.is_some() == file_offset.is_some() {
-            return Err(ProjectError::Invalid("a comment must have exactly one virtual address or file offset".to_string()));
+            return Err(ProjectError::Invalid(
+                "a comment must have exactly one virtual address or file offset".to_string(),
+            ));
         }
         let text = text.into();
         validate_text("comment", &text, MAX_ANNOTATION_TEXT_BYTES, false)?;
-        ensure_capacity(self.document.annotations.comments.len(), MAX_COMMENTS, "comments")?;
+        ensure_capacity(
+            self.document.annotations.comments.len(),
+            MAX_COMMENTS,
+            "comments",
+        )?;
         let id = new_id("comment");
         let now = now_ms();
         self.document.annotations.comments.push(CodeComment {
@@ -598,10 +647,20 @@ impl Project {
         Ok(id)
     }
 
-    pub fn update_comment(&mut self, id: &str, text: impl Into<String>) -> Result<bool, ProjectError> {
+    pub fn update_comment(
+        &mut self,
+        id: &str,
+        text: impl Into<String>,
+    ) -> Result<bool, ProjectError> {
         let text = text.into();
         validate_text("comment", &text, MAX_ANNOTATION_TEXT_BYTES, false)?;
-        if let Some(comment) = self.document.annotations.comments.iter_mut().find(|item| item.id == id) {
+        if let Some(comment) = self
+            .document
+            .annotations
+            .comments
+            .iter_mut()
+            .find(|item| item.id == id)
+        {
             comment.text = text;
             comment.updated_at_ms = now_ms();
             return Ok(true);
@@ -610,12 +669,19 @@ impl Project {
     }
 
     pub fn remove_comment(&mut self, id: &str) -> bool {
-        remove_first(&mut self.document.annotations.comments, |item| item.id == id)
+        remove_first(&mut self.document.annotations.comments, |item| {
+            item.id == id
+        })
     }
 
     pub fn upsert_bookmark(&mut self, mut bookmark: ProjectBookmark) -> Result<(), ProjectError> {
         validate_text("bookmark title", &bookmark.title, 1024, false)?;
-        validate_text("bookmark note", &bookmark.note, MAX_ANNOTATION_TEXT_BYTES, true)?;
+        validate_text(
+            "bookmark note",
+            &bookmark.note,
+            MAX_ANNOTATION_TEXT_BYTES,
+            true,
+        )?;
         if let Some(existing) = self
             .document
             .annotations
@@ -628,88 +694,164 @@ impl Project {
             }
             *existing = bookmark;
         } else {
-            ensure_capacity(self.document.annotations.bookmarks.len(), MAX_BOOKMARKS, "bookmarks")?;
+            ensure_capacity(
+                self.document.annotations.bookmarks.len(),
+                MAX_BOOKMARKS,
+                "bookmarks",
+            )?;
             if bookmark.created_at_ms == 0 {
                 bookmark.created_at_ms = now_ms();
             }
             self.document.annotations.bookmarks.push(bookmark);
-            self.document.annotations.bookmarks.sort_by_key(|item| item.address);
+            self.document
+                .annotations
+                .bookmarks
+                .sort_by_key(|item| item.address);
         }
         Ok(())
     }
 
     pub fn remove_bookmark(&mut self, address: u64) -> bool {
-        remove_first(&mut self.document.annotations.bookmarks, |item| item.address == address)
+        remove_first(&mut self.document.annotations.bookmarks, |item| {
+            item.address == address
+        })
     }
 
     pub fn upsert_prototype(&mut self, prototype: FunctionPrototype) -> Result<(), ProjectError> {
-        validate_text("calling convention", &prototype.calling_convention, 256, false)?;
+        validate_text(
+            "calling convention",
+            &prototype.calling_convention,
+            256,
+            false,
+        )?;
         validate_text("return type", &prototype.return_type, 1024, false)?;
         if prototype.parameters.len() > 256 {
-            return Err(ProjectError::Invalid("function prototypes are limited to 256 parameters".to_string()));
+            return Err(ProjectError::Invalid(
+                "function prototypes are limited to 256 parameters".to_string(),
+            ));
         }
         if prototype.parameters.len() > 256 {
-            return Err(ProjectError::Invalid("function prototypes are limited to 256 parameters".to_string()));
+            return Err(ProjectError::Invalid(
+                "function prototypes are limited to 256 parameters".to_string(),
+            ));
         }
         for parameter in &prototype.parameters {
             validate_text("parameter name", &parameter.name, 256, false)?;
             validate_text("parameter type", &parameter.type_name, 1024, false)?;
         }
-        if let Some(existing) = self.document.annotations.prototypes.iter_mut().find(|item| item.address == prototype.address) {
+        if let Some(existing) = self
+            .document
+            .annotations
+            .prototypes
+            .iter_mut()
+            .find(|item| item.address == prototype.address)
+        {
             *existing = prototype;
         } else {
-            ensure_capacity(self.document.annotations.prototypes.len(), MAX_PROTOTYPES, "function prototypes")?;
+            ensure_capacity(
+                self.document.annotations.prototypes.len(),
+                MAX_PROTOTYPES,
+                "function prototypes",
+            )?;
             self.document.annotations.prototypes.push(prototype);
-            self.document.annotations.prototypes.sort_by_key(|item| item.address);
+            self.document
+                .annotations
+                .prototypes
+                .sort_by_key(|item| item.address);
         }
         Ok(())
     }
 
     pub fn remove_prototype(&mut self, address: u64) -> bool {
-        remove_first(&mut self.document.annotations.prototypes, |item| item.address == address)
+        remove_first(&mut self.document.annotations.prototypes, |item| {
+            item.address == address
+        })
     }
 
     pub fn upsert_structure(&mut self, structure: StructureDefinition) -> Result<(), ProjectError> {
         validate_structure(&structure)?;
-        if let Some(existing) = self.document.annotations.structures.iter_mut().find(|item| item.name == structure.name) {
+        if let Some(existing) = self
+            .document
+            .annotations
+            .structures
+            .iter_mut()
+            .find(|item| item.name == structure.name)
+        {
             *existing = structure;
         } else {
-            ensure_capacity(self.document.annotations.structures.len(), MAX_STRUCTURES, "user structures")?;
+            ensure_capacity(
+                self.document.annotations.structures.len(),
+                MAX_STRUCTURES,
+                "user structures",
+            )?;
             self.document.annotations.structures.push(structure);
-            self.document.annotations.structures.sort_by(|left, right| left.name.cmp(&right.name));
+            self.document
+                .annotations
+                .structures
+                .sort_by(|left, right| left.name.cmp(&right.name));
         }
         Ok(())
     }
 
     pub fn remove_structure(&mut self, name: &str) -> bool {
-        remove_first(&mut self.document.annotations.structures, |item| item.name == name)
+        remove_first(&mut self.document.annotations.structures, |item| {
+            item.name == name
+        })
     }
 
     pub fn add_cross_reference(&mut self, xref: UserCrossReference) -> Result<(), ProjectError> {
         validate_text("cross-reference kind", &xref.kind, 128, false)?;
-        validate_text("cross-reference note", &xref.note, MAX_ANNOTATION_TEXT_BYTES, true)?;
-        if self.document.annotations.cross_references.iter().any(|item| item.from == xref.from && item.to == xref.to && item.kind == xref.kind) {
-            return Err(ProjectError::Invalid("that user cross-reference already exists".to_string()));
+        validate_text(
+            "cross-reference note",
+            &xref.note,
+            MAX_ANNOTATION_TEXT_BYTES,
+            true,
+        )?;
+        if self
+            .document
+            .annotations
+            .cross_references
+            .iter()
+            .any(|item| item.from == xref.from && item.to == xref.to && item.kind == xref.kind)
+        {
+            return Err(ProjectError::Invalid(
+                "that user cross-reference already exists".to_string(),
+            ));
         }
-        ensure_capacity(self.document.annotations.cross_references.len(), MAX_USER_XREFS, "user cross-references")?;
+        ensure_capacity(
+            self.document.annotations.cross_references.len(),
+            MAX_USER_XREFS,
+            "user cross-references",
+        )?;
         self.document.annotations.cross_references.push(xref);
-        self.document.annotations.cross_references.sort_by_key(|item| (item.from, item.to, item.kind.clone()));
+        self.document
+            .annotations
+            .cross_references
+            .sort_by_key(|item| (item.from, item.to, item.kind.clone()));
         Ok(())
     }
 
     pub fn remove_cross_reference(&mut self, from: u64, to: u64, kind: &str) -> bool {
-        remove_first(&mut self.document.annotations.cross_references, |item| item.from == from && item.to == to && item.kind == kind)
+        remove_first(&mut self.document.annotations.cross_references, |item| {
+            item.from == from && item.to == to && item.kind == kind
+        })
     }
 
     /// Append patch provenance only when its before-hash identifies this project's
     /// current target. Patch bytes are recorded as hex; the actual edited file stays
     /// separate and is never embedded in the project.
-    pub fn record_patch(&mut self, report: &PatchReport, patch_set: &PatchSet) -> Result<(), ProjectError> {
+    pub fn record_patch(
+        &mut self,
+        report: &PatchReport,
+        patch_set: &PatchSet,
+    ) -> Result<(), ProjectError> {
         if patch_set.is_empty()
             || patch_set.len() > MAX_PATCH_RECORDS_PER_ENTRY
             || patch_set.len() != report.operation_count
         {
-            return Err(ProjectError::Invalid("patch history entry has an invalid operation count".to_string()));
+            return Err(ProjectError::Invalid(
+                "patch history entry has an invalid operation count".to_string(),
+            ));
         }
         let source = ArtifactFingerprint::capture(Path::new(&self.document.artifact.path))?;
         let expected_input_path = fs::canonicalize(&self.document.artifact.path)?;
@@ -719,7 +861,8 @@ impl Project {
             || reported_input_path != expected_input_path
         {
             return Err(ProjectError::TargetMismatch(
-                "patch source file and SHA-256 do not match the project's current artifact".to_string(),
+                "patch source file and SHA-256 do not match the project's current artifact"
+                    .to_string(),
             ));
         }
         let output = ArtifactFingerprint::capture(&report.output_path)?;
@@ -743,21 +886,32 @@ impl Project {
                 ));
             }
         }
-        ensure_capacity(self.document.annotations.patch_history.len(), MAX_PATCH_HISTORY, "patch history entries")?;
-        let operations = patch_set.operations().iter().map(|operation| PatchHistoryOperation {
-            offset: operation.offset(),
-            expected_hex: operation.expected().map(encode_hex),
-            replacement_hex: encode_hex(operation.replacement()),
-        }).collect();
-        self.document.annotations.patch_history.push(PatchHistoryEntry {
-            id: new_id("patch"),
-            created_at_ms: now_ms(),
-            source_sha256: report.sha256_before.clone(),
-            output_path: report.output_path.display().to_string(),
-            output_sha256: report.sha256_after.clone(),
-            changed_bytes: report.changed_bytes,
-            operations,
-        });
+        ensure_capacity(
+            self.document.annotations.patch_history.len(),
+            MAX_PATCH_HISTORY,
+            "patch history entries",
+        )?;
+        let operations = patch_set
+            .operations()
+            .iter()
+            .map(|operation| PatchHistoryOperation {
+                offset: operation.offset(),
+                expected_hex: operation.expected().map(encode_hex),
+                replacement_hex: encode_hex(operation.replacement()),
+            })
+            .collect();
+        self.document
+            .annotations
+            .patch_history
+            .push(PatchHistoryEntry {
+                id: new_id("patch"),
+                created_at_ms: now_ms(),
+                source_sha256: report.sha256_before.clone(),
+                output_path: report.output_path.display().to_string(),
+                output_sha256: report.sha256_after.clone(),
+                changed_bytes: report.changed_bytes,
+                operations,
+            });
         Ok(())
     }
 
@@ -769,28 +923,39 @@ impl Project {
         let version = value
             .get("schema_version")
             .and_then(Value::as_u64)
-            .ok_or_else(|| ProjectError::Invalid("project file is missing an unsigned schema_version".to_string()))?;
+            .ok_or_else(|| {
+                ProjectError::Invalid(
+                    "project file is missing an unsigned schema_version".to_string(),
+                )
+            })?;
         match version {
             0 => {
                 let migrated = migrate_v0(value)?;
                 validate_project(&migrated)?;
-                Ok((Self {
-                    document: migrated,
-                    storage_path: None,
-                    storage_digest: None,
-                    migrated: true,
-                }, true))
+                Ok((
+                    Self {
+                        document: migrated,
+                        storage_path: None,
+                        storage_digest: None,
+                        migrated: true,
+                    },
+                    true,
+                ))
             }
             1 => {
-                let document: ProjectDocument = serde_json::from_value(value)
-                    .map_err(|error| ProjectError::Invalid(format!("invalid project JSON: {error}")))?;
+                let document: ProjectDocument = serde_json::from_value(value).map_err(|error| {
+                    ProjectError::Invalid(format!("invalid project JSON: {error}"))
+                })?;
                 validate_project(&document)?;
-                Ok((Self {
-                    document,
-                    storage_path: None,
-                    storage_digest: None,
-                    migrated: false,
-                }, false))
+                Ok((
+                    Self {
+                        document,
+                        storage_path: None,
+                        storage_digest: None,
+                        migrated: false,
+                    },
+                    false,
+                ))
             }
             other => Err(ProjectError::UnsupportedSchema(other)),
         }
@@ -821,7 +986,9 @@ impl ProjectStore {
         let path = absolute_path(path)?;
         let metadata = fs::metadata(&path)?;
         if !metadata.is_file() {
-            return Err(ProjectError::Invalid("project path must identify a regular file".to_string()));
+            return Err(ProjectError::Invalid(
+                "project path must identify a regular file".to_string(),
+            ));
         }
         if metadata.len() > MAX_PROJECT_FILE_BYTES {
             return Err(ProjectError::Invalid(format!(
@@ -834,11 +1001,14 @@ impl ProjectStore {
         let mut bytes = Vec::new();
         Read::take(file, MAX_PROJECT_FILE_BYTES.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_PROJECT_FILE_BYTES {
-            return Err(ProjectError::Invalid("project file grew beyond the configured size limit while being read".to_string()));
+            return Err(ProjectError::Invalid(
+                "project file grew beyond the configured size limit while being read".to_string(),
+            ));
         }
         let digest = sha256_bytes(&bytes);
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|error| ProjectError::Invalid(format!("project file is not valid JSON: {error}")))?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            ProjectError::Invalid(format!("project file is not valid JSON: {error}"))
+        })?;
         let (mut project, migrated) = Project::from_legacy_json(value)?;
         project.storage_path = Some(path);
         project.storage_digest = Some(digest);
@@ -851,14 +1021,23 @@ impl ProjectStore {
     /// overwrites an existing destination.
     pub fn save(path: &Path, project: &mut Project) -> Result<(), ProjectError> {
         let path = absolute_path(path)?;
-        let parent = path.parent().ok_or_else(|| ProjectError::Invalid("project path has no parent directory".to_string()))?;
+        let parent = path.parent().ok_or_else(|| {
+            ProjectError::Invalid("project path has no parent directory".to_string())
+        })?;
         if !parent.is_dir() {
-            return Err(ProjectError::Invalid(format!("project parent directory '{}' does not exist", parent.display())));
+            return Err(ProjectError::Invalid(format!(
+                "project parent directory '{}' does not exist",
+                parent.display()
+            )));
         }
 
         let _lock = ProjectLock::acquire(&path)?;
         let updating_same_file = project.storage_path.as_ref() == Some(&path);
-        match (updating_same_file, project.storage_digest.as_deref(), path.exists()) {
+        match (
+            updating_same_file,
+            project.storage_digest.as_deref(),
+            path.exists(),
+        ) {
             (true, Some(expected), true) => {
                 let actual = hash_file(&path)?;
                 if actual != expected {
@@ -868,7 +1047,9 @@ impl ProjectStore {
                 }
             }
             (true, _, false) => {
-                return Err(ProjectError::Conflict("the previously loaded project file no longer exists".to_string()));
+                return Err(ProjectError::Conflict(
+                    "the previously loaded project file no longer exists".to_string(),
+                ));
             }
             (false, _, true) => {
                 return Err(ProjectError::Conflict(format!(
@@ -878,7 +1059,9 @@ impl ProjectStore {
             }
             (false, _, false) => {}
             (true, None, true) => {
-                return Err(ProjectError::Conflict("project has no revision token for this existing file".to_string()));
+                return Err(ProjectError::Conflict(
+                    "project has no revision token for this existing file".to_string(),
+                ));
             }
         }
 
@@ -896,21 +1079,37 @@ impl ProjectStore {
             )));
         }
 
-        let temp_path = sibling_path(&path, &format!(".tmp.{}.{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed)));
+        let temp_path = sibling_path(
+            &path,
+            &format!(
+                ".tmp.{}.{}",
+                std::process::id(),
+                NEXT_ID.fetch_add(1, Ordering::Relaxed)
+            ),
+        );
         let mut cleanup = TemporaryFile::new(temp_path.clone());
-        let mut temp = OpenOptions::new().write(true).create_new(true).open(&temp_path)?;
+        let mut temp = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
         temp.write_all(&bytes)?;
         temp.sync_all()?;
         drop(temp);
 
         // Recheck the revision immediately before replacing the file.
         if updating_same_file {
-            let expected = project.storage_digest.as_deref().ok_or_else(|| ProjectError::Conflict("missing project revision token".to_string()))?;
+            let expected = project.storage_digest.as_deref().ok_or_else(|| {
+                ProjectError::Conflict("missing project revision token".to_string())
+            })?;
             if !path.exists() || hash_file(&path)? != expected {
-                return Err(ProjectError::Conflict("project changed during save; the newer file was not overwritten".to_string()));
+                return Err(ProjectError::Conflict(
+                    "project changed during save; the newer file was not overwritten".to_string(),
+                ));
             }
         } else if path.exists() {
-            return Err(ProjectError::Conflict("destination appeared during save; it was not overwritten".to_string()));
+            return Err(ProjectError::Conflict(
+                "destination appeared during save; it was not overwritten".to_string(),
+            ));
         }
 
         if updating_same_file {
@@ -994,8 +1193,16 @@ fn atomic_replace(source: &Path, destination: &Path) -> io::Result<()> {
         extern "system" {
             fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
         }
-        let source_wide = source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-        let destination_wide = destination.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        let source_wide = source
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let destination_wide = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
         // SAFETY: both paths are encoded as NUL-terminated UTF-16 strings and remain
         // alive for the duration of the system call.
         let result = unsafe {
@@ -1026,9 +1233,13 @@ fn absolute_path(path: &Path) -> Result<PathBuf, ProjectError> {
     if path.exists() {
         return fs::canonicalize(path).map_err(ProjectError::Io);
     }
-    let parent = path.parent().ok_or_else(|| ProjectError::Invalid("path has no parent".to_string()))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| ProjectError::Invalid("path has no parent".to_string()))?;
     let canonical_parent = fs::canonicalize(parent)?;
-    let name = path.file_name().ok_or_else(|| ProjectError::Invalid("path has no file name".to_string()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| ProjectError::Invalid("path has no file name".to_string()))?;
     Ok(canonical_parent.join(name))
 }
 
@@ -1060,7 +1271,11 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 fn hex_digest(digest: impl AsRef<[u8]>) -> String {
-    digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -1088,7 +1303,8 @@ fn validate_text(
     max_bytes: usize,
     allow_empty: bool,
 ) -> Result<(), ProjectError> {
-    if (!allow_empty && value.trim().is_empty()) || value.len() > max_bytes || value.contains('\0') {
+    if (!allow_empty && value.trim().is_empty()) || value.len() > max_bytes || value.contains('\0')
+    {
         return Err(ProjectError::Invalid(format!(
             "{name} must be {} and at most {max_bytes} UTF-8 bytes",
             if allow_empty { "valid" } else { "non-empty" }
@@ -1099,7 +1315,9 @@ fn validate_text(
 
 fn ensure_capacity(current: usize, maximum: usize, name: &str) -> Result<(), ProjectError> {
     if current >= maximum {
-        Err(ProjectError::Invalid(format!("{name} exceed the limit of {maximum} records")))
+        Err(ProjectError::Invalid(format!(
+            "{name} exceed the limit of {maximum} records"
+        )))
     } else {
         Ok(())
     }
@@ -1116,23 +1334,35 @@ fn remove_first<T>(items: &mut Vec<T>, predicate: impl Fn(&T) -> bool) -> bool {
 
 fn validate_options(options: &ProjectOptions) -> Result<(), ProjectError> {
     if options.entry_points.len() > MAX_ENTRY_POINTS {
-        return Err(ProjectError::Invalid(format!("project entry points exceed the {MAX_ENTRY_POINTS}-entry limit")));
+        return Err(ProjectError::Invalid(format!(
+            "project entry points exceed the {MAX_ENTRY_POINTS}-entry limit"
+        )));
     }
     if options.max_functions == 0 || options.max_blocks == 0 || options.max_instructions == 0 {
-        return Err(ProjectError::Invalid("project analysis limits must all be greater than zero".to_string()));
+        return Err(ProjectError::Invalid(
+            "project analysis limits must all be greater than zero".to_string(),
+        ));
     }
     if options.max_functions > 65_536
         || options.max_blocks > 1_000_000
         || options.max_instructions > 5_000_000
         || options.slice_index > 128
     {
-        return Err(ProjectError::Invalid("project analysis settings exceed the supported resource limits".to_string()));
+        return Err(ProjectError::Invalid(
+            "project analysis settings exceed the supported resource limits".to_string(),
+        ));
     }
     if let Some(architecture) = &options.architecture {
         parse_architecture(architecture)?;
     }
-    if options.endianness.as_deref().is_some_and(|value| value != "little" && value != "big") {
-        return Err(ProjectError::Invalid("project endianness must be 'little' or 'big'".to_string()));
+    if options
+        .endianness
+        .as_deref()
+        .is_some_and(|value| value != "little" && value != "big")
+    {
+        return Err(ProjectError::Invalid(
+            "project endianness must be 'little' or 'big'".to_string(),
+        ));
     }
     Ok(())
 }
@@ -1140,7 +1370,10 @@ fn validate_options(options: &ProjectOptions) -> Result<(), ProjectError> {
 fn validate_structure(structure: &StructureDefinition) -> Result<(), ProjectError> {
     validate_text("structure name", &structure.name, 256, false)?;
     if structure.fields.len() > MAX_STRUCTURE_FIELDS {
-        return Err(ProjectError::Invalid(format!("structure '{}' has too many fields", structure.name)));
+        return Err(ProjectError::Invalid(format!(
+            "structure '{}' has too many fields",
+            structure.name
+        )));
     }
     let mut fields = structure.fields.iter().collect::<Vec<_>>();
     fields.sort_by_key(|field| field.offset);
@@ -1149,14 +1382,23 @@ fn validate_structure(structure: &StructureDefinition) -> Result<(), ProjectErro
         validate_text("structure field name", &field.name, 256, false)?;
         validate_text("structure field type", &field.type_name, 1024, false)?;
         if field.size_bytes == 0 {
-            return Err(ProjectError::Invalid("structure field sizes must be non-zero".to_string()));
+            return Err(ProjectError::Invalid(
+                "structure field sizes must be non-zero".to_string(),
+            ));
         }
-        let end = field.offset.checked_add(field.size_bytes).ok_or_else(|| ProjectError::Invalid("structure field range overflows".to_string()))?;
+        let end = field
+            .offset
+            .checked_add(field.size_bytes)
+            .ok_or_else(|| ProjectError::Invalid("structure field range overflows".to_string()))?;
         if index > 0 && field.offset < previous_end {
-            return Err(ProjectError::Invalid("structure fields may not overlap".to_string()));
+            return Err(ProjectError::Invalid(
+                "structure fields may not overlap".to_string(),
+            ));
         }
         if structure.size_bytes.is_some_and(|size| end > size) {
-            return Err(ProjectError::Invalid("structure field exceeds the declared structure size".to_string()));
+            return Err(ProjectError::Invalid(
+                "structure field exceeds the declared structure size".to_string(),
+            ));
         }
         previous_end = end;
     }
@@ -1165,10 +1407,17 @@ fn validate_structure(structure: &StructureDefinition) -> Result<(), ProjectErro
 
 fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
     if document.schema_version != PROJECT_SCHEMA_VERSION {
-        return Err(ProjectError::UnsupportedSchema(u64::from(document.schema_version)));
+        return Err(ProjectError::UnsupportedSchema(u64::from(
+            document.schema_version,
+        )));
     }
     validate_text("project ID", &document.project_id, 128, false)?;
-    validate_text("project name", &document.name, MAX_PROJECT_NAME_BYTES, false)?;
+    validate_text(
+        "project name",
+        &document.name,
+        MAX_PROJECT_NAME_BYTES,
+        false,
+    )?;
     validate_text("artifact path", &document.artifact.path, 4096, false)?;
     validate_sha256(&document.artifact.sha256)?;
     validate_options(&document.options)?;
@@ -1179,11 +1428,23 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
     ensure_bounded(annotations.bookmarks.len(), MAX_BOOKMARKS, "bookmarks")?;
     ensure_bounded(annotations.prototypes.len(), MAX_PROTOTYPES, "prototypes")?;
     ensure_bounded(annotations.structures.len(), MAX_STRUCTURES, "structures")?;
-    ensure_bounded(annotations.cross_references.len(), MAX_USER_XREFS, "cross-references")?;
-    ensure_bounded(annotations.patch_history.len(), MAX_PATCH_HISTORY, "patch history")?;
+    ensure_bounded(
+        annotations.cross_references.len(),
+        MAX_USER_XREFS,
+        "cross-references",
+    )?;
+    ensure_bounded(
+        annotations.patch_history.len(),
+        MAX_PATCH_HISTORY,
+        "patch history",
+    )?;
     ensure_bounded(document.artifact_history.len(), 128, "artifact history")?;
     ensure_bounded(
-        annotations.prototypes.iter().map(|prototype| prototype.parameters.len()).sum(),
+        annotations
+            .prototypes
+            .iter()
+            .map(|prototype| prototype.parameters.len())
+            .sum(),
         16_384,
         "function prototype parameters",
     )?;
@@ -1191,25 +1452,33 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
     let mut label_addresses = std::collections::BTreeSet::new();
     for label in &annotations.labels {
         if !label_addresses.insert(label.address) {
-            return Err(ProjectError::Invalid("duplicate function-label addresses are not allowed".to_string()));
+            return Err(ProjectError::Invalid(
+                "duplicate function-label addresses are not allowed".to_string(),
+            ));
         }
     }
     let mut bookmark_addresses = std::collections::BTreeSet::new();
     for bookmark in &annotations.bookmarks {
         if !bookmark_addresses.insert(bookmark.address) {
-            return Err(ProjectError::Invalid("duplicate bookmark addresses are not allowed".to_string()));
+            return Err(ProjectError::Invalid(
+                "duplicate bookmark addresses are not allowed".to_string(),
+            ));
         }
     }
     let mut prototype_addresses = std::collections::BTreeSet::new();
     for prototype in &annotations.prototypes {
         if !prototype_addresses.insert(prototype.address) {
-            return Err(ProjectError::Invalid("duplicate function prototypes for one address are not allowed".to_string()));
+            return Err(ProjectError::Invalid(
+                "duplicate function prototypes for one address are not allowed".to_string(),
+            ));
         }
     }
     let mut structure_names = std::collections::BTreeSet::new();
     for structure in &annotations.structures {
         if !structure_names.insert(&structure.name) {
-            return Err(ProjectError::Invalid("duplicate structure names are not allowed".to_string()));
+            return Err(ProjectError::Invalid(
+                "duplicate structure names are not allowed".to_string(),
+            ));
         }
     }
 
@@ -1220,15 +1489,27 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
         validate_text("comment ID", &comment.id, 128, false)?;
         validate_text("comment", &comment.text, MAX_ANNOTATION_TEXT_BYTES, false)?;
         if comment.address.is_some() == comment.file_offset.is_some() {
-            return Err(ProjectError::Invalid("saved comments must have exactly one virtual address or file offset".to_string()));
+            return Err(ProjectError::Invalid(
+                "saved comments must have exactly one virtual address or file offset".to_string(),
+            ));
         }
     }
     for bookmark in &annotations.bookmarks {
         validate_text("bookmark title", &bookmark.title, 1024, false)?;
-        validate_text("bookmark note", &bookmark.note, MAX_ANNOTATION_TEXT_BYTES, true)?;
+        validate_text(
+            "bookmark note",
+            &bookmark.note,
+            MAX_ANNOTATION_TEXT_BYTES,
+            true,
+        )?;
     }
     for prototype in &annotations.prototypes {
-        validate_text("calling convention", &prototype.calling_convention, 256, false)?;
+        validate_text(
+            "calling convention",
+            &prototype.calling_convention,
+            256,
+            false,
+        )?;
         validate_text("return type", &prototype.return_type, 1024, false)?;
         for parameter in &prototype.parameters {
             validate_text("parameter name", &parameter.name, 256, false)?;
@@ -1243,18 +1524,29 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
     ensure_bounded(total_fields, MAX_STRUCTURE_FIELDS, "total structure fields")?;
     for xref in &annotations.cross_references {
         validate_text("cross-reference kind", &xref.kind, 128, false)?;
-        validate_text("cross-reference note", &xref.note, MAX_ANNOTATION_TEXT_BYTES, true)?;
+        validate_text(
+            "cross-reference note",
+            &xref.note,
+            MAX_ANNOTATION_TEXT_BYTES,
+            true,
+        )?;
     }
     for entry in &annotations.patch_history {
         validate_text("patch history ID", &entry.id, 128, false)?;
         validate_sha256(&entry.source_sha256)?;
         validate_sha256(&entry.output_sha256)?;
         validate_text("patch output path", &entry.output_path, 4096, false)?;
-        ensure_bounded(entry.operations.len(), MAX_PATCH_RECORDS_PER_ENTRY, "patch history operations")?;
+        ensure_bounded(
+            entry.operations.len(),
+            MAX_PATCH_RECORDS_PER_ENTRY,
+            "patch history operations",
+        )?;
         for operation in &entry.operations {
             validate_hex(&operation.replacement_hex)?;
             if operation.replacement_hex.len() > 2 * 1024 * 1024 {
-                return Err(ProjectError::Invalid("patch-history replacement exceeds the 1 MiB per-operation limit".to_string()));
+                return Err(ProjectError::Invalid(
+                    "patch-history replacement exceeds the 1 MiB per-operation limit".to_string(),
+                ));
             }
             if let Some(expected) = &operation.expected_hex {
                 validate_hex(expected)?;
@@ -1267,27 +1559,39 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
 
     if let Some(snapshot) = &document.analysis_snapshot {
         validate_sha256(&snapshot.artifact_sha256)?;
-        ensure_bounded(snapshot.completed_passes.len(), 256, "analysis snapshot pass IDs")?;
+        ensure_bounded(
+            snapshot.completed_passes.len(),
+            256,
+            "analysis snapshot pass IDs",
+        )?;
         for pass in &snapshot.completed_passes {
             validate_text("analysis pass ID", pass, 256, false)?;
         }
-        let encoded = serde_json::to_vec(&snapshot.report)
-            .map_err(|error| ProjectError::Invalid(format!("invalid analysis snapshot: {error}")))?;
+        let encoded = serde_json::to_vec(&snapshot.report).map_err(|error| {
+            ProjectError::Invalid(format!("invalid analysis snapshot: {error}"))
+        })?;
         if encoded.len() > MAX_ANALYSIS_SNAPSHOT_BYTES {
-            return Err(ProjectError::Invalid("analysis snapshot exceeds the project limit".to_string()));
+            return Err(ProjectError::Invalid(
+                "analysis snapshot exceeds the project limit".to_string(),
+            ));
         }
     }
-    let total = serde_json::to_vec(document)
-        .map_err(|error| ProjectError::Invalid(format!("cannot validate project serialization: {error}")))?;
+    let total = serde_json::to_vec(document).map_err(|error| {
+        ProjectError::Invalid(format!("cannot validate project serialization: {error}"))
+    })?;
     if total.len() as u64 > MAX_PROJECT_FILE_BYTES {
-        return Err(ProjectError::Invalid("project data exceeds the project-file size limit".to_string()));
+        return Err(ProjectError::Invalid(
+            "project data exceeds the project-file size limit".to_string(),
+        ));
     }
     Ok(())
 }
 
 fn ensure_bounded(count: usize, maximum: usize, name: &str) -> Result<(), ProjectError> {
     if count > maximum {
-        Err(ProjectError::Invalid(format!("project {name} exceed the limit of {maximum}")))
+        Err(ProjectError::Invalid(format!(
+            "project {name} exceed the limit of {maximum}"
+        )))
     } else {
         Ok(())
     }
@@ -1295,35 +1599,53 @@ fn ensure_bounded(count: usize, maximum: usize, name: &str) -> Result<(), Projec
 
 fn validate_sha256(value: &str) -> Result<(), ProjectError> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Err(ProjectError::Invalid("SHA-256 fingerprints must contain exactly 64 hexadecimal characters".to_string()))
+        Err(ProjectError::Invalid(
+            "SHA-256 fingerprints must contain exactly 64 hexadecimal characters".to_string(),
+        ))
     } else {
         Ok(())
     }
 }
 
 fn validate_hex(value: &str) -> Result<(), ProjectError> {
-    if value.is_empty() || value.len() % 2 != 0 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Err(ProjectError::Invalid("patch-history byte strings must be non-empty even-length hexadecimal".to_string()))
+    if value.is_empty()
+        || value.len() % 2 != 0
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        Err(ProjectError::Invalid(
+            "patch-history byte strings must be non-empty even-length hexadecimal".to_string(),
+        ))
     } else {
         Ok(())
     }
 }
 
 fn migrate_v0(value: Value) -> Result<ProjectDocument, ProjectError> {
-    let name = value.get("name").and_then(Value::as_str).unwrap_or("Migrated HexForge project");
-    let target = value.get("artifact").cloned().unwrap_or_else(|| json!({
-        "path": value.get("artifact_path").and_then(Value::as_str).unwrap_or(""),
-        "size_bytes": value.get("artifact_size_bytes").and_then(Value::as_u64).unwrap_or(0),
-        "sha256": value.get("artifact_sha256").and_then(Value::as_str).unwrap_or(""),
-    }));
-    let artifact: ArtifactFingerprint = serde_json::from_value(target)
-        .map_err(|error| ProjectError::Invalid(format!("legacy project has no usable artifact fingerprint: {error}")))?;
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Migrated HexForge project");
+    let target = value.get("artifact").cloned().unwrap_or_else(|| {
+        json!({
+            "path": value.get("artifact_path").and_then(Value::as_str).unwrap_or(""),
+            "size_bytes": value.get("artifact_size_bytes").and_then(Value::as_u64).unwrap_or(0),
+            "sha256": value.get("artifact_sha256").and_then(Value::as_str).unwrap_or(""),
+        })
+    });
+    let artifact: ArtifactFingerprint = serde_json::from_value(target).map_err(|error| {
+        ProjectError::Invalid(format!(
+            "legacy project has no usable artifact fingerprint: {error}"
+        ))
+    })?;
     let now = now_ms();
     let migrated = ProjectDocument {
         schema_version: PROJECT_SCHEMA_VERSION,
         project_id: new_id("migrated"),
         name: name.to_string(),
-        created_at_ms: value.get("created_at_ms").and_then(Value::as_u64).unwrap_or(now),
+        created_at_ms: value
+            .get("created_at_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(now),
         updated_at_ms: now,
         revision: 0,
         artifact,
@@ -1338,9 +1660,9 @@ fn migrate_v0(value: Value) -> Result<ProjectDocument, ProjectError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArtifactFingerprint, FunctionLabel, FunctionPrototype,
-        Project, ProjectBookmark, ProjectError, ProjectOptions, ProjectStore, StructureDefinition,
-        StructureField, UserCrossReference, PROJECT_SCHEMA_VERSION,
+        ArtifactFingerprint, FunctionLabel, FunctionPrototype, Project, ProjectBookmark,
+        ProjectError, ProjectOptions, ProjectStore, StructureDefinition, StructureField,
+        UserCrossReference, PROJECT_SCHEMA_VERSION,
     };
     use crate::api::{AnalysisRequest, PatchOperation, PatchSet, Workbench};
     use crate::disasm::model::DisasmArchitecture;
@@ -1386,39 +1708,57 @@ mod tests {
         let directory = TestDirectory::new();
         let project_path = directory.path("sample.hfp");
         let mut project = create_project(&directory);
-        let mut options = ProjectOptions::from_request(&AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x401000));
+        let mut options = ProjectOptions::from_request(&AnalysisRequest::raw(
+            DisasmArchitecture::X86_64,
+            0x401000,
+        ));
         options.entry_points.push(0x401003);
         project.set_options(options).unwrap();
-        project.upsert_label(FunctionLabel { address: 0x401000, name: "entry".to_string() }).unwrap();
-        project.add_comment(Some(0x401000), None, "review call target").unwrap();
-        project.upsert_bookmark(ProjectBookmark {
-            address: 0x401003,
-            title: "exit".to_string(),
-            note: "return path".to_string(),
-            created_at_ms: 1,
-        }).unwrap();
-        project.upsert_prototype(FunctionPrototype {
-            address: 0x401000,
-            calling_convention: "sysv64".to_string(),
-            return_type: "int".to_string(),
-            parameters: vec![],
-        }).unwrap();
-        project.upsert_structure(StructureDefinition {
-            name: "IMAGE_HEADER".to_string(),
-            size_bytes: Some(8),
-            fields: vec![StructureField {
-                name: "magic".to_string(),
-                offset: 0,
-                size_bytes: 4,
-                type_name: "u32".to_string(),
-            }],
-        }).unwrap();
-        project.add_cross_reference(UserCrossReference {
-            from: 0x401000,
-            to: 0x401003,
-            kind: "manual-call".to_string(),
-            note: "confirmed in local review".to_string(),
-        }).unwrap();
+        project
+            .upsert_label(FunctionLabel {
+                address: 0x401000,
+                name: "entry".to_string(),
+            })
+            .unwrap();
+        project
+            .add_comment(Some(0x401000), None, "review call target")
+            .unwrap();
+        project
+            .upsert_bookmark(ProjectBookmark {
+                address: 0x401003,
+                title: "exit".to_string(),
+                note: "return path".to_string(),
+                created_at_ms: 1,
+            })
+            .unwrap();
+        project
+            .upsert_prototype(FunctionPrototype {
+                address: 0x401000,
+                calling_convention: "sysv64".to_string(),
+                return_type: "int".to_string(),
+                parameters: vec![],
+            })
+            .unwrap();
+        project
+            .upsert_structure(StructureDefinition {
+                name: "IMAGE_HEADER".to_string(),
+                size_bytes: Some(8),
+                fields: vec![StructureField {
+                    name: "magic".to_string(),
+                    offset: 0,
+                    size_bytes: 4,
+                    type_name: "u32".to_string(),
+                }],
+            })
+            .unwrap();
+        project
+            .add_cross_reference(UserCrossReference {
+                from: 0x401000,
+                to: 0x401003,
+                kind: "manual-call".to_string(),
+                note: "confirmed in local review".to_string(),
+            })
+            .unwrap();
 
         ProjectStore::create(&project_path, &mut project).unwrap();
         let loaded = ProjectStore::load(&project_path).unwrap();
@@ -1446,7 +1786,10 @@ mod tests {
         second.set_name("writer two").unwrap();
         let error = ProjectStore::save(&project_path, &mut second).unwrap_err();
         assert!(matches!(error, ProjectError::Conflict(_)));
-        assert_eq!(ProjectStore::load(&project_path).unwrap().name(), "writer one");
+        assert_eq!(
+            ProjectStore::load(&project_path).unwrap().name(),
+            "writer one"
+        );
     }
 
     #[test]
@@ -1458,7 +1801,8 @@ mod tests {
         fs::write(&target, b"same bytes").unwrap();
         fs::write(&moved, b"same bytes").unwrap();
         fs::write(&changed, b"different").unwrap();
-        let mut project = Project::create_for_file("target", &target, ProjectOptions::default()).unwrap();
+        let mut project =
+            Project::create_for_file("target", &target, ProjectOptions::default()).unwrap();
 
         fs::remove_file(&target).unwrap();
         assert!(project.verify_target().is_err());
@@ -1474,11 +1818,19 @@ mod tests {
         let changed = directory.path("changed.bin");
         fs::write(&target, [0xC3]).unwrap();
         fs::write(&changed, [0x90, 0xC3]).unwrap();
-        let mut project = Project::create_for_file("target", &target, ProjectOptions::default()).unwrap();
+        let mut project =
+            Project::create_for_file("target", &target, ProjectOptions::default()).unwrap();
         let workbench = Workbench::default();
         let request = AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x1000);
-        let report = workbench.analyze_bytes("snapshot.bin", &[0xC3], &request).unwrap();
-        project.set_analysis_snapshot(report.disassembly.as_ref().unwrap(), report.completed_passes.clone()).unwrap();
+        let report = workbench
+            .analyze_bytes("snapshot.bin", &[0xC3], &request)
+            .unwrap();
+        project
+            .set_analysis_snapshot(
+                report.disassembly.as_ref().unwrap(),
+                report.completed_passes.clone(),
+            )
+            .unwrap();
         assert!(project.analysis_is_current());
 
         project.accept_changed_target(&changed).unwrap();
@@ -1491,7 +1843,12 @@ mod tests {
         let directory = TestDirectory::new();
         let target = directory.path("target.bin");
         fs::write(&target, [0xC3]).unwrap();
-        let mut project = Project::create_for_file("raw project", &target, ProjectOptions::from_request(&AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x1000))).unwrap();
+        let mut project = Project::create_for_file(
+            "raw project",
+            &target,
+            ProjectOptions::from_request(&AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x1000)),
+        )
+        .unwrap();
         let result = Workbench::default().analyze_project(&mut project).unwrap();
         assert_eq!(result.disassembly.as_ref().unwrap().instruction_count(), 1);
         assert!(project.analysis_is_current());
@@ -1499,7 +1856,10 @@ mod tests {
         ProjectStore::create(&project_path, &mut project).unwrap();
         let reloaded = ProjectStore::load(&project_path).unwrap();
         assert!(reloaded.analysis_is_current());
-        assert_eq!(reloaded.analysis_snapshot().unwrap().report["function_count"], 1);
+        assert_eq!(
+            reloaded.analysis_snapshot().unwrap().report["function_count"],
+            1
+        );
     }
 
     #[test]
@@ -1509,17 +1869,23 @@ mod tests {
         let project_path = directory.path("legacy.hfp");
         fs::write(&target, b"abc").unwrap();
         let fingerprint = ArtifactFingerprint::capture(&target).unwrap();
-        fs::write(&project_path, serde_json::to_vec(&json!({
-            "schema_version": 0,
-            "name": "legacy project",
-            "artifact": fingerprint,
-        })).unwrap()).unwrap();
+        fs::write(
+            &project_path,
+            serde_json::to_vec(&json!({
+                "schema_version": 0,
+                "name": "legacy project",
+                "artifact": fingerprint,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
 
         let mut project = ProjectStore::load(&project_path).unwrap();
         assert!(project.needs_migration());
         ProjectStore::save(&project_path, &mut project).unwrap();
         assert!(!project.needs_migration());
-        let value: serde_json::Value = serde_json::from_slice(&fs::read(project_path).unwrap()).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(project_path).unwrap()).unwrap();
         assert_eq!(value["schema_version"], PROJECT_SCHEMA_VERSION);
     }
 
@@ -1532,7 +1898,10 @@ mod tests {
 
         let future = directory.path("future.hfp");
         fs::write(&future, br#"{"schema_version":999}"#).unwrap();
-        assert!(matches!(ProjectStore::load(&future), Err(ProjectError::UnsupportedSchema(999))));
+        assert!(matches!(
+            ProjectStore::load(&future),
+            Err(ProjectError::UnsupportedSchema(999))
+        ));
 
         let oversized = directory.path("oversized.hfp");
         let file = std::fs::File::create(&oversized).unwrap();
@@ -1554,16 +1923,33 @@ mod tests {
     fn annotations_validate_ranges_and_support_removal() {
         let directory = TestDirectory::new();
         let mut project = create_project(&directory);
-        assert!(project.upsert_structure(StructureDefinition {
-            name: "overlap".to_string(),
-            size_bytes: Some(8),
-            fields: vec![
-                StructureField { name: "a".to_string(), offset: 0, size_bytes: 4, type_name: "u32".to_string() },
-                StructureField { name: "b".to_string(), offset: 2, size_bytes: 4, type_name: "u32".to_string() },
-            ],
-        }).is_err());
+        assert!(project
+            .upsert_structure(StructureDefinition {
+                name: "overlap".to_string(),
+                size_bytes: Some(8),
+                fields: vec![
+                    StructureField {
+                        name: "a".to_string(),
+                        offset: 0,
+                        size_bytes: 4,
+                        type_name: "u32".to_string()
+                    },
+                    StructureField {
+                        name: "b".to_string(),
+                        offset: 2,
+                        size_bytes: 4,
+                        type_name: "u32".to_string()
+                    },
+                ],
+            })
+            .is_err());
 
-        project.upsert_label(FunctionLabel { address: 0x1000, name: "start".to_string() }).unwrap();
+        project
+            .upsert_label(FunctionLabel {
+                address: 0x1000,
+                name: "start".to_string(),
+            })
+            .unwrap();
         assert!(project.remove_label(0x1000));
         let id = project.add_comment(Some(0x1000), None, "note").unwrap();
         assert!(project.remove_comment(&id));
@@ -1575,7 +1961,9 @@ mod tests {
         let directory = TestDirectory::new();
         let mut project = create_project(&directory);
         assert!(project.add_comment(None, None, "missing location").is_err());
-        assert!(project.add_comment(Some(1), Some(2), "ambiguous location").is_err());
+        assert!(project
+            .add_comment(Some(1), Some(2), "ambiguous location")
+            .is_err());
         let mut options = ProjectOptions::default();
         options.max_instructions = 0;
         assert!(project.set_options(options).is_err());
@@ -1608,7 +1996,9 @@ mod tests {
         let directory = TestDirectory::new();
         let mut project = create_project(&directory);
         let mut patches = PatchSet::new();
-        patches.push(PatchOperation::replace(0, vec![0x90]).unwrap()).unwrap();
+        patches
+            .push(PatchOperation::replace(0, vec![0x90]).unwrap())
+            .unwrap();
         assert!(project.annotations().patch_history.is_empty());
         // A report from a different source identity is never accepted into this project.
         let fake = crate::api::patch::PatchReport {

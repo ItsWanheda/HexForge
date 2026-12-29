@@ -1,6 +1,4 @@
-use hexforge::api::{
-    FunctionLabel, Project, ProjectOptions, ProjectStore, Workbench,
-};
+use hexforge::api::{FunctionLabel, Project, ProjectOptions, ProjectStore, Workbench};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let binary = std::path::Path::new("sample.exe");
@@ -20,7 +18,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = Workbench::default().analyze_project(&mut project)?;
     println!(
         "Analyzed {} functions in {} completed passes",
-        result.disassembly.as_ref().map_or(0, |report| report.functions.len()),
+        result
+            .disassembly
+            .as_ref()
+            .map_or(0, |report| report.functions.len()),
         result.completed_passes.len()
     );
 
