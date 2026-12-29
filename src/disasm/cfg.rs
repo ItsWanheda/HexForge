@@ -3,6 +3,7 @@ use super::model::{
     AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, DataSymbol,
     DisasmArchitecture, ExecutableImage, FlowKind, Function, FunctionSymbol, XrefKind,
 };
+use crate::formats::model::Endianness;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 #[derive(Clone, Debug)]
@@ -862,7 +863,8 @@ mod tests {
     use super::{analyze_image, form_basic_blocks};
     use crate::disasm::model::ExecutableImage;
     use crate::disasm::model::{
-        AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, Instruction,
+        AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, FunctionSymbol,
+        Instruction, XrefKind,
     };
     use std::collections::BTreeMap;
 
@@ -969,6 +971,7 @@ mod tests {
                 bytes: vec![0x90; 32],
             }],
             symbols: Vec::new(),
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
         let limits = AnalysisLimits {
@@ -1047,6 +1050,7 @@ mod tests {
                 size: Some(5),
                 architecture: None,
             }],
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
 
@@ -1084,6 +1088,7 @@ mod tests {
                 size: Some(2),
                 architecture: Some(DisasmArchitecture::Thumb),
             }],
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
 
@@ -1112,6 +1117,7 @@ mod tests {
                 bytes: vec![0x90, 0x90, 0x55, 0x48, 0x89, 0xE5, 0xC3],
             }],
             symbols: Vec::new(),
+            data_symbols: Vec::new(),
             warnings: Vec::new(),
         };
 
