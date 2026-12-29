@@ -29,10 +29,13 @@ pub fn run(
     let raw = decode_raw(&bytes, endian);
     let signed = matches!(
         integer_type,
-        IntegerType::I16 | IntegerType::I32 | IntegerType::I64
+        IntegerType::I8 | IntegerType::I16 | IntegerType::I32 | IntegerType::I64
     );
     let decimal = match integer_type {
-        IntegerType::U16 | IntegerType::U32 | IntegerType::U64 => raw.to_string(),
+        IntegerType::U8 | IntegerType::U16 | IntegerType::U32 | IntegerType::U64 => {
+            raw.to_string()
+        }
+        IntegerType::I8 => (raw as u8 as i8).to_string(),
         IntegerType::I16 => (raw as u16 as i16).to_string(),
         IntegerType::I32 => (raw as u32 as i32).to_string(),
         IntegerType::I64 => (raw as i64).to_string(),
@@ -41,6 +44,7 @@ pub fn run(
     if json {
         let value = if signed {
             match integer_type {
+                IntegerType::I8 => JsonValue::I64((raw as u8 as i8) as i64),
                 IntegerType::I16 => JsonValue::I64((raw as u16 as i16) as i64),
                 IntegerType::I32 => JsonValue::I64((raw as u32 as i32) as i64),
                 IntegerType::I64 => JsonValue::I64(raw as i64),
@@ -131,6 +135,12 @@ mod tests {
     #[test]
     fn interprets_little_endian_values() {
         assert_eq!(decode_raw(&[0x12, 0x34], Endian::Little), 0x3412);
+    }
+
+    #[test]
+    fn interprets_one_byte_signed_and_unsigned_values() {
+        assert_eq!(decode_raw(&[0xFE], Endian::Big), 0xFE);
+        assert_eq!(decode_raw(&[0xFE], Endian::Little), 0xFE);
     }
 
     #[test]
