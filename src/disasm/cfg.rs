@@ -427,15 +427,6 @@ fn build_function(
         known_function_starts,
         image_architecture,
     } = context;
-    decoder: &dyn DisassemblyBackend,
-    regions: &[CodeRegion],
-    symbols: &[FunctionSymbol],
-    data_symbols: &[DataSymbol],
-    known_function_starts: &HashSet<u64>,
-    image_architecture: DisasmArchitecture,
-    seed: &FunctionSeed,
-    instruction_budget: usize,
-) -> FunctionBuild {
     let mut result = FunctionBuild::default();
     let declared_end = seed
         .declared_size
