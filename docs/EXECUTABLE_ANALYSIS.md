@@ -41,9 +41,12 @@ Code-signature data is inspected but not cryptographically verified. Full dyld c
 
 ## Safety and output contracts
 
-Parsing, inspection, and disassembly are static and read-only. They never execute the input, load it into the OS loader, upload it, or modify it. Explicit `edit` / `patch` / `spoof` commands can write bounded byte or bit changes to a separate copy; they use expected-byte guards where requested, create-new output semantics, post-write range verification, and before/after SHA-256 reporting. Table and string sizes are capped; offsets and arithmetic are checked before file reads; malformed data is surfaced as validation diagnostics rather than treated as a safety or malware verdict.
+Parsing, inspection, disassembly, comparison, and intrusion-surface reporting are static and read-only. They never execute the input, load it into the OS loader, upload it, contact a target, or modify it. Explicit `edit` / `patch` / `spoof` commands can write bounded byte, bit, integer, text, fill, or named metadata changes to a separate copy; they use expected-byte guards where requested, create-new output semantics, post-write range verification, and before/after SHA-256 reporting. Named metadata spoofing currently supports PE TimeDateStamp/Subsystem/DLL Characteristics, ELF OSABI/ABI version, and thin Mach-O LC_UUID. Universal Mach-O UUID editing is rejected until the user supplies a specific extracted slice. Edits do not automatically re-sign, recalculate PE checksums, or repair derived metadata. Table and string sizes are capped; offsets and arithmetic are checked before file reads; malformed data is surfaced as validation diagnostics rather than treated as a safety or malware verdict.
 
 JSON output from `structure --json` is schema-versioned and includes stable parser diagnostics. A successful parse does not imply full format conformance or file safety.
+
+The `surface` command and its `attack-surface` / `intrusion` / `intrusion-audit` aliases are offline static assessments. They summarize capabilities suggested by imported APIs and memory permissions; they do not prove runtime reachability or perform active exploitation, network access, or process modification.
+
 
 ## Phase B completion criteria
 
