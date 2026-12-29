@@ -65,7 +65,7 @@ pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage
             format: "raw".to_string(),
             architecture,
             endianness: options.endianness.unwrap_or(Endianness::Little),
-            entrypoint: options.base_address,
+            entrypoint: Some(options.base_address.unwrap_or(offset)),
             regions: vec![region],
             symbols: Vec::new(),
             warnings: vec!["raw input has no executable metadata; address and architecture are user-supplied".to_string()],
@@ -358,13 +358,13 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         }
         let zero_offset = usize::try_from(shoff).map_err(|_| "ELF section offset does not fit this platform")?;
         if is_64 {
-            shnum = if shnum == 0 { usize::try_from(read_u64(data, zero_offset + 32, little).unwrap_or(0)).unwrap_or(usize::MAX) } else { shnum };
-            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset + 40, little).unwrap_or(u32::MAX) as usize } else { shstrndx };
-            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset + 44, little).unwrap_or(u32::MAX) as usize } else { phnum };
+            shnum = if shnum == 0 { usize::try_from(read_u64(data, zero_offset.saturating_add(32), little).unwrap_or(0)).unwrap_or(usize::MAX) } else { shnum };
+            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset.saturating_add(40), little).unwrap_or(u32::MAX) as usize } else { shstrndx };
+            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset.saturating_add(44), little).unwrap_or(u32::MAX) as usize } else { phnum };
         } else {
-            shnum = if shnum == 0 { read_u32(data, zero_offset + 20, little).unwrap_or(u32::MAX) as usize } else { shnum };
-            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset + 24, little).unwrap_or(u32::MAX) as usize } else { shstrndx };
-            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset + 28, little).unwrap_or(u32::MAX) as usize } else { phnum };
+            shnum = if shnum == 0 { read_u32(data, zero_offset.saturating_add(20), little).unwrap_or(u32::MAX) as usize } else { shnum };
+            shstrndx = if shstrndx == 0xFFFF { read_u32(data, zero_offset.saturating_add(24), little).unwrap_or(u32::MAX) as usize } else { shstrndx };
+            phnum = if phnum == 0xFFFF { read_u32(data, zero_offset.saturating_add(28), little).unwrap_or(u32::MAX) as usize } else { phnum };
         }
     }
     if phnum > MAX_REGIONS || shnum > MAX_REGIONS * 4 {
