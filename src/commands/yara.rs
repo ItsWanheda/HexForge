@@ -1,9 +1,9 @@
 use crate::output::JsonValue;
 use std::error::Error;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio, Stdio as ProcessStdio};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
@@ -32,7 +32,7 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
         .arg(rules)
         .arg(file)
         .stdout(Stdio::piped())
-        .stderr(ProcessStdio::inherit())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| {
             std::io::Error::new(
@@ -47,55 +47,53 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
         .stdout
         .take()
         .ok_or_else(|| invalid("YARA standard output was not piped"))?;
-    let mut reader = Some(thread::spawn(move || {
-        let mut output = Vec::new();
-        let result = stdout
-            .take((MAX_OUTPUT_BYTES + 1) as u64)
-            .read_to_end(&mut output);
-        let too_large = output.len() > MAX_OUTPUT_BYTES;
-        (result, output, too_large)
-    }));
-
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| invalid("YARA standard error was not piped"))?;
+    let mut stdout_reader = Some(spawn_reader(stdout));
+    let mut stderr_reader = Some(spawn_reader(stderr));
     let deadline = Instant::now() + MAX_RUNTIME;
-    let mut captured = None;
+    let mut stdout_result = None;
+    let mut stderr_result = None;
+
     let status = loop {
-        if captured.is_none() && reader.as_ref().is_some_and(|handle| handle.is_finished()) {
-            let handle = reader.take().expect("finished reader handle is present");
-            captured = Some(
-                handle
-                    .join()
-                    .map_err(|_| invalid("YARA output reader thread panicked"))?,
-            );
-        }
-        if captured
+        collect_finished(&mut stdout_reader, &mut stdout_result)?;
+        collect_finished(&mut stderr_reader, &mut stderr_result)?;
+        if stdout_result
             .as_ref()
             .is_some_and(|(_, _, too_large)| *too_large)
+            || stderr_result
+                .as_ref()
+                .is_some_and(|(_, _, too_large)| *too_large)
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate(&mut child);
+            join_remaining(&mut stdout_reader);
+            join_remaining(&mut stderr_reader);
             return Err(invalid(format!(
-                "YARA output exceeded the {} MiB output limit",
+                "YARA output exceeded the {} MiB per-stream limit",
                 MAX_OUTPUT_BYTES / (1024 * 1024)
             ))
             .into());
         }
+
         if let Some(status) = child.try_wait()? {
-            if captured.is_none() {
-                let handle = reader.take().expect("reader handle remains available");
-                captured = Some(
-                    handle
-                        .join()
-                        .map_err(|_| invalid("YARA output reader thread panicked"))?,
-                );
+            if stdout_result.is_none() {
+                stdout_result = Some(join_reader(
+                    stdout_reader.take().expect("stdout reader remains available"),
+                )?);
+            }
+            if stderr_result.is_none() {
+                stderr_result = Some(join_reader(
+                    stderr_reader.take().expect("stderr reader remains available"),
+                )?);
             }
             break status;
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Some(handle) = reader.take() {
-                let _ = handle.join();
-            }
+            terminate(&mut child);
+            join_remaining(&mut stdout_reader);
+            join_remaining(&mut stderr_reader);
             return Err(invalid(format!(
                 "YARA scan exceeded the {} second runtime limit",
                 MAX_RUNTIME.as_secs()
@@ -105,17 +103,16 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
         thread::sleep(Duration::from_millis(20));
     };
 
-    let (read_result, output, too_large) =
-        captured.expect("scanner exit captures the bounded output");
-    read_result?;
-
-    if too_large {
-        return Err(invalid(format!(
-            "YARA output exceeded the {} MiB output limit",
-            MAX_OUTPUT_BYTES / (1024 * 1024)
-        ))
-        .into());
+    let (stdout_read, output, stdout_too_large) =
+        stdout_result.expect("stdout reader is joined before returning");
+    let (stderr_read, stderr_output, stderr_too_large) =
+        stderr_result.expect("stderr reader is joined before returning");
+    stdout_read?;
+    stderr_read?;
+    if stdout_too_large || stderr_too_large {
+        return Err(invalid("YARA output exceeded the per-stream size limit").into());
     }
+    let stderr_text = String::from_utf8_lossy(&stderr_output).into_owned();
     let output_text = String::from_utf8_lossy(&output).into_owned();
     let matches = parse_match_lines(&output_text);
     let status_code = status.code().unwrap_or(-1);
@@ -141,6 +138,7 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
                     "matches",
                     JsonValue::array(matches.iter().cloned().map(JsonValue::string))
                 ),
+                ("stderr", JsonValue::string(stderr_text.clone())),
                 ("engine_exit_code", JsonValue::I64(status_code as i64)),
                 ("sample_executed", JsonValue::Bool(false)),
                 ("network_activity", JsonValue::Bool(false)),
@@ -156,9 +154,56 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
         for rule in &matches {
             println!("  {rule}");
         }
+        if !stderr_text.is_empty() {
+            eprintln!("{stderr_text}");
+        }
         println!("The file was scanned statically; it was not executed.");
     }
     Ok(())
+}
+
+type ReadResult = (io::Result<usize>, Vec<u8>, bool);
+type ReaderHandle = JoinHandle<ReadResult>;
+
+fn spawn_reader<R: Read + Send + 'static>(mut reader: R) -> ReaderHandle {
+    thread::spawn(move || {
+        let mut output = Vec::new();
+        let result = reader
+            .by_ref()
+            .take((MAX_OUTPUT_BYTES + 1) as u64)
+            .read_to_end(&mut output);
+        let too_large = output.len() > MAX_OUTPUT_BYTES;
+        (result, output, too_large)
+    })
+}
+
+fn collect_finished(
+    reader: &mut Option<ReaderHandle>,
+    result: &mut Option<ReadResult>,
+) -> Result<(), Box<dyn Error>> {
+    if result.is_none() && reader.as_ref().is_some_and(|handle| handle.is_finished()) {
+        *result = Some(join_reader(
+            reader.take().expect("finished reader handle is present"),
+        )?);
+    }
+    Ok(())
+}
+
+fn join_reader(reader: ReaderHandle) -> Result<ReadResult, Box<dyn Error>> {
+    reader
+        .join()
+        .map_err(|_| invalid("YARA output reader thread panicked").into())
+}
+
+fn join_remaining(reader: &mut Option<ReaderHandle>) {
+    if let Some(handle) = reader.take() {
+        let _ = handle.join();
+    }
+}
+
+fn terminate(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn parse_match_lines(output: &str) -> Vec<String> {
