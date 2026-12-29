@@ -445,6 +445,18 @@ fn resolve_indirect_register_target(
     ) && matches!(mnemonic.as_str(), "bctr" | "bctrl" | "bct" | "bctar")
     {
         "ctr".to_string()
+    } else if matches!(
+        architecture,
+        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64
+    ) && mnemonic == "jalr"
+    {
+        let operands = instruction.operands.split(',').map(str::trim).collect::<Vec<_>>();
+        let base_operand = operands.get(1).or_else(|| operands.first()).copied()?;
+        let base_register = base_operand
+            .rsplit_once('(')
+            .map(|(_, register)| register.trim_end_matches(')'))
+            .unwrap_or(base_operand);
+        normalize_register_operand(base_register)?
     } else {
         normalize_register_operand(instruction.operands.split(',').next_back()?)?
     };
@@ -1297,6 +1309,152 @@ mod tests {
             flow,
             target,
         }
+    }
+
+    #[test]
+    fn resolves_architecture_specific_indirect_call_and_branch_registers() {
+        use super::resolve_indirect_register_target;
+
+        let mut mips_lui = instruction(0x1000, FlowKind::Normal, None);
+        mips_lui.size = 4;
+        mips_lui.mnemonic = "lui".to_string();
+        mips_lui.operands = "$t9, 0x40".to_string();
+        mips_lui.registers_written = vec!["t9".to_string()];
+        let mut mips_ori = instruction(0x1004, FlowKind::Normal, None);
+        mips_ori.size = 4;
+        mips_ori.mnemonic = "ori".to_string();
+        mips_ori.operands = "$t9, $t9, 0x1234".to_string();
+        mips_ori.registers_written = vec!["t9".to_string()];
+        let mips_previous = BTreeMap::from([(0x1000, mips_lui), (0x1004, mips_ori)]);
+        let mut mips_branch = instruction(0x1008, FlowKind::Jump, None);
+        mips_branch.size = 4;
+        mips_branch.mnemonic = "jr".to_string();
+        mips_branch.operands = "$t9".to_string();
+        assert_eq!(
+            resolve_indirect_register_target(
+                &mips_branch,
+                &mips_previous,
+                DisasmArchitecture::Mips32
+            ),
+            Some(0x0040_1234)
+        );
+
+        let mut ppc_lis = instruction(0x2000, FlowKind::Normal, None);
+        ppc_lis.size = 4;
+        ppc_lis.mnemonic = "lis".to_string();
+        ppc_lis.operands = "r12, 0x40".to_string();
+        ppc_lis.registers_written = vec!["r12".to_string()];
+        let mut ppc_ori = instruction(0x2004, FlowKind::Normal, None);
+        ppc_ori.size = 4;
+        ppc_ori.mnemonic = "ori".to_string();
+        ppc_ori.operands = "r12, r12, 0x1234".to_string();
+        ppc_ori.registers_written = vec!["r12".to_string()];
+        let mut ppc_mtctr = instruction(0x2008, FlowKind::Normal, None);
+        ppc_mtctr.size = 4;
+        ppc_mtctr.mnemonic = "mtctr".to_string();
+        ppc_mtctr.operands = "r12".to_string();
+        ppc_mtctr.registers_written = vec!["ctr".to_string()];
+        let ppc_previous = BTreeMap::from([
+            (0x2000, ppc_lis),
+            (0x2004, ppc_ori),
+            (0x2008, ppc_mtctr),
+        ]);
+        let mut ppc_branch = instruction(0x200C, FlowKind::Jump, None);
+        ppc_branch.size = 4;
+        ppc_branch.mnemonic = "bctr".to_string();
+        assert_eq!(
+            resolve_indirect_register_target(
+                &ppc_branch,
+                &ppc_previous,
+                DisasmArchitecture::PowerPc32
+            ),
+            Some(0x0040_1234)
+        );
+
+        let mut arm_movw = instruction(0x3000, FlowKind::Normal, None);
+        arm_movw.size = 4;
+        arm_movw.mnemonic = "movw".to_string();
+        arm_movw.operands = "r3, #0x1234".to_string();
+        arm_movw.registers_written = vec!["r3".to_string()];
+        let mut arm_movt = instruction(0x3004, FlowKind::Normal, None);
+        arm_movt.size = 4;
+        arm_movt.mnemonic = "movt".to_string();
+        arm_movt.operands = "r3, #0x40".to_string();
+        arm_movt.registers_written = vec!["r3".to_string()];
+        let arm_previous = BTreeMap::from([(0x3000, arm_movw), (0x3004, arm_movt)]);
+        let mut arm_branch = instruction(0x3008, FlowKind::Call, None);
+        arm_branch.size = 4;
+        arm_branch.mnemonic = "blx".to_string();
+        arm_branch.operands = "r3".to_string();
+        assert_eq!(
+            resolve_indirect_register_target(
+                &arm_branch,
+                &arm_previous,
+                DisasmArchitecture::Arm
+            ),
+            Some(0x0040_1234)
+        );
+
+        let mut a64_movz = instruction(0x4000, FlowKind::Normal, None);
+        a64_movz.size = 4;
+        a64_movz.mnemonic = "movz".to_string();
+        a64_movz.operands = "x16, #0x1234".to_string();
+        a64_movz.registers_written = vec!["x16".to_string()];
+        let mut a64_movk = instruction(0x4004, FlowKind::Normal, None);
+        a64_movk.size = 4;
+        a64_movk.mnemonic = "movk".to_string();
+        a64_movk.operands = "x16, #0x40, lsl #16".to_string();
+        a64_movk.registers_written = vec!["x16".to_string()];
+        let a64_previous = BTreeMap::from([(0x4000, a64_movz), (0x4004, a64_movk)]);
+        let mut a64_branch = instruction(0x4008, FlowKind::Call, None);
+        a64_branch.size = 4;
+        a64_branch.mnemonic = "blr".to_string();
+        a64_branch.operands = "x16".to_string();
+        assert_eq!(
+            resolve_indirect_register_target(
+                &a64_branch,
+                &a64_previous,
+                DisasmArchitecture::Aarch64
+            ),
+            Some(0x0040_1234)
+        );
+
+        let mut riscv_lui = instruction(0x5000, FlowKind::Normal, None);
+        riscv_lui.size = 4;
+        riscv_lui.mnemonic = "lui".to_string();
+        riscv_lui.operands = "t0, 0x40".to_string();
+        riscv_lui.registers_written = vec!["t0".to_string()];
+        let mut riscv_addi = instruction(0x5004, FlowKind::Normal, None);
+        riscv_addi.size = 4;
+        riscv_addi.mnemonic = "addi".to_string();
+        riscv_addi.operands = "t0, t0, 0x1234".to_string();
+        riscv_addi.registers_written = vec!["t0".to_string()];
+        let riscv_previous = BTreeMap::from([(0x5000, riscv_lui), (0x5004, riscv_addi)]);
+        let mut riscv_jalr = instruction(0x5008, FlowKind::Jump, None);
+        riscv_jalr.size = 4;
+        riscv_jalr.mnemonic = "jalr".to_string();
+        riscv_jalr.operands = "zero, t0, 0".to_string();
+        assert_eq!(
+            resolve_indirect_register_target(
+                &riscv_jalr,
+                &riscv_previous,
+                DisasmArchitecture::RiscV32
+            ),
+            Some(0x0040_1234)
+        );
+
+        let broken_chain = BTreeMap::from([
+            (0x1000, instruction(0x1000, FlowKind::Normal, None)),
+            (0x1004, instruction(0x1004, FlowKind::Jump, Some(0x1008))),
+        ]);
+        assert_eq!(
+            resolve_indirect_register_target(
+                &mips_branch,
+                &broken_chain,
+                DisasmArchitecture::Mips32
+            ),
+            None
+        );
     }
 
     #[test]
