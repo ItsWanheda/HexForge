@@ -2,7 +2,7 @@ use crate::output::JsonValue;
 use std::error::Error;
 use std::io::{self, Read};
 use std::path::Path;
-use std::process::{Command, Stdio, Stdio as ProcessStdio};
+use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
