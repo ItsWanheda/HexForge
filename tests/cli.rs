@@ -377,6 +377,7 @@ fn emulator_defaults_to_a_qemu_plan_without_executing_the_sample() {
     elf[6] = 1;
     elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
     elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
+    elf[24..32].copy_from_slice(&0x1000_u64.to_le_bytes());
     let input = fixture(&elf);
     let result = run(&["emulate", path_arg(&input), "--json"]);
     assert!(
