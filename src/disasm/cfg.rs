@@ -1062,9 +1062,11 @@ mod tests {
             .find(|function| function.address == 0x1005)
             .unwrap();
         assert_eq!(seeded.instruction_count(), 1);
-        assert!(seeded.blocks.iter().flat_map(|block| &block.instructions).all(
-            |instruction| instruction.address >= 0x1005
-        ));
+        assert!(seeded
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .all(|instruction| instruction.address >= 0x1005));
     }
 
     #[test]
