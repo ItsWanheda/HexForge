@@ -511,6 +511,12 @@ fn run_disassembly_comparison(
             3,
         )));
     }
+    if fail_on_diff && comparison.analysis_incomplete {
+        return Err(Box::new(super::CommandExitError::new(
+            "disassembly comparison is incomplete because at least one analysis reached a resource limit",
+            4,
+        )));
+    }
     Ok(())
 }
 
@@ -703,8 +709,12 @@ fn instruction_fingerprints(function: &Function) -> BTreeMap<u64, InstructionFin
             continue;
         };
         let target = instruction.target.map(|target| {
-            if addresses.contains(&target) {
-                TargetFingerprint::Internal(target - function.address)
+            if let Some(offset) = addresses
+                .contains(&target)
+                .then(|| target.checked_sub(function.address))
+                .flatten()
+            {
+                TargetFingerprint::Internal(offset)
             } else {
                 TargetFingerprint::External(target)
             }
@@ -880,6 +890,17 @@ mod tests {
         assert_eq!(process.changed_instruction_offsets, vec![0]);
         assert!(!process.cfg_changed);
         assert!(!process.architecture_changed);
+    }
+
+    #[test]
+    fn marks_limited_reports_as_incomplete() {
+        let mut original = report(vec![function(0x1000, "process", 1)]);
+        let modified = report(vec![function(0x1000, "process", 1)]);
+        original.limits_reached = true;
+
+        let comparison = compare_disassembly_reports(&original, &modified);
+        assert!(comparison.analysis_incomplete);
+        assert_eq!(comparison.unchanged_functions, 1);
     }
 
     #[test]
