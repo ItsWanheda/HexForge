@@ -96,7 +96,23 @@ impl Decoder {
                 groups.push(name.to_ascii_lowercase());
             }
         }
-        let flow = classify_flow(&mnemonic, &groups);
+        let flow = classify_flow(self.architecture, &mnemonic, &operands, &groups);
+        let operand_details = detail
+            .arch_detail()
+            .operands()
+            .iter()
+            .map(|operand| format!("{operand:?}"))
+            .collect::<Vec<_>>();
+        let registers_read = detail
+            .regs_read()
+            .iter()
+            .filter_map(|register| self.capstone.reg_name(*register))
+            .collect::<Vec<_>>();
+        let registers_written = detail
+            .regs_write()
+            .iter()
+            .filter_map(|register| self.capstone.reg_name(*register))
+            .collect::<Vec<_>>();
         let target = if matches!(flow, FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump) {
             parse_direct_target(&operands)
         } else {
@@ -113,9 +129,15 @@ impl Decoder {
                 file_offset,
                 address,
                 size: size as u8,
+                instruction_id: instruction.id().0,
                 bytes: instruction.bytes().to_vec(),
                 mnemonic,
                 operands,
+                operand_details,
+                registers_read,
+                registers_written,
+                groups: groups.clone(),
+                annotations: Vec::new(),
                 flow,
                 target,
             },
@@ -175,19 +197,83 @@ fn add_signed(base: u64, displacement: i64) -> Option<u64> {
     }
 }
 
-fn classify_flow(mnemonic: &str, groups: &[String]) -> FlowKind {
+fn classify_flow(
+    architecture: DisasmArchitecture,
+    mnemonic: &str,
+    operands: &str,
+    groups: &[String],
+) -> FlowKind {
     let name = mnemonic.to_ascii_lowercase();
+    let operand_text = operands.to_ascii_lowercase().replace('$', "");
     let has_group = |expected: &str| groups.iter().any(|group| group == expected);
-    if has_group("call") || matches!(name.as_str(), "call" | "callq" | "bl" | "blr" | "jal" | "jalr" | "bctrl" | "bcl") {
-        return FlowKind::Call;
-    }
-    if has_group("ret") || has_group("iret") || name.starts_with("ret") || matches!(name.as_str(), "eret" | "rfe") {
+
+    if matches!(
+        architecture,
+        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64
+    ) && matches!(name.as_str(), "blr" | "bclr" | "bclrl")
+    {
         return FlowKind::Return;
     }
-    if has_group("int") || has_group("privilege") || matches!(name.as_str(), "hlt" | "ud2" | "brk" | "bkpt" | "ebreak" | "syscall" | "sysenter") {
+    if matches!(
+        architecture,
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+    ) && name == "bx"
+        && (operand_text.contains("lr") || operand_text.contains("r14"))
+    {
+        return FlowKind::Return;
+    }
+    if matches!(
+        architecture,
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
+    ) && name == "jr"
+        && (operand_text.contains("ra") || operand_text.contains("r31"))
+    {
+        return FlowKind::Return;
+    }
+    if matches!(
+        architecture,
+        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64
+    ) && name == "jalr"
+        && (operand_text.contains("zero") || operand_text.contains("x0"))
+        && (operand_text.contains("ra") || operand_text.contains("x1"))
+    {
+        return FlowKind::Return;
+    }
+    if name == "pop" && operand_text.contains("pc") {
+        return FlowKind::Return;
+    }
+
+    if has_group("call")
+        || matches!(
+            name.as_str(),
+            "call" | "callq" | "bl" | "blx" | "blr" | "jal" | "jalr" | "bctrl" | "bcl"
+        )
+    {
+        return FlowKind::Call;
+    }
+    if has_group("ret")
+        || has_group("iret")
+        || name.starts_with("ret")
+        || matches!(name.as_str(), "eret" | "rfe" | "rfi")
+    {
+        return FlowKind::Return;
+    }
+    if has_group("int")
+        || has_group("privilege")
+        || matches!(
+            name.as_str(),
+            "hlt" | "ud2" | "brk" | "bkpt" | "ebreak" | "ecall" | "svc" | "syscall"
+                | "sysenter" | "sc"
+        )
+    {
         return FlowKind::Trap;
     }
-    if has_group("jump") || matches!(name.as_str(), "jmp" | "jmpq" | "ljmp" | "b" | "br" | "bx" | "j" | "jr" | "bctr" | "bclr") {
+    if has_group("jump")
+        || matches!(
+            name.as_str(),
+            "jmp" | "jmpq" | "ljmp" | "b" | "br" | "bx" | "j" | "jr" | "bctr" | "bclr"
+        )
+    {
         let unconditional = matches!(
             name.as_str(),
             "jmp" | "jmpq" | "ljmp" | "b" | "br" | "bx" | "j" | "jr" | "bctr" | "bclr"
@@ -241,11 +327,15 @@ mod tests {
     use crate::disasm::model::{DisasmArchitecture, Endianness, FlowKind};
 
     #[test]
-    fn classifies_control_flow_groups() {
-        assert_eq!(classify_flow("call", &["call".to_string()]), FlowKind::Call);
-        assert_eq!(classify_flow("jne", &["jump".to_string()]), FlowKind::ConditionalJump);
-        assert_eq!(classify_flow("jmp", &["jump".to_string()]), FlowKind::Jump);
-        assert_eq!(classify_flow("ret", &["ret".to_string()]), FlowKind::Return);
+    fn classifies_control_flow_groups_and_architecture_specific_returns() {
+        let x86 = DisasmArchitecture::X86_64;
+        assert_eq!(classify_flow(x86, "call", "0x1000", &["call".to_string()]), FlowKind::Call);
+        assert_eq!(classify_flow(x86, "jne", "0x1000", &["jump".to_string()]), FlowKind::ConditionalJump);
+        assert_eq!(classify_flow(x86, "jmp", "0x1000", &["jump".to_string()]), FlowKind::Jump);
+        assert_eq!(classify_flow(x86, "ret", "", &["ret".to_string()]), FlowKind::Return);
+        assert_eq!(classify_flow(DisasmArchitecture::PowerPc64, "blr", "", &["jump".to_string()]), FlowKind::Return);
+        assert_eq!(classify_flow(DisasmArchitecture::Arm, "bx", "lr", &["jump".to_string()]), FlowKind::Return);
+        assert_eq!(classify_flow(DisasmArchitecture::Mips32, "jr", "$ra", &["jump".to_string()]), FlowKind::Return);
     }
 
     #[test]
