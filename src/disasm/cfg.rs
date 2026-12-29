@@ -231,16 +231,19 @@ fn build_function(
             result.invalid_decode = true;
             continue;
         };
-        let instruction = decoded.instruction;
+        let mut instruction = decoded.instruction;
         let next = instruction.next_address();
         decoded_count = decoded_count.saturating_add(1);
 
-        for target in decoded.data_references {
+        for target in &decoded.data_references {
             result.cross_references.push(CrossReference {
                 from: address,
-                to: target,
+                to: *target,
                 kind: XrefKind::Data,
             });
+            instruction
+                .annotations
+                .push(format!("memory reference -> 0x{target:X}"));
         }
 
         match instruction.flow {
@@ -251,6 +254,11 @@ fn build_function(
                         to: target,
                         kind: XrefKind::Call,
                     });
+                    if let Some(symbol) = symbols.iter().find(|symbol| symbol.address == target) {
+                        instruction.annotations.push(format!("calls {}", symbol.name));
+                    } else {
+                        instruction.annotations.push(format!("call target -> 0x{target:X}"));
+                    }
                     if find_region(regions, target).is_some() && call_targets.insert(target) {
                         let symbol = symbols.iter().find(|symbol| symbol.address == target);
                         result.call_seeds.push(FunctionSeed {
@@ -264,6 +272,7 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect call at 0x{address:X}; target is unresolved by static analysis"
                     ));
+                    instruction.annotations.push("indirect call target unresolved".to_string());
                 }
                 schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
             }
@@ -274,6 +283,7 @@ fn build_function(
                         to: target,
                         kind: XrefKind::Branch,
                     });
+                    instruction.annotations.push(format!("branch target -> 0x{target:X}"));
                     schedule(
                         Some(target),
                         regions,
@@ -285,6 +295,7 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect conditional branch at 0x{address:X}; target is unresolved"
                     ));
+                    instruction.annotations.push("conditional branch target unresolved".to_string());
                 }
                 schedule(next, regions, declared_end, &mut worklist, &mut scheduled);
             }
@@ -295,6 +306,7 @@ fn build_function(
                         to: target,
                         kind: XrefKind::Branch,
                     });
+                    instruction.annotations.push(format!("jump target -> 0x{target:X}"));
                     schedule(
                         Some(target),
                         regions,
@@ -306,6 +318,7 @@ fn build_function(
                     result.diagnostics.push(format!(
                         "indirect jump at 0x{address:X}; target is unresolved by static analysis"
                     ));
+                    instruction.annotations.push("indirect jump target unresolved".to_string());
                 }
             }
             FlowKind::Normal => {
@@ -488,9 +501,15 @@ mod tests {
             file_offset: address - 0x1000,
             address,
             size: 1,
+            instruction_id: 0,
             bytes: vec![0x90],
             mnemonic: "test".to_string(),
             operands: String::new(),
+            operand_details: Vec::new(),
+            registers_read: Vec::new(),
+            registers_written: Vec::new(),
+            groups: Vec::new(),
+            annotations: Vec::new(),
             flow,
             target,
         }
