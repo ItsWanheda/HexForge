@@ -482,7 +482,10 @@ fn edits_typed_integer_values_with_width_endianness_and_expected_byte_guard() {
     assert_eq!(report["mode"], "integer");
     assert_eq!(report["replacement_hex"], "FFFE");
     assert_eq!(fs::read(&input).unwrap(), vec![0xAA, 0xBB, 0xCC, 0xDD]);
-    assert_eq!(fs::read(&output_path).unwrap(), vec![0xAA, 0xFF, 0xFE, 0xDD]);
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        vec![0xAA, 0xFF, 0xFE, 0xDD]
+    );
     fs::remove_file(input).unwrap();
     fs::remove_file(output_path).unwrap();
 }
@@ -569,17 +572,55 @@ fn rejects_integer_overflow_and_missing_fill_count_without_writing() {
     assert!(!overflow.status.success());
     assert!(!overflow_output.exists());
 
-    let missing_count = run(&[
-        "edit",
-        path_arg(&input),
-        "--fill-byte",
-        "0x90",
-        "--dry-run",
-    ]);
+    let missing_count = run(&["edit", path_arg(&input), "--fill-byte", "0x90", "--dry-run"]);
     assert!(!missing_count.status.success());
     assert_eq!(fs::read(&input).unwrap(), vec![0x00; 4]);
 
     fs::remove_file(input).unwrap();
+}
+
+#[test]
+fn spoofs_pe_timestamp_by_name_to_a_guarded_copy() {
+    let mut pe = vec![0_u8; 0x300];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+    pe[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+    pe[0x88..0x8C].copy_from_slice(&0x1111_1111_u32.to_le_bytes());
+    pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+    pe[0x98..0x9A].copy_from_slice(&0x20B_u16.to_le_bytes());
+    let input = fixture(&pe);
+    let output_path = std::env::temp_dir().join(format!(
+        "hexforge-pe-timestamp-spoof-{}-{}.exe",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = run(&[
+        "spoof",
+        path_arg(&input),
+        "--field",
+        "pe.timestamp",
+        "--value",
+        "123456",
+        "--expect",
+        "11 11 11 11",
+        "--output",
+        output_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["mode"], "spoof");
+    assert_eq!(report["start_byte"], 0x88);
+    assert_eq!(report["replacement_hex"], "40E20100");
+    assert_eq!(fs::read(&input).unwrap(), pe);
+    let output = fs::read(&output_path).unwrap();
+    assert_eq!(&output[0x88..0x8C], &123456_u32.to_le_bytes());
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output_path).unwrap();
 }
 
 #[test]
