@@ -1,0 +1,37 @@
+name: Format feature branch once
+
+on:
+  push:
+    branches:
+      - feat/hexforge-reverse-engineering-platform
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v7
+        with:
+          ref: feat/hexforge-reverse-engineering-platform
+          persist-credentials: true
+      - name: Install stable Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format Rust source
+        run: cargo fmt --all
+      - name: Remove one-shot formatting workflow
+        run: rm .github/workflows/format-branch-once.yml
+      - name: Commit formatter changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add -u
+            git add -A .github/workflows/format-branch-once.yml
+            git commit -m "style: format Phase D workbench modules"
+            git push origin HEAD:feat/hexforge-reverse-engineering-platform
+          fi
