@@ -228,7 +228,7 @@ pub fn run(
 }
 
 fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
-    let mut bytes = [0_u8; 32];
+    let mut bytes = [0_u8; 64];
     let mut file = File::open(path)?;
     file.read_exact(&mut bytes[..20])?;
     if bytes.get(..4) != Some(b"\x7FELF") {
@@ -239,6 +239,8 @@ fn detect_elf_target(path: &Path) -> Result<ElfTarget, Box<dyn Error>> {
     if !matches!(class, 1 | 2) || !matches!(endian, 1 | 2) {
         return Err(invalid("ELF class or byte order is unsupported").into());
     }
+    let header_size = if class == 1 { 52 } else { 64 };
+    file.read_exact(&mut bytes[20..header_size])?;
     let file_type = read_u16(&bytes, 16, endian)?;
     if !matches!(file_type, 2 | 3) {
         return Err(invalid(
