@@ -638,8 +638,8 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                         read_u64(cmd, 40, little).unwrap_or(0),
                         read_u64(cmd, 48, little).unwrap_or(0),
                         read_u32(cmd, 64, little).unwrap_or(0) as usize,
-                        72,
-                        80,
+                        72_usize,
+                        80_usize,
                     )
                 } else {
                     (
@@ -647,8 +647,8 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                         u64::from(read_u32(cmd, 32, little).unwrap_or(0)),
                         u64::from(read_u32(cmd, 36, little).unwrap_or(0)),
                         read_u32(cmd, 48, little).unwrap_or(0) as usize,
-                        56,
-                        68,
+                        56_usize,
+                        68_usize,
                     )
                 };
                 if init_protection & 4 != 0 && file_size > 0 {
