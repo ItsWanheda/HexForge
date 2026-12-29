@@ -55,3 +55,6 @@ The parser unit suite now exercises the added PE directory paths with bounded in
 
 The fixture set also covers PE imports whose descriptors cross non-contiguous raw section ranges, ELF extended numbering, malformed ELF headers, thin Mach-O parsing inside a universal binary, invalid load-command sizes, and checked slice boundaries. Synthetic fixtures verify parser behavior but do not replace the Phase B requirement for independent outputs from real PE/ELF/Mach-O toolchains and loaders.
 
+## Native compiler-generated smoke fixtures
+
+The cross-platform CI matrix builds a tiny native executable on each runner: an ELF with the Linux C toolchain, a PE with MSVC on Windows, and a Mach-O with the Apple toolchain on macOS. It then invokes HexForge's read-only `structure --json` command against that file and checks that the expected parser family is selected. The smoke check never launches the generated executable. These compiler-produced artifacts complement the focused synthetic fixtures; they are generated during CI and are not committed as opaque binaries.
