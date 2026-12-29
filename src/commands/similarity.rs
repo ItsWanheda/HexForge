@@ -204,6 +204,9 @@ fn compare(left: &Fingerprint, right: &Fingerprint) -> SimilarityComponents {
 }
 
 fn cosine_similarity(left: &[u64; 256], right: &[u64; 256]) -> f64 {
+    if left == right {
+        return 1.0;
+    }
     let dot = left
         .iter()
         .zip(right)
