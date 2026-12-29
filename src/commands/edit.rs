@@ -78,8 +78,11 @@ pub fn run(input_path: &Path, options: EditOptions<'_>) -> Result<(), Box<dyn Er
     .count();
     if payload_modes != 1 {
         return Err(invalid(
-            "provide exactly one of --bytes, --bits, --integer, --text, or --fill-byte",
+            "provide exactly one of --bytes, --bits, --integer, --text, --fill-byte, or --field",
         ));
+    }
+    if field.is_some() != field_value.is_some() {
+        return Err(invalid("--field and --value must be supplied together"));
     }
     if offset.is_some() && bit_offset.is_some() {
         return Err(invalid("--offset and --bit-offset cannot be combined"));
