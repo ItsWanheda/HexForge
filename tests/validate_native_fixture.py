@@ -42,6 +42,57 @@ def validate_structure(hexforge: Path, fixture: Path, expected_format: str) -> d
     return report
 
 
+def validate_elf_compiler_object(
+    hexforge: Path,
+    fixture: Path,
+    expected_machine: str,
+    expected_byte_order: str,
+) -> None:
+    report = validate_structure(hexforge, fixture, "ELF")
+    elf_reports = [
+        item for item in report.get("structures", []) if item.get("format") == "ELF"
+    ]
+    if len(elf_reports) != 1:
+        raise RuntimeError(
+            f"{fixture.name}: expected exactly one ELF structure report, got {len(elf_reports)}"
+        )
+    fields = elf_reports[0].get("fields", {})
+    expected_fields = {
+        "class": "32-bit (ELF32)",
+        "byte order": expected_byte_order,
+    }
+    for field, expected in expected_fields.items():
+        if fields.get(field) != expected:
+            raise RuntimeError(
+                f"{fixture.name}: expected {field}={expected!r}, received {fields.get(field)!r}"
+            )
+    machine = fields.get("machine", "")
+    if f"({expected_machine})" not in machine:
+        raise RuntimeError(
+            f"{fixture.name}: expected machine {expected_machine!r}, received {machine!r}"
+        )
+    file_type = fields.get("type", "")
+    if "relocatable" not in file_type.lower():
+        raise RuntimeError(
+            f"{fixture.name}: expected an ELF relocatable object, received {file_type!r}"
+        )
+    section_headers = fields.get("section headers", "0 entries")
+    try:
+        section_count = int(section_headers.split(" entries", 1)[0])
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(
+            f"{fixture.name}: invalid section-header summary {section_headers!r}"
+        ) from error
+    if section_count < 2:
+        raise RuntimeError(
+            f"{fixture.name}: compiler-generated object has too few section headers ({section_count})"
+        )
+    print(
+        f"Validated compiler ELF object: {fixture.name} | "
+        f"ELF32 | {expected_byte_order} | {expected_machine} | {section_count} sections"
+    )
+
+
 def validate_disassembly(
     hexforge: Path,
     fixture: Path,
@@ -158,6 +209,30 @@ def main() -> int:
             raise RuntimeError(f"native shared-library fixture not found: {library}")
         validate_structure(hexforge, library, expected_format)
         validate_surface(hexforge, library, expected_format)
+
+        if os.name == "nt":
+            pe32 = temporary_root / "hexforge-native-fixture-x86.exe"
+            if not pe32.is_file():
+                raise RuntimeError(f"native PE32 fixture not found: {pe32}")
+            validate_structure(hexforge, pe32, "PE")
+            pe32_analysis = validate_disassembly(hexforge, pe32, "PE")
+            if pe32_analysis.get("architecture") != "x86-32":
+                raise RuntimeError(
+                    f"{pe32.name}: expected x86-32 disassembly, "
+                    f"received {pe32_analysis.get('architecture')!r}"
+                )
+
+        if sys.platform == "linux":
+            elf32_fixtures = (
+                ("hexforge-elf32-i386.o", "x86", "little-endian"),
+                ("hexforge-elf32-mipsel.o", "MIPS", "little-endian"),
+                ("hexforge-elf32-powerpc.o", "PowerPC", "big-endian"),
+            )
+            for filename, machine, byte_order in elf32_fixtures:
+                object_file = temporary_root / filename
+                if not object_file.is_file():
+                    raise RuntimeError(f"cross-architecture ELF fixture not found: {object_file}")
+                validate_elf_compiler_object(hexforge, object_file, machine, byte_order)
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
