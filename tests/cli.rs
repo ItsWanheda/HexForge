@@ -584,7 +584,7 @@ fn spoofs_pe_timestamp_by_name_to_a_guarded_copy() {
     let mut pe = vec![0_u8; 0x300];
     pe[..2].copy_from_slice(b"MZ");
     pe[0x3C..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
-    pe[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+    pe[0x80..0x84].copy_from_slice(b"PE\0\0");
     pe[0x88..0x8C].copy_from_slice(&0x1111_1111_u32.to_le_bytes());
     pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
     pe[0x98..0x9A].copy_from_slice(&0x20B_u16.to_le_bytes());
