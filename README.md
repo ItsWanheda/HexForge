@@ -45,12 +45,12 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Integrity utilities | Streaming CRC32 and SHA-256 |
 | Integer interpretation | Signed and unsigned 16-, 32-, and 64-bit values in either byte order |
 | Reporting | JSON output for analysis commands, static attack-surface evidence, and JSON/text aggregate report export |
-| Editing and spoofing | Bounded byte and MSB-first bit edits, expected-old-byte guards, dry-run, post-write verification, and SHA-256 before/after reporting to a new file |
-| Static attack surface | Imported capability categories and writable-executable PE/ELF/Mach-O region indicators; no execution or network activity |
+| Editing and spoofing | Byte/bit edits, signed and unsigned integers with explicit endianness, UTF-8/UTF-16 text, repeated-byte fills, and named PE/ELF/thin-Mach-O metadata fields; expected-byte guards, dry-run, copy-only output, verification, and before/after SHA-256 |
+| Intrusion audit | Offline import-capability and writable-executable-region triage with evidence; no sample execution, remote connection, or active exploitation |
 
 ### Design principles
 
-- **Source preservation:** inspection and analysis never modify the source. `edit`, `patch`, and `spoof` write verified copies to new paths and refuse to overwrite existing files. HexForge never executes inspected files.
+- **Source preservation:** inspection and analysis never modify the source. Explicit `edit`, `patch`, and `spoof` operations write verified copies to new paths, refuse to overwrite existing files, and expose the exact affected range and before/after hashes. HexForge never executes inspected files.
 - **Bounded memory:** large files are streamed; retained matches, patterns, strings, and displayed rows have explicit limits.
 - **Honest format detection:** signature and header matches are indicators, not full format validation or security verdicts.
 - **Scriptable output:** `--json` emits versioned JSON on standard output for supported commands.
@@ -108,8 +108,13 @@ hexforge compare original.bin modified.bin --max-diffs 50
 hexforge compare original.bin modified.bin --fail-on-diff
 hexforge compare original.exe modified.exe --disasm --json
 hexforge surface firmware.exe --json
+hexforge intrusion-audit firmware.exe --json
 hexforge edit firmware.bin --offset 0x40 --bytes "90 90" --expect "55 48" --output edited.bin
 hexforge edit firmware.bin --bit-offset 3 --bits "11100" --output bit-edited.bin
+hexforge edit firmware.bin --integer -2 --type i16 --endian big --offset 0x20 --output integer-edited.bin
+hexforge edit firmware.bin --text "Hello" --text-encoding utf16le --offset 0x80 --output text-edited.bin
+hexforge edit firmware.bin --fill-byte 0x90 --fill-count 16 --offset 0x100 --output filled.bin
+hexforge spoof app.exe --field pe.timestamp --value 0 --output timestamp-spoofed.exe
 hexforge spoof firmware.bin --offset 0 --bytes "4D 5A" --output spoofed-header.bin
 hexforge edit firmware.bin --offset 0x40 --bytes "90" --dry-run --json
 ```
@@ -118,9 +123,9 @@ By default, `compare` reports byte-level differences. The `--disasm` mode compar
 
 ### Edit, spoof, and attack-surface analysis
 
-`edit` writes hexadecimal bytes at a byte offset; `--bits` writes an MSB-first bit sequence at `--bit-offset`. `--expect` is an expected-old-bytes guard. `--dry-run` validates the range without creating a file. Real edits use create-new semantics, verify the output range, and report SHA-256 before/after. The input file and pre-existing destinations are never overwritten. `patch` and `spoof` are aliases for the same local byte/bit editing operation; they do not impersonate network identities.
+`edit` supports hexadecimal bytes, MSB-first bits, signed/unsigned integers (8/16/32/64-bit), UTF-8/UTF-16 text, and repeated-byte fills. The format-aware `spoof --field` mode locates PE TimeDateStamp/Subsystem/DLL Characteristics, ELF OSABI/ABI version, and thin Mach-O `LC_UUID` fields from validated headers rather than fixed guessed offsets. `--expect` guards the existing affected bytes; `--dry-run` validates without creating a file. Edits are capped at 1 MiB, cannot extend or truncate the file, and use create-new output copies with post-write verification and before/after SHA-256. The input file and pre-existing destinations are never overwritten. Metadata edits may invalidate signatures or checksums; HexForge does not claim to re-sign or repair dependent metadata automatically. `patch` and `spoof` are local file-editing aliases, not network-identity impersonation.
 
-`surface` statically groups imported APIs into capability categories and reports writable-executable regions when parser permission metadata is available. These are inspection leads, not proof of runtime behavior or maliciousness. The command does not execute the sample or make network connections.
+`surface`, `attack-surface`, `intrusion`, and `intrusion-audit` perform the same offline static assessment. They group imported APIs into capability categories and report writable-executable regions when parser permission metadata is available. These are evidence-backed triage leads, not proof of runtime behavior or maliciousness. They do not execute the sample, connect to a target, or perform active exploitation.
 
 
 ### Inspect file types and structures
@@ -262,7 +267,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow.
 
 HexForge is a local inspection utility, not an antivirus engine, sandbox, or complete file-format validator. File signatures, entropy, and checksums do not prove that a file is safe, authentic, or valid. Do not execute an untrusted file because HexForge recognizes its header.
 
-Inspection and analysis never modify their source files. Explicit byte/bit edits and `spoof` operations create a verified copy, refuse to overwrite existing destinations, and report before/after hashes. `surface` is static capability triage only. HexForge does not attempt unauthorized remote intrusion, persistence, credential theft, or automatic execution. For vulnerability reports, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
+Inspection and analysis never modify their source files. Explicit byte/bit/integer/text/fill edits and format-aware metadata spoofing create a verified copy, refuse to overwrite existing destinations, and report before/after hashes. `surface` / `intrusion-audit` are offline static capability assessments only. HexForge does not attempt unauthorized remote intrusion, persistence, credential theft, stealth, or automatic execution. For vulnerability reports, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
 
 ## License
 
