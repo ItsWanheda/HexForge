@@ -125,7 +125,7 @@ impl Decoder {
 
         let mnemonic = instruction.mnemonic().unwrap_or_default().to_string();
         let operands = instruction.op_str().unwrap_or_default().to_string();
-        let detail = self.capstone.insn_detail(&instruction).map_err(|error| {
+        let detail = self.capstone.insn_detail(instruction).map_err(|error| {
             DisassemblyError(format!(
                 "instruction detail unavailable at 0x{address:X}: {error}"
             ))
