@@ -1,5 +1,6 @@
 use super::model::{DisasmArchitecture, Endianness, FlowKind, Instruction};
 use capstone::arch::x86::X86OperandType;
+use capstone::arch::DetailsArchInsn;
 use capstone::{
     Arch, Capstone, Endian as CapstoneEndian, ExtraMode, Mode, NO_EXTRA_MODE, Syntax,
 };
@@ -92,7 +93,7 @@ impl Decoder {
             .map_err(|error| DisassemblyError(format!("instruction detail unavailable at 0x{address:X}: {error}")))?;
         let mut groups = Vec::new();
         for group in detail.groups() {
-            if let Ok(name) = self.capstone.group_name(*group) {
+            if let Some(name) = self.capstone.group_name(*group) {
                 groups.push(name.to_ascii_lowercase());
             }
         }
