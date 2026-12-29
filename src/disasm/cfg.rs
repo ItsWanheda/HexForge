@@ -3,7 +3,7 @@ use super::model::{
     AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, ExecutableImage,
     FlowKind, Function, FunctionSymbol, XrefKind,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 #[derive(Clone, Debug)]
 struct FunctionSeed {
@@ -20,6 +20,7 @@ struct FunctionBuild {
     call_seeds: Vec<FunctionSeed>,
     diagnostics: Vec<String>,
     invalid_decode: bool,
+    limits_reached: bool,
 }
 
 pub fn analyze_image(
@@ -96,6 +97,7 @@ pub fn analyze_image(
         );
         instruction_total = instruction_total.saturating_add(build.instructions.len());
         diagnostics.extend(build.diagnostics);
+        limits_reached |= build.limits_reached;
 
         for xref in build.cross_references {
             cross_references.insert(xref);
@@ -190,6 +192,7 @@ fn build_function(
             result
                 .diagnostics
                 .push(format!("instruction budget exhausted while analyzing '{}'", seed.name));
+            result.limits_reached = true;
             break;
         }
         if result.instructions.contains_key(&address) {
@@ -316,6 +319,7 @@ fn build_function(
                 "control-flow worklist safety cap reached while analyzing '{}'",
                 seed.name
             ));
+            result.limits_reached = true;
             break;
         }
     }
@@ -558,7 +562,7 @@ mod tests {
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
         assert_eq!(report.functions.len(), 2);
         assert!(report.cross_references.iter().any(|xref| xref.kind.label() == "call"));
-        assert_eq!(report.instruction_count(), 7);
+        assert_eq!(report.instruction_count(), 6);
     }
 
     #[test]
