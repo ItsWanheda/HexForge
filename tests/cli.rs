@@ -19,6 +19,72 @@ fn run(args: &[&str]) -> Output {
         .expect("run HexForge")
 }
 
+
+fn stored_zip_entry(name: &str, data: &[u8]) -> Vec<u8> {
+    let name = name.as_bytes();
+    let crc = crc32fast::hash(data);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"PK\x03\x04");
+    bytes.extend_from_slice(&20_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&crc.to_le_bytes());
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(name);
+    bytes.extend_from_slice(data);
+    let central_offset = bytes.len() as u32;
+
+    bytes.extend_from_slice(b"PK\x01\x02");
+    bytes.extend_from_slice(&20_u16.to_le_bytes());
+    bytes.extend_from_slice(&20_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&crc.to_le_bytes());
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(name);
+    let central_size = bytes.len() as u32 - central_offset;
+
+    bytes.extend_from_slice(b"PK\x05\x06");
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&central_size.to_le_bytes());
+    bytes.extend_from_slice(&central_offset.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes
+}
+
+fn minimal_minidump() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 76];
+    bytes[0..4].copy_from_slice(&0x504D_444D_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&32_u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&7_u32.to_le_bytes());
+    bytes[36..40].copy_from_slice(&32_u32.to_le_bytes());
+    bytes[40..44].copy_from_slice(&44_u32.to_le_bytes());
+    bytes[44..46].copy_from_slice(&9_u16.to_le_bytes());
+    bytes[52..56].copy_from_slice(&10_u32.to_le_bytes());
+    bytes[56..60].copy_from_slice(&2_u32.to_le_bytes());
+    bytes[60..64].copy_from_slice(&19045_u32.to_le_bytes());
+    bytes
+}
+
 fn path_arg(path: &std::path::Path) -> &str {
     path.to_str().expect("temporary path should be UTF-8")
 }
@@ -181,6 +247,100 @@ fn reports_entropy_and_byte_frequencies_for_known_distribution() {
     assert!(stdout.contains("75.000%"));
 
     fs::remove_file(path).expect("remove fixture file");
+}
+
+#[test]
+fn similarity_reports_transparent_scores_and_exact_hashes() {
+    let original = fixture(b"PE sample bytes with common content");
+    let modified = fixture(b"PE sample bytes with common content!");
+    let result = run(&[
+        "similarity",
+        path_arg(&original),
+        path_arg(&modified),
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "similarity");
+    assert_eq!(report["identical"], false);
+    assert!(report["score_percent"].as_f64().unwrap() > 0.0);
+    assert!(report["components"]["four_byte_shingle_jaccard_percent"].is_number());
+
+    let exact = run(&[
+        "similarity",
+        path_arg(&original),
+        path_arg(&original),
+        "--json",
+    ]);
+    assert!(exact.status.success());
+    let exact_report: serde_json::Value = serde_json::from_slice(&exact.stdout).unwrap();
+    assert_eq!(exact_report["identical"], true);
+    assert_eq!(exact_report["score_percent"], 100.0);
+
+    fs::remove_file(original).unwrap();
+    fs::remove_file(modified).unwrap();
+}
+
+#[test]
+fn recursively_inspects_zip_members_without_extracting_them() {
+    let archive_bytes = stored_zip_entry("../sample.exe", b"MZfixture");
+    let archive = fixture(&archive_bytes);
+    let result = run(&["archive", path_arg(&archive), "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "archive");
+    assert_eq!(report["entry_count"], 1);
+    assert_eq!(report["entries"][0]["crc_status"], "verified");
+    assert_eq!(report["entries"][0]["detected_format"], "PE/DOS executable candidate");
+    assert_eq!(report["entries"][0]["path_is_safe"], false);
+    assert_eq!(report["execution"]["files_extracted"], false);
+    fs::remove_file(archive).unwrap();
+}
+
+#[test]
+fn summarizes_chrome_trace_event_json_offline() {
+    let input = fixture(
+        br#"{"traceEvents":[{"name":"open","cat":"file","ph":"X","ts":10,"dur":5,"pid":7,"tid":8,"args":{"ip":"0x1000"}},{"name":"read","cat":"file","ph":"i","ts":20,"pid":7,"tid":8}]}"#,
+    );
+    let result = run(&["trace", path_arg(&input), "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "trace");
+    assert_eq!(report["event_count"], 2);
+    assert_eq!(report["process_count"], 1);
+    assert_eq!(report["thread_count"], 1);
+    assert_eq!(report["address_count"], 1);
+    assert_eq!(report["duration_sum_us"], 5.0);
+    fs::remove_file(input).unwrap();
+}
+
+#[test]
+fn inspects_minidump_system_stream_without_launching_process() {
+    let input = fixture(&minimal_minidump());
+    let result = run(&["dump", path_arg(&input), "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "dump");
+    assert_eq!(report["architecture"], "x86-64");
+    assert_eq!(report["stream_count"], 1);
+    assert_eq!(report["execution"]["crashed_process_launched"], false);
+    fs::remove_file(input).unwrap();
 }
 
 #[test]
