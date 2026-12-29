@@ -67,6 +67,28 @@ With `--disasm`, analyzes both PE, ELF, or Mach-O inputs and compares discovered
 
 With `--fail-on-diff`, the command returns exit code 3 when the selected comparison mode reports any byte differences or function-level disassembly changes.
 
+## edit / patch / spoof
+
+\`\`\`text
+hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --output <NEW_FILE>
+hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --expect "<OLD_HEX>" --output <NEW_FILE>
+hexforge edit <FILE> --bit-offset <BIT_OFFSET> --bits "<BIT_SEQUENCE>" --output <NEW_FILE>
+hexforge edit <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --dry-run [--json]
+hexforge spoof <FILE> --offset <BYTE_OFFSET> --bytes "<HEX_BYTES>" --output <NEW_FILE>
+\`\`\`
+
+Writes a bounded byte or MSB-first bit change to a new copy. Bit offset zero is the most significant bit of byte zero. Hex bytes may be compact or separated by whitespace, colons, commas, or underscores. The optional \`--expect\` guard is accepted only with byte edits and rejects the operation when the original bytes do not match. Edits are limited to 1 MiB per command and cannot extend or truncate the input file. \`--dry-run\` validates the requested change without creating an output. Real edits use create-new semantics, refuse existing destinations, verify the written range, and report SHA-256 before/after values. \`patch\` and \`spoof\` are aliases for \`edit\`; they operate on local file bytes and do not perform network impersonation or system intrusion.
+
+## surface
+
+\`\`\`text
+hexforge surface <FILE>
+hexforge surface <FILE> --json
+\`\`\`
+
+Produces a static attack-surface summary from imported symbols and memory permissions exposed by the PE, ELF, or Mach-O structure readers. It groups known imports into capability indicators (process-memory manipulation, process execution, network I/O, dynamic loading, persistence/service control, filesystem modification, and cryptography) and reports writable-executable regions when the file format provides the required permission bits. Every result includes the import or segment/section line used as evidence. This report does not determine maliciousness or prove a capability is reachable at runtime. It does not execute the file, contact a target, or perform intrusion activity.
+
+
 ## signatures
 
 ~~~text
@@ -196,5 +218,5 @@ Writes the original file-level analysis report to a new JSON or plain-text file.
 - Exit code `4`: `compare --disasm --fail-on-diff` could not establish an identical result because at least one analysis reached a resource limit.
 - JSON output is written to standard output; diagnostics are written to standard error.
 - Invalid numeric limits and unsupported ranges are rejected.
-- All source-file commands are read-only.
+- Inspection and analysis commands are read-only. `edit` / `patch` / `spoof` deliberately write a verified copy; the source is preserved and existing destinations are rejected.
 - Export creates a separate file and refuses to overwrite an existing destination.

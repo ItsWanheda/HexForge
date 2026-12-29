@@ -7,7 +7,7 @@
 <h1 align="center">HexForge</h1>
 <p align="center">
   <strong>Inspect the bytes. Understand the structure.</strong><br>
-  A read-only binary inspection and analysis toolkit written in Rust.
+  A cross-platform binary inspection, reverse-engineering, and controlled editing workbench written in Rust.
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/status-development%20branch-blue" alt="Development branch">
 </p>
 
-HexForge is a command-line toolkit for exploring binary files without modifying or executing them. It combines a terminal hexdump with byte-level search, comparison, format recognition, structural header inspection, statistics, string extraction, checksums, and machine-readable reports.
+HexForge is a command-line toolkit for inspecting, understanding, comparing, and deliberately editing binary files. It combines byte/bit inspection and search, PE/ELF/Mach-O structural analysis, architecture-aware disassembly and CFGs, static attack-surface reporting, byte-level comparison, copy-only edits/spoofing, statistics, string extraction, checksums, and machine-readable reports.
 
 > **Development status:** `v0.2.0` is an active development branch, not a declared stable release. The repository's default `main` branch is not the release source for this work.
 
@@ -26,7 +26,7 @@ HexForge is a command-line toolkit for exploring binary files without modifying 
 
 HexForge is being developed toward a comprehensive, modular reverse-engineering workbench. The roadmap expands its scope across executable-format analysis, disassembly, program structure, binary diffing, embedded-content inspection, debugging integrations, and security-oriented triage.
 
-The project remains Rust-first, cross-platform, local/offline by default, and read-only unless a future operation is explicitly designed to write a separate output. Unknown samples are never executed automatically.
+The project remains Rust-first, cross-platform, and local/offline by default. Inspection never changes its source file; explicit editing and spoofing commands write and verify a separate output copy. Unknown samples are never executed automatically.
 
 See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.md) for the capability map, delivery phases, engineering principles, and definition of done.
 
@@ -44,11 +44,13 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Visualization | Text histogram and fixed-size offset map |
 | Integrity utilities | Streaming CRC32 and SHA-256 |
 | Integer interpretation | Signed and unsigned 16-, 32-, and 64-bit values in either byte order |
-| Reporting | JSON output for analysis commands and JSON/text aggregate report export |
+| Reporting | JSON output for analysis commands, static attack-surface evidence, and JSON/text aggregate report export |
+| Editing and spoofing | Bounded byte and MSB-first bit edits, expected-old-byte guards, dry-run, post-write verification, and SHA-256 before/after reporting to a new file |
+| Static attack surface | Imported capability categories and writable-executable PE/ELF/Mach-O region indicators; no execution or network activity |
 
 ### Design principles
 
-- **Read-only input:** commands open inspected files for reading. HexForge does not patch or execute input files.
+- **Source preservation:** inspection and analysis never modify the source. `edit`, `patch`, and `spoof` write verified copies to new paths and refuse to overwrite existing files. HexForge never executes inspected files.
 - **Bounded memory:** large files are streamed; retained matches, patterns, strings, and displayed rows have explicit limits.
 - **Honest format detection:** signature and header matches are indicators, not full format validation or security verdicts.
 - **Scriptable output:** `--json` emits versioned JSON on standard output for supported commands.
@@ -105,9 +107,21 @@ hexforge search firmware.bin --binary "01001000 10001011"
 hexforge compare original.bin modified.bin --max-diffs 50
 hexforge compare original.bin modified.bin --fail-on-diff
 hexforge compare original.exe modified.exe --disasm --json
+hexforge surface firmware.exe --json
+hexforge edit firmware.bin --offset 0x40 --bytes "90 90" --expect "55 48" --output edited.bin
+hexforge edit firmware.bin --bit-offset 3 --bits "11100" --output bit-edited.bin
+hexforge spoof firmware.bin --offset 0 --bytes "4D 5A" --output spoofed-header.bin
+hexforge edit firmware.bin --offset 0x40 --bytes "90" --dry-run --json
 ```
 
 By default, `compare` reports byte-level differences. The `--disasm` mode compares discovered functions, instruction fingerprints, and control-flow structure in PE, ELF, and Mach-O files. It pairs functions by address, then by a unique symbol name, and reports function additions/removals/changes plus analysis-limit diagnostics. `--fail-on-diff` returns exit code `3` when the selected comparison mode finds differences.
+
+### Edit, spoof, and attack-surface analysis
+
+`edit` writes hexadecimal bytes at a byte offset; `--bits` writes an MSB-first bit sequence at `--bit-offset`. `--expect` is an expected-old-bytes guard. `--dry-run` validates the range without creating a file. Real edits use create-new semantics, verify the output range, and report SHA-256 before/after. The input file and pre-existing destinations are never overwritten. `patch` and `spoof` are aliases for the same local byte/bit editing operation; they do not impersonate network identities.
+
+`surface` statically groups imported APIs into capability categories and reports writable-executable regions when parser permission metadata is available. These are inspection leads, not proof of runtime behavior or maliciousness. The command does not execute the sample or make network connections.
+
 
 ### Inspect file types and structures
 
@@ -196,7 +210,7 @@ src/
 ├── main.rs                 # CLI entry point and process exit handling
 ├── lib.rs                  # reusable library surface
 ├── cli.rs                  # Clap definitions and argument parsing
-├── io_utils.rs             # read-only opening and resilient bounded reads
+├── io_utils.rs             # source-file opening and resilient bounded reads
 ├── binary.rs               # pattern parsing and streaming search
 ├── output.rs               # versioned JSON and text serialization
 ├── formats/model.rs        # checked address mapping, ranges, and parser limits
@@ -248,7 +262,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow.
 
 HexForge is a local inspection utility, not an antivirus engine, sandbox, or complete file-format validator. File signatures, entropy, and checksums do not prove that a file is safe, authentic, or valid. Do not execute an untrusted file because HexForge recognizes its header.
 
-HexForge reads source files without modifying them. Export creates a separate file and refuses to replace an existing destination. For vulnerability reports, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
+Inspection and analysis never modify their source files. Explicit byte/bit edits and `spoof` operations create a verified copy, refuse to overwrite existing destinations, and report before/after hashes. `surface` is static capability triage only. HexForge does not attempt unauthorized remote intrusion, persistence, credential theft, or automatic execution. For vulnerability reports, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
 
 ## License
 

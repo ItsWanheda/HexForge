@@ -41,7 +41,7 @@ Code-signature data is inspected but not cryptographically verified. Full dyld c
 
 ## Safety and output contracts
 
-All parsers are static and read-only. They never execute the input, load it into the OS loader, upload it, or modify it. Table and string sizes are capped; offsets and arithmetic are checked before file reads; malformed data is surfaced as validation diagnostics rather than treated as a safety or malware verdict.
+Parsing, inspection, and disassembly are static and read-only. They never execute the input, load it into the OS loader, upload it, or modify it. Explicit `edit` / `patch` / `spoof` commands can write bounded byte or bit changes to a separate copy; they use expected-byte guards where requested, create-new output semantics, post-write range verification, and before/after SHA-256 reporting. Table and string sizes are capped; offsets and arithmetic are checked before file reads; malformed data is surfaced as validation diagnostics rather than treated as a safety or malware verdict.
 
 JSON output from `structure --json` is schema-versioned and includes stable parser diagnostics. A successful parse does not imply full format conformance or file safety.
 
@@ -57,4 +57,4 @@ The fixture set also covers PE imports whose descriptors cross non-contiguous ra
 
 ## Native compiler-generated smoke fixtures
 
-The cross-platform CI matrix builds a tiny native executable on each runner: an ELF with the Linux C toolchain, a PE with MSVC on Windows, and a Mach-O with the Apple toolchain on macOS. It runs HexForge's read-only `structure --json` and `disasm --json` commands, verifies that the expected format is selected and at least one function/instruction is discovered, then runs `compare <fixture> <fixture> --disasm --json` and checks that the discovered functions pair as unchanged with zero reported differences. The smoke test accepts `analysis_incomplete` as an explicit boolean because larger compiler outputs can reach the configured CFG limits; it does not treat a resource-limit diagnostic as proof of a parser mismatch or suppress it from the report. The generated executables are inspected, never launched, and are not committed as opaque binaries.
+The cross-platform CI matrix builds native executable and shared-library fixtures on each runner: ELF executable/shared object with the Linux C toolchain, PE executable/DLL with MSVC on Windows, and Mach-O executable/dylib with the Apple toolchain on macOS. The macOS runner also builds a universal x86-64/arm64 Mach-O dylib and checks both architecture slices independently. The validator runs `structure --json` and `disasm --json` on executable artifacts, validates shared-library parsing, performs structural self-comparison, and verifies that the two universal slices report x86-64 and AArch64. Generated artifacts are parsed but never launched or committed as opaque binaries.
