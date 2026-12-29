@@ -722,6 +722,105 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
         }
     }
 
+    if let Some((exception_rva, exception_size)) = directory_values.get(3).copied() {
+        if exception_rva != 0 && exception_size != 0 {
+            let (entries, errors) = pe_exception_report(
+                file,
+                file_size,
+                &address_map,
+                exception_rva,
+                exception_size,
+                machine,
+            )?;
+            fields.push((
+                "exception and unwind data",
+                if entries.is_empty() {
+                    "exception directory present; no records parsed".to_string()
+                } else {
+                    entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((bound_rva, bound_size)) = directory_values.get(11).copied() {
+        if bound_rva != 0 && bound_size != 0 {
+            let (entries, errors) =
+                pe_bound_import_report(file, file_size, &address_map, bound_rva, bound_size)?;
+            fields.push((
+                "bound imports",
+                if entries.is_empty() {
+                    "bound-import directory present; no entries parsed".to_string()
+                } else {
+                    entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((delay_rva, delay_size)) = directory_values.get(13).copied() {
+        if delay_rva != 0 && delay_size != 0 {
+            let (entries, errors) = pe_delay_import_report(
+                file,
+                file_size,
+                &address_map,
+                delay_rva,
+                delay_size,
+                is_64,
+                image_base,
+            )?;
+            fields.push((
+                "delay imports",
+                if entries.is_empty() {
+                    "delay-import directory present; no entries parsed".to_string()
+                } else {
+                    entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    if let Some((clr_rva, clr_size)) = directory_values.get(14).copied() {
+        if clr_rva != 0 && clr_size != 0 {
+            let (entries, errors) =
+                pe_clr_report(file, file_size, &address_map, clr_rva, clr_size)?;
+            fields.push((
+                "CLR metadata",
+                if entries.is_empty() {
+                    "CLR directory present; no header fields parsed".to_string()
+                } else {
+                    entries.join("\n")
+                },
+            ));
+            directory_validation.extend(errors);
+        }
+    }
+
+    let (rich_entries, rich_errors) = pe_rich_header_report(file, file_size, pe_offset)?;
+    if !rich_entries.is_empty() || !rich_errors.is_empty() {
+        fields.push((
+            "Rich header",
+            if rich_entries.is_empty() {
+                "no Rich header entries parsed".to_string()
+            } else {
+                rich_entries.join("\n")
+            },
+        ));
+    }
+    directory_validation.extend(rich_errors);
+
+    let certificate_range = directory_values
+        .get(4)
+        .copied()
+        .filter(|(offset, size)| *offset != 0 && *size != 0);
+    let (overlay, overlay_errors) =
+        pe_overlay_report(file_size, size_headers, &sections, certificate_range);
+    fields.push(("overlay", overlay));
+    directory_validation.extend(overlay_errors);
+
     let mut validation = directory_validation;
     for section in &sections {
         let raw_end = u64::from(section.raw_offset).checked_add(u64::from(section.raw_size));
