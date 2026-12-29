@@ -1811,6 +1811,104 @@ mod tests {
         );
     }
 
+    fn powerpc_diamond_indirect_branch_instructions(right_high: u64) -> BTreeMap<u64, Instruction> {
+        let mut branch = instruction(0x3000, FlowKind::ConditionalJump, Some(0x3010));
+        branch.size = 4;
+
+        let mut left_lis = instruction(0x3004, FlowKind::Normal, None);
+        left_lis.size = 4;
+        left_lis.mnemonic = "lis".to_string();
+        left_lis.operands = "r12, 0x40".to_string();
+        left_lis.registers_written = vec!["r12".to_string()];
+        let mut left_ori = instruction(0x3008, FlowKind::Normal, None);
+        left_ori.size = 4;
+        left_ori.mnemonic = "ori".to_string();
+        left_ori.operands = "r12, r12, 0x1234".to_string();
+        left_ori.registers_written = vec!["r12".to_string()];
+        let mut left_jump = instruction(0x300C, FlowKind::Jump, Some(0x3020));
+        left_jump.size = 4;
+
+        let mut right_lis = instruction(0x3010, FlowKind::Normal, None);
+        right_lis.size = 4;
+        right_lis.mnemonic = "lis".to_string();
+        right_lis.operands = format!("r12, 0x{right_high:X}");
+        right_lis.registers_written = vec!["r12".to_string()];
+        let mut right_ori = instruction(0x3014, FlowKind::Normal, None);
+        right_ori.size = 4;
+        right_ori.mnemonic = "ori".to_string();
+        right_ori.operands = "r12, r12, 0x1234".to_string();
+        right_ori.registers_written = vec!["r12".to_string()];
+        let mut right_jump = instruction(0x3018, FlowKind::Jump, Some(0x3020));
+        right_jump.size = 4;
+
+        let mut move_to_ctr = instruction(0x3020, FlowKind::Normal, None);
+        move_to_ctr.size = 4;
+        move_to_ctr.mnemonic = "mtctr".to_string();
+        move_to_ctr.operands = "r12".to_string();
+        move_to_ctr.registers_written = vec!["ctr".to_string()];
+        let mut indirect_branch = instruction(0x3024, FlowKind::Jump, None);
+        indirect_branch.size = 4;
+        indirect_branch.mnemonic = "bctr".to_string();
+
+        BTreeMap::from([
+            (0x3000, branch),
+            (0x3004, left_lis),
+            (0x3008, left_ori),
+            (0x300C, left_jump),
+            (0x3010, right_lis),
+            (0x3014, right_ori),
+            (0x3018, right_jump),
+            (0x3020, move_to_ctr),
+            (0x3024, indirect_branch),
+        ])
+    }
+
+    #[test]
+    fn resolves_powerpc64_ctr_branch_when_cfg_paths_agree() {
+        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+
+        let instructions = powerpc_diamond_indirect_branch_instructions(0x40);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x3000,
+            DisasmArchitecture::PowerPc64,
+        );
+        assert!(!limited);
+        let constants = incoming.get(&0x3024).unwrap();
+        assert_eq!(constants.get("ctr"), Some(&0x0040_1234));
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                instructions.get(&0x3024).unwrap(),
+                constants,
+                DisasmArchitecture::PowerPc64,
+            ),
+            Some(0x0040_1234)
+        );
+    }
+
+    #[test]
+    fn keeps_powerpc64_ctr_branch_unresolved_when_cfg_paths_disagree() {
+        use super::{propagate_register_constants, resolve_indirect_register_target_from_constants};
+
+        let instructions = powerpc_diamond_indirect_branch_instructions(0x50);
+        let (incoming, limited) = propagate_register_constants(
+            &instructions,
+            0x3000,
+            DisasmArchitecture::PowerPc64,
+        );
+        assert!(!limited);
+        let constants = incoming.get(&0x3024).unwrap();
+        assert!(!constants.contains_key("ctr"));
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                instructions.get(&0x3024).unwrap(),
+                constants,
+                DisasmArchitecture::PowerPc64,
+            ),
+            None
+        );
+    }
+
     #[test]
     fn propagates_register_constants_across_diamond_when_all_paths_agree() {
         use super::{
