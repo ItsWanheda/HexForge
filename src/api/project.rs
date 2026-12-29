@@ -1,6 +1,6 @@
 //! Versioned, local-first analysis projects with persistent annotations and history.
 
-use crate::api::analysis::{AnalysisRequest, Workbench};
+use crate::api::analysis::AnalysisRequest;
 use crate::api::patch::{PatchReport, PatchSet};
 use crate::disasm::model::{AnalysisLimits, AnalysisReport, DisasmArchitecture};
 use crate::formats::model::Endianness;
@@ -997,7 +997,7 @@ impl ProjectStore {
                 MAX_PROJECT_FILE_BYTES
             )));
         }
-        let mut file = File::open(&path)?;
+        let file = File::open(&path)?;
         let mut bytes = Vec::new();
         Read::take(file, MAX_PROJECT_FILE_BYTES.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_PROJECT_FILE_BYTES {
