@@ -107,6 +107,7 @@ pub fn run(file: &Path, rules: &Path, engine: &str, json: bool) -> Result<(), Bo
 
     let (read_result, output, too_large) =
         captured.expect("scanner exit captures the bounded output");
+    read_result?;
 
     if too_large {
         return Err(invalid(format!(
