@@ -3344,6 +3344,7 @@ fn inspect_macho_thin<R: Read + Seek>(
     prefix: &[u8],
     file_size: u64,
 ) -> io::Result<StructureReport> {
+    let magic: [u8; 4] = prefix[..4].try_into().unwrap_or([0; 4]);
     let little = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
     let is_64 = matches!(magic, [0xCF, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCF]);
     let header_size = if is_64 { 32 } else { 28 };
