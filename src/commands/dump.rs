@@ -36,7 +36,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         let streams = summary.streams.iter().map(|(kind, name, size, rva)| {
             JsonValue::object([
                 ("type", JsonValue::U64(u64::from(*kind))),
-                ("name", JsonValue::string(name)),
+                ("name", JsonValue::string(*name)),
                 ("size", JsonValue::U64(u64::from(*size))),
                 ("rva", JsonValue::U64(u64::from(*rva))),
             ])
@@ -445,7 +445,7 @@ fn minidump_string(bytes: &[u8], rva: usize) -> Result<String, Box<dyn Error>> {
         .collect())
 }
 
-fn range(bytes: &[u8], offset: usize, length: usize, label: &str) -> Result<&[u8], Box<dyn Error>> {
+fn range<'a>(bytes: &'a [u8], offset: usize, length: usize, label: &str) -> Result<&'a [u8], Box<dyn Error>> {
     let end = offset
         .checked_add(length)
         .ok_or_else(|| invalid(format!("{label} range overflows")))?;
