@@ -1,5 +1,5 @@
 use super::model::{DisasmArchitecture, Endianness, FlowKind, Instruction};
-use capstone::arch::x86::{X86OperandType, X86Operand};
+use capstone::arch::x86::X86OperandType;
 use capstone::{
     Arch, Capstone, Endian as CapstoneEndian, ExtraMode, Mode, NO_EXTRA_MODE, Syntax,
 };
@@ -30,7 +30,7 @@ impl Decoder {
             Endianness::Little => CapstoneEndian::Little,
             Endianness::Big => CapstoneEndian::Big,
         };
-        let capstone = match architecture {
+        let mut capstone = match architecture {
             DisasmArchitecture::X86_16 => Capstone::new_raw(Arch::X86, Mode::Mode16, NO_EXTRA_MODE, None),
             DisasmArchitecture::X86_32 => Capstone::new_raw(Arch::X86, Mode::Mode32, NO_EXTRA_MODE, None),
             DisasmArchitecture::X86_64 => Capstone::new_raw(Arch::X86, Mode::Mode64, NO_EXTRA_MODE, None),
