@@ -28,8 +28,12 @@ impl ByteRange {
     }
 
     pub fn contains(self, offset: FileOffset, length: u64) -> bool {
-        let Some(range_end) = self.end_exclusive() else { return false; };
-        let Some(candidate_end) = offset.0.checked_add(length).map(FileOffset) else { return false; };
+        let Some(range_end) = self.end_exclusive() else {
+            return false;
+        };
+        let Some(candidate_end) = offset.0.checked_add(length).map(FileOffset) else {
+            return false;
+        };
         offset >= self.offset && candidate_end <= range_end
     }
 }
@@ -52,10 +56,18 @@ pub struct AddressMap {
 
 impl AddressMap {
     pub fn new(header_size: u64, file_size: u64, mappings: Vec<AddressMapping>) -> Self {
-        Self { header_size, file_size, mappings }
+        Self {
+            header_size,
+            file_size,
+            mappings,
+        }
     }
 
-    pub fn rva_to_file_offset(&self, address: RelativeVirtualAddress, length: u64) -> Option<FileOffset> {
+    pub fn rva_to_file_offset(
+        &self,
+        address: RelativeVirtualAddress,
+        length: u64,
+    ) -> Option<FileOffset> {
         let rva = address.0;
         let rva_end = rva.checked_add(length)?;
 
@@ -83,17 +95,33 @@ impl AddressMap {
         None
     }
 
-    pub fn file_size(&self) -> u64 { self.file_size }
+    pub fn file_size(&self) -> u64 {
+        self.file_size
+    }
 
-    pub fn mappings(&self) -> &[AddressMapping] { &self.mappings }
+    pub fn mappings(&self) -> &[AddressMapping] {
+        &self.mappings
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Endianness { Little, Big }
+pub enum Endianness {
+    Little,
+    Big,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Architecture {
-    X86, X86_64, Arm, Aarch64, Mips, PowerPc, PowerPc64, RiscV32, RiscV64, Unknown,
+    X86,
+    X86_64,
+    Arm,
+    Aarch64,
+    Mips,
+    PowerPc,
+    PowerPc64,
+    RiscV32,
+    RiscV64,
+    Unknown,
 }
 
 impl fmt::Display for Architecture {
@@ -114,7 +142,11 @@ impl fmt::Display for Architecture {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DiagnosticSeverity { Info, Warning, Error }
+pub enum DiagnosticSeverity {
+    Info,
+    Warning,
+    Error,
+}
 
 /// Evidence-backed parser diagnostic; a diagnostic does not imply maliciousness.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -126,12 +158,30 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn warning(code: &'static str, file_offset: Option<FileOffset>, message: impl Into<String>) -> Self {
-        Self { code, severity: DiagnosticSeverity::Warning, file_offset, message: message.into() }
+    pub fn warning(
+        code: &'static str,
+        file_offset: Option<FileOffset>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            severity: DiagnosticSeverity::Warning,
+            file_offset,
+            message: message.into(),
+        }
     }
 
-    pub fn error(code: &'static str, file_offset: Option<FileOffset>, message: impl Into<String>) -> Self {
-        Self { code, severity: DiagnosticSeverity::Error, file_offset, message: message.into() }
+    pub fn error(
+        code: &'static str,
+        file_offset: Option<FileOffset>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            severity: DiagnosticSeverity::Error,
+            file_offset,
+            message: message.into(),
+        }
     }
 }
 
@@ -160,26 +210,46 @@ mod tests {
 
     #[test]
     fn translates_rvas_into_raw_section_bytes() {
-        let map = AddressMap::new(0x400, 0x1000, vec![AddressMapping {
-            virtual_start: 0x1000,
-            memory_size: 0x800,
-            file_start: FileOffset(0x400),
-            file_size: 0x600,
-        }]);
-        assert_eq!(map.rva_to_file_offset(RelativeVirtualAddress(0x1120), 0x20), Some(FileOffset(0x520)));
-        assert_eq!(map.rva_to_file_offset(RelativeVirtualAddress(0x100), 0x10), Some(FileOffset(0x100)));
+        let map = AddressMap::new(
+            0x400,
+            0x1000,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x800,
+                file_start: FileOffset(0x400),
+                file_size: 0x600,
+            }],
+        );
+        assert_eq!(
+            map.rva_to_file_offset(RelativeVirtualAddress(0x1120), 0x20),
+            Some(FileOffset(0x520))
+        );
+        assert_eq!(
+            map.rva_to_file_offset(RelativeVirtualAddress(0x100), 0x10),
+            Some(FileOffset(0x100))
+        );
     }
 
     #[test]
     fn refuses_virtual_zero_fill_and_overflow() {
-        let map = AddressMap::new(0x200, 0x800, vec![AddressMapping {
-            virtual_start: 0x1000,
-            memory_size: 0x1000,
-            file_start: FileOffset(0x200),
-            file_size: 0x100,
-        }]);
-        assert_eq!(map.rva_to_file_offset(RelativeVirtualAddress(0x1100), 1), None);
-        assert_eq!(map.rva_to_file_offset(RelativeVirtualAddress(u64::MAX), 2), None);
+        let map = AddressMap::new(
+            0x200,
+            0x800,
+            vec![AddressMapping {
+                virtual_start: 0x1000,
+                memory_size: 0x1000,
+                file_start: FileOffset(0x200),
+                file_size: 0x100,
+            }],
+        );
+        assert_eq!(
+            map.rva_to_file_offset(RelativeVirtualAddress(0x1100), 1),
+            None
+        );
+        assert_eq!(
+            map.rva_to_file_offset(RelativeVirtualAddress(u64::MAX), 2),
+            None
+        );
     }
 
     #[test]
