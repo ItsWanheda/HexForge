@@ -183,13 +183,8 @@ impl Decoder {
         } else {
             None
         };
-        let data_references = self.data_references(
-            &detail,
-            &mnemonic,
-            &operands,
-            address,
-            size as u64,
-        );
+        let data_references =
+            self.data_references(&detail, &mnemonic, &operands, address, size as u64);
 
         Ok(Some(DecodedInstruction {
             instruction: Instruction {
@@ -227,20 +222,13 @@ impl Decoder {
                 self.x86_data_references(detail, instruction_address, instruction_size)
             }
             DisasmArchitecture::Arm | DisasmArchitecture::Thumb => {
-                arm_literal_reference(
-                    self.architecture,
-                    mnemonic,
-                    operands,
-                    instruction_address,
-                )
-                .into_iter()
-                .collect()
-            }
-            DisasmArchitecture::Aarch64 => {
-                aarch64_data_reference(mnemonic, operands)
+                arm_literal_reference(self.architecture, mnemonic, operands, instruction_address)
                     .into_iter()
                     .collect()
             }
+            DisasmArchitecture::Aarch64 => aarch64_data_reference(mnemonic, operands)
+                .into_iter()
+                .collect(),
             DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => {
                 riscv_pc_relative_reference(mnemonic, operands, instruction_address)
                     .into_iter()
@@ -307,7 +295,6 @@ impl DisassemblyBackend for Decoder {
     }
 }
 
-
 fn parse_signed_immediate(value: &str) -> Option<i64> {
     let token = value
         .split(|character: char| character.is_whitespace() || character == ',')
@@ -321,7 +308,10 @@ fn parse_signed_immediate(value: &str) -> Option<i64> {
     } else {
         (false, token.strip_prefix('+').unwrap_or(token))
     };
-    let parsed = if let Some(hex) = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
+    let parsed = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
         i64::from_str_radix(hex, 16).ok()?
     } else {
         digits.parse::<i64>().ok()?
@@ -435,11 +425,7 @@ fn classify_flow(
         architecture,
         DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64
     ) {
-        let destination = operand_text
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim();
+        let destination = operand_text.split(',').next().unwrap_or_default().trim();
         if name == "jal" {
             return if matches!(destination, "ra" | "x1") {
                 FlowKind::Call
@@ -687,28 +673,17 @@ mod tests {
     fn resolves_pc_relative_data_references_for_arm_thumb_aarch64_and_riscv() {
         let thumb = Decoder::new(DisasmArchitecture::Thumb, Endianness::Little).unwrap();
         let ldr_literal = [0x02, 0x48]; // ldr r0, [pc, #8]
-        let thumb_instruction = thumb
-            .decode_one(&ldr_literal, 0, 0x1000)
-            .unwrap()
-            .unwrap();
+        let thumb_instruction = thumb.decode_one(&ldr_literal, 0, 0x1000).unwrap().unwrap();
         assert!(thumb_instruction.data_references.contains(&0x100C));
 
         let aarch64 = Decoder::new(DisasmArchitecture::Aarch64, Endianness::Little).unwrap();
         let adr_x0 = [0x00, 0x08, 0x00, 0x10]; // adr x0, #0x100
-        let arm64_instruction = aarch64
-            .decode_one(&adr_x0, 0, 0x1000)
-            .unwrap()
-            .unwrap();
+        let arm64_instruction = aarch64.decode_one(&adr_x0, 0, 0x1000).unwrap().unwrap();
         assert!(arm64_instruction.data_references.contains(&0x1100));
 
         let riscv = Decoder::new(DisasmArchitecture::RiscV32, Endianness::Little).unwrap();
         let auipc_t0 = [0x97, 0x12, 0x00, 0x00]; // auipc t0, 1
-        let riscv_instruction = riscv
-            .decode_one(&auipc_t0, 0, 0x1000)
-            .unwrap()
-            .unwrap();
+        let riscv_instruction = riscv.decode_one(&auipc_t0, 0, 0x1000).unwrap().unwrap();
         assert!(riscv_instruction.data_references.contains(&0x2000));
     }
-
-
 }

@@ -562,11 +562,12 @@ impl AnalysisReport {
 
         let mut external_targets = BTreeSet::new();
         let mut edges = BTreeSet::new();
-        for xref in self
-            .cross_references
-            .iter()
-            .filter(|xref| matches!(xref.kind, XrefKind::Call | XrefKind::TailCall | XrefKind::Import))
-        {
+        for xref in self.cross_references.iter().filter(|xref| {
+            matches!(
+                xref.kind,
+                XrefKind::Call | XrefKind::TailCall | XrefKind::Import
+            )
+        }) {
             let source = self.functions.iter().find(|function| {
                 function.blocks.iter().any(|block| {
                     block

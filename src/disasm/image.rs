@@ -335,12 +335,8 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             if original_thunk == 0 && name_rva == 0 && first_thunk == 0 {
                 break;
             }
-            let Some(dll_name) = read_pe_rva_c_string(
-                data,
-                name_rva,
-                header_size,
-                &section_maps,
-            ) else {
+            let Some(dll_name) = read_pe_rva_c_string(data, name_rva, header_size, &section_maps)
+            else {
                 continue;
             };
             let lookup_rva = if original_thunk != 0 {
@@ -388,13 +384,8 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                     let Some(name_data_rva) = name_rva.checked_add(2) else {
                         break;
                     };
-                    read_pe_rva_c_string(
-                        data,
-                        name_data_rva,
-                        header_size,
-                        &section_maps,
-                    )
-                    .unwrap_or_else(|| format!("unresolved_{thunk_index}"))
+                    read_pe_rva_c_string(data, name_data_rva, header_size, &section_maps)
+                        .unwrap_or_else(|| format!("unresolved_{thunk_index}"))
                 };
                 let Some(iat_rva) = u64::from(first_thunk)
                     .checked_add(delta)
@@ -495,7 +486,10 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                                 name,
                                 size: None,
                                 architecture: Some(architecture).filter(|mode| {
-                                    matches!(mode, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
+                                    matches!(
+                                        mode,
+                                        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+                                    )
                                 }),
                             });
                         }
@@ -521,8 +515,11 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         architecture,
         endianness: Endianness::Little,
         entrypoint,
-        entrypoint_architecture: matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
-            .then_some(architecture),
+        entrypoint_architecture: matches!(
+            architecture,
+            DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+        )
+        .then_some(architecture),
         regions,
         symbols,
         data_symbols,
@@ -548,7 +545,6 @@ fn pe_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {
     }
 }
 
-
 fn read_pe_rva_c_string(
     data: &[u8],
     rva: u32,
@@ -558,13 +554,7 @@ fn read_pe_rva_c_string(
     let mut bytes = Vec::new();
     for index in 0..4096_u32 {
         let current_rva = rva.checked_add(index)?;
-        let offset = pe_rva_to_offset(
-            current_rva,
-            1,
-            header_size,
-            data.len() as u64,
-            sections,
-        )?;
+        let offset = pe_rva_to_offset(current_rva, 1, header_size, data.len() as u64, sections)?;
         let byte = *data.get(offset)?;
         if byte == 0 {
             return Some(String::from_utf8_lossy(&bytes).into_owned());
@@ -626,20 +616,14 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     } else {
         read_u32(data, 24, little).map(u64::from)
     };
-    let entrypoint_architecture = if machine == 40
-        && raw_entrypoint.is_some_and(|address| address & 1 != 0)
-    {
-        Some(DisasmArchitecture::Thumb)
-    } else {
-        None
-    };
-    let entrypoint = raw_entrypoint.map(|address| {
-        if machine == 40 {
-            address & !1
+    let entrypoint_architecture =
+        if machine == 40 && raw_entrypoint.is_some_and(|address| address & 1 != 0) {
+            Some(DisasmArchitecture::Thumb)
         } else {
-            address
-        }
-    });
+            None
+        };
+    let entrypoint =
+        raw_entrypoint.map(|address| if machine == 40 { address & !1 } else { address });
     let phoff = if is_64 {
         read_u64(data, 32, little).unwrap_or(0)
     } else {
@@ -1009,7 +993,9 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
             ));
         }
         if size < 4 {
-            return Err(format!("universal Mach-O slice {index} is empty or too short"));
+            return Err(format!(
+                "universal Mach-O slice {index} is empty or too short"
+            ));
         }
         let end = offset
             .checked_add(size)
@@ -1034,10 +1020,9 @@ fn parse_macho(path: &Path, data: &[u8], slice_index: usize) -> Result<Executabl
     }
 
     let (offset, end, descriptor_cpu, _subtype, _) = slices[slice_index];
-    let start = usize::try_from(offset)
-        .map_err(|_| "Mach-O slice offset does not fit this platform")?;
-    let finish =
-        usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
+    let start =
+        usize::try_from(offset).map_err(|_| "Mach-O slice offset does not fit this platform")?;
+    let finish = usize::try_from(end).map_err(|_| "Mach-O slice end does not fit this platform")?;
     let slice = data
         .get(start..finish)
         .ok_or("universal Mach-O slice exceeds file bounds")?;
@@ -1389,8 +1374,8 @@ fn read_u64(bytes: &[u8], offset: usize, little: bool) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::{load_image, load_image_from_bytes, ImageOptions};
-    use crate::disasm::model::{AnalysisLimits, DisasmArchitecture, XrefKind};
     use crate::disasm::cfg::analyze_image;
+    use crate::disasm::model::{AnalysisLimits, DisasmArchitecture, XrefKind};
     use std::path::Path;
 
     #[test]
@@ -1448,21 +1433,30 @@ mod tests {
             &bytes,
             &ImageOptions::default(),
         );
-        assert!(result.unwrap_err().contains("shorter than its 72-byte header"));
+        assert!(result
+            .unwrap_err()
+            .contains("shorter than its 72-byte header"));
     }
-
-
 
     #[test]
     fn rejects_inconsistent_executable_machine_and_class_combinations() {
         use super::{elf_architecture, pe_architecture};
         use crate::disasm::model::DisasmArchitecture;
 
-        assert_eq!(pe_architecture(0x014C, false), Some(DisasmArchitecture::X86_32));
+        assert_eq!(
+            pe_architecture(0x014C, false),
+            Some(DisasmArchitecture::X86_32)
+        );
         assert_eq!(pe_architecture(0x014C, true), None);
-        assert_eq!(pe_architecture(0x8664, true), Some(DisasmArchitecture::X86_64));
+        assert_eq!(
+            pe_architecture(0x8664, true),
+            Some(DisasmArchitecture::X86_64)
+        );
         assert_eq!(pe_architecture(0x8664, false), None);
-        assert_eq!(pe_architecture(0x01C2, false), Some(DisasmArchitecture::Thumb));
+        assert_eq!(
+            pe_architecture(0x01C2, false),
+            Some(DisasmArchitecture::Thumb)
+        );
         assert_eq!(pe_architecture(0xAA64, false), None);
         assert_eq!(pe_architecture(0x01F2, true), None);
 
@@ -1471,12 +1465,13 @@ mod tests {
         assert_eq!(elf_architecture(62, true), Some(DisasmArchitecture::X86_64));
         assert_eq!(elf_architecture(40, true), None);
         assert_eq!(elf_architecture(183, false), None);
-        assert_eq!(elf_architecture(183, true), Some(DisasmArchitecture::Aarch64));
+        assert_eq!(
+            elf_architecture(183, true),
+            Some(DisasmArchitecture::Aarch64)
+        );
         assert_eq!(elf_architecture(20, true), None);
         assert_eq!(elf_architecture(21, false), None);
     }
-
-
 
     #[test]
     fn resolves_pe_import_names_through_iat_and_disassembly_cross_references() {
@@ -1507,7 +1502,8 @@ mod tests {
         bytes[section_table + 12..section_table + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
         bytes[section_table + 16..section_table + 20].copy_from_slice(&0x200_u32.to_le_bytes());
         bytes[section_table + 20..section_table + 24].copy_from_slice(&0x200_u32.to_le_bytes());
-        bytes[section_table + 36..section_table + 40].copy_from_slice(&0x60000020_u32.to_le_bytes());
+        bytes[section_table + 36..section_table + 40]
+            .copy_from_slice(&0x60000020_u32.to_le_bytes());
 
         let idata = section_table + 40;
         bytes[idata..idata + 8].copy_from_slice(b".idata\0\0");
@@ -1549,5 +1545,4 @@ mod tests {
         }));
         assert!(report.call_graph_dot().contains("KERNEL32.dll!CreateFileW"));
     }
-
 }

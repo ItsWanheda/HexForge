@@ -1,7 +1,7 @@
 use super::engine::{DecodedInstruction, Decoder, DisassemblyBackend};
 use super::model::{
     AnalysisLimits, AnalysisReport, BasicBlock, CodeRegion, CrossReference, DataSymbol,
-    ExecutableImage, DisasmArchitecture, FlowKind, Function, FunctionSymbol, XrefKind,
+    DisasmArchitecture, ExecutableImage, FlowKind, Function, FunctionSymbol, XrefKind,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -75,7 +75,10 @@ pub fn analyze_image(
                     .flat_map(|function: &Function| {
                         function.blocks.iter().flat_map(|block| {
                             block.instructions.iter().map(|instruction| {
-                                (instruction.address, instruction.next_address().unwrap_or(instruction.address))
+                                (
+                                    instruction.address,
+                                    instruction.next_address().unwrap_or(instruction.address),
+                                )
                             })
                         })
                     })
@@ -84,7 +87,10 @@ pub fn analyze_image(
                     &image,
                     &known_function_starts,
                     &covered,
-                    limits.max_functions.saturating_sub(functions.len()).min(128),
+                    limits
+                        .max_functions
+                        .saturating_sub(functions.len())
+                        .min(128),
                 );
                 if !candidates.is_empty() {
                     diagnostics.push(format!(
@@ -222,7 +228,6 @@ fn seed_from_symbol(
     }
 }
 
-
 const MAX_PROLOGUE_SCAN_BYTES: usize = 64 * 1024 * 1024;
 
 fn discover_prologue_seeds(
@@ -348,23 +353,23 @@ fn looks_like_prologue(
                 || bytes.starts_with(&[0x55, 0x48, 0x8B, 0xEC])
                 || bytes.starts_with(&[0xF3, 0x0F, 0x1E, 0xFA, 0x55])
         }
-        DisasmArchitecture::Arm => read_word(bytes, endianness)
-            .is_some_and(|word| word & 0xFFFF_0000 == 0xE92D_0000),
-        DisasmArchitecture::Thumb => read_halfword(bytes, endianness)
-            .is_some_and(|halfword| halfword & 0xFE00 == 0xB400),
-        DisasmArchitecture::Aarch64 => read_word(bytes, endianness)
-            .is_some_and(|word| word & 0xFFC0_7FFF == 0xA980_7BFD),
+        DisasmArchitecture::Arm => {
+            read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0xE92D_0000)
+        }
+        DisasmArchitecture::Thumb => {
+            read_halfword(bytes, endianness).is_some_and(|halfword| halfword & 0xFE00 == 0xB400)
+        }
+        DisasmArchitecture::Aarch64 => {
+            read_word(bytes, endianness).is_some_and(|word| word & 0xFFC0_7FFF == 0xA980_7BFD)
+        }
         DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
             read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0x27BD_0000)
         }
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
             read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0x9421_0000)
         }
-        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => {
-            read_word(bytes, endianness).is_some_and(|word| {
-                word & 0x000F_FFFF == 0x0001_0113 && word & 0x8000_0000 != 0
-            })
-        }
+        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => read_word(bytes, endianness)
+            .is_some_and(|word| word & 0x000F_FFFF == 0x0001_0113 && word & 0x8000_0000 != 0),
     }
 }
 
@@ -385,7 +390,10 @@ fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
 }
 
 fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
-    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb) {
+    if matches!(
+        architecture,
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+    ) {
         address & !1
     } else {
         address
@@ -498,7 +506,9 @@ fn build_function(
                 if let Some(raw_target) = instruction.target {
                     let current_architecture = seed.architecture.unwrap_or(image_architecture);
                     let symbol = symbols.iter().find(|symbol| {
-                        symbol.address == raw_target || symbol.address == normalize_code_target(raw_target, current_architecture)
+                        symbol.address == raw_target
+                            || symbol.address
+                                == normalize_code_target(raw_target, current_architecture)
                     });
                     let target = symbol
                         .map(|symbol| symbol.address)
@@ -547,9 +557,11 @@ fn build_function(
                             architecture: Some(target_architecture),
                         });
                     }
-                } else if let Some(import) = decoded.data_references.iter().find_map(|target| {
-                    data_symbols.iter().find(|symbol| symbol.address == *target)
-                }) {
+                } else if let Some(import) = decoded
+                    .data_references
+                    .iter()
+                    .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
+                {
                     result.cross_references.push(CrossReference {
                         from: address,
                         to: import.address,
@@ -997,8 +1009,16 @@ mod tests {
 
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
         assert_eq!(report.functions.len(), 2);
-        let entry = report.functions.iter().find(|f| f.address == 0x1000).unwrap();
-        let worker = report.functions.iter().find(|f| f.address == 0x1001).unwrap();
+        let entry = report
+            .functions
+            .iter()
+            .find(|f| f.address == 0x1000)
+            .unwrap();
+        let worker = report
+            .functions
+            .iter()
+            .find(|f| f.address == 0x1001)
+            .unwrap();
         assert_eq!(entry.instruction_count(), 1);
         assert_eq!(worker.instruction_count(), 2);
     }
@@ -1035,10 +1055,13 @@ mod tests {
             xref.kind == XrefKind::TailCall && xref.from == 0x1000 && xref.to == 0x1008
         }));
         assert!(report.call_graph_dot().contains("f1000 -> f1008"));
-        let entry = report.functions.iter().find(|f| f.address == 0x1000).unwrap();
+        let entry = report
+            .functions
+            .iter()
+            .find(|f| f.address == 0x1000)
+            .unwrap();
         assert_eq!(entry.instruction_count(), 1);
     }
-
 
     #[test]
     fn decodes_thumb_symbol_with_a_per_function_instruction_set() {
@@ -1067,9 +1090,11 @@ mod tests {
         let report = analyze_image(image, &[], AnalysisLimits::default()).unwrap();
         assert_eq!(report.functions.len(), 1);
         assert_eq!(report.functions[0].architecture, DisasmArchitecture::Thumb);
-        assert_eq!(report.functions[0].blocks[0].instructions[0].flow, FlowKind::Return);
+        assert_eq!(
+            report.functions[0].blocks[0].instructions[0].flow,
+            FlowKind::Return
+        );
     }
-
 
     #[test]
     fn discovers_stripped_x86_functions_from_bounded_prologue_scan() {
@@ -1099,5 +1124,4 @@ mod tests {
             .iter()
             .any(|diagnostic| diagnostic.contains("lower-confidence")));
     }
-
 }
