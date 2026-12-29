@@ -1,12 +1,46 @@
 use crate::formats;
+use crate::formats::model::{Diagnostic, DiagnosticSeverity};
 use crate::output::JsonValue;
 use std::error::Error;
 use std::path::Path;
+
+fn severity_label(severity: DiagnosticSeverity) -> &'static str {
+    match severity {
+        DiagnosticSeverity::Info => "info",
+        DiagnosticSeverity::Warning => "warning",
+        DiagnosticSeverity::Error => "error",
+    }
+}
+
+fn diagnostic_json(format: &str, diagnostic: &Diagnostic) -> JsonValue {
+    JsonValue::object([
+        ("format", JsonValue::string(format)),
+        ("code", JsonValue::string(diagnostic.code)),
+        ("severity", JsonValue::string(severity_label(diagnostic.severity))),
+        (
+            "file_offset",
+            diagnostic
+                .file_offset
+                .map(|offset| JsonValue::U64(offset.0))
+                .unwrap_or(JsonValue::Null),
+        ),
+        ("message", JsonValue::string(diagnostic.message.clone())),
+    ])
+}
 
 pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let reports = formats::inspect(path)?;
 
     if json {
+        let diagnostics = reports
+            .iter()
+            .flat_map(|report| {
+                report
+                    .diagnostics()
+                    .into_iter()
+                    .map(|diagnostic| diagnostic_json(report.format, &diagnostic))
+            })
+            .collect::<Vec<_>>();
         let structures = reports.iter().map(|report| {
             let fields = report
                 .fields
@@ -25,6 +59,8 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
                 ("file", JsonValue::string(path.display().to_string())),
                 ("recognized", JsonValue::Bool(!reports.is_empty())),
                 ("structures", JsonValue::array(structures)),
+                ("diagnostic_count", JsonValue::U64(diagnostics.len() as u64)),
+                ("diagnostics", JsonValue::array(diagnostics)),
                 ("fully_validated", JsonValue::Bool(false)),
             ])
             .to_json()
@@ -40,11 +76,19 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    for report in reports {
+    for report in &reports {
         println!();
         println!("{}", report.format);
-        for (name, value) in report.fields {
+        for (name, value) in &report.fields {
             println!("  {name}: {value}");
+        }
+        for diagnostic in report.diagnostics() {
+            println!(
+                "  {} [{}]: {}",
+                severity_label(diagnostic.severity).to_ascii_uppercase(),
+                diagnostic.code,
+                diagnostic.message
+            );
         }
     }
     println!();
