@@ -430,10 +430,7 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
         }
         let mut block_instructions = Vec::new();
         let mut current = leader;
-        loop {
-            let Some(instruction) = instructions.get(&current) else {
-                break;
-            };
+        while let Some(instruction) = instructions.get(&current) {
             if assigned.contains(&current) {
                 break;
             }
