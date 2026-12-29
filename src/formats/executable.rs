@@ -474,7 +474,7 @@ fn inspect_pe<R: Read + Seek>(file: &mut R, file_size: u64) -> io::Result<Struct
                             }
                             import_total += 1;
                             import_budget = import_budget.saturating_sub(1);
-                            thunk_offset = match thunk_offset.checked_add(width) {
+                            thunk_offset = match thunk_offset.checked_add(width as u64) {
                                 Some(value) => value,
                                 None => break,
                             };
