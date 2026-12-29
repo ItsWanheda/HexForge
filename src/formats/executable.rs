@@ -2131,6 +2131,298 @@ fn elf_section_type(value: u32) -> &'static str {
     }
 }
 
+
+fn read_uleb128(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
+    let mut value = 0_u64;
+    let mut shift = 0_u32;
+    for _ in 0..10 {
+        let byte = *bytes.get(*cursor)?;
+        *cursor = cursor.checked_add(1)?;
+        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+        shift = shift.checked_add(7)?;
+    }
+    None
+}
+
+fn read_blob_c_string(bytes: &[u8], cursor: &mut usize) -> Option<String> {
+    let start = *cursor;
+    let end_limit = start.checked_add(MAX_STRING_BYTES)?.min(bytes.len());
+    let relative_end = bytes.get(start..end_limit)?.iter().position(|byte| *byte == 0)?;
+    let end = start.checked_add(relative_end)?;
+    *cursor = end.checked_add(1)?;
+    Some(String::from_utf8_lossy(&bytes[start..end]).into_owned())
+}
+
+fn macho_export_trie_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    offset: u32,
+    size: u32,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    fn visit(
+        bytes: &[u8],
+        node_offset: usize,
+        prefix: &str,
+        depth: usize,
+        active: &mut HashSet<usize>,
+        exports: &mut Vec<String>,
+        errors: &mut Vec<String>,
+    ) {
+        if depth > 128 || exports.len() >= 256 || active.len() >= MAX_TABLE_ENTRIES {
+            return;
+        }
+        if node_offset >= bytes.len() || !active.insert(node_offset) {
+            errors.push(format!("export trie node {node_offset} is invalid or cyclic"));
+            return;
+        }
+
+        let mut cursor = node_offset;
+        let terminal_size = read_uleb128(bytes, &mut cursor)
+            .and_then(|value| usize::try_from(value).ok());
+        let Some(terminal_size) = terminal_size else {
+            errors.push(format!("export trie terminal size at {node_offset} is malformed"));
+            active.remove(&node_offset);
+            return;
+        };
+        let Some(terminal_end) = cursor.checked_add(terminal_size).filter(|end| *end <= bytes.len()) else {
+            errors.push(format!("export trie terminal at {node_offset} exceeds data bounds"));
+            active.remove(&node_offset);
+            return;
+        };
+
+        if terminal_size > 0 {
+            let mut terminal_cursor = cursor;
+            let Some(flags) = read_uleb128(bytes, &mut terminal_cursor) else {
+                errors.push(format!("export trie flags at {node_offset} are malformed"));
+                active.remove(&node_offset);
+                return;
+            };
+            let detail = if flags & 0x08 != 0 {
+                let Some(ordinal) = read_uleb128(bytes, &mut terminal_cursor) else {
+                    errors.push(format!("export trie re-export ordinal at {node_offset} is malformed"));
+                    active.remove(&node_offset);
+                    return;
+                };
+                let imported = read_blob_c_string(bytes, &mut terminal_cursor).unwrap_or_default();
+                format!("re-export ordinal {ordinal} as {imported:?}")
+            } else {
+                let Some(address) = read_uleb128(bytes, &mut terminal_cursor) else {
+                    errors.push(format!("export trie address at {node_offset} is malformed"));
+                    active.remove(&node_offset);
+                    return;
+                };
+                let resolver = if flags & 0x10 != 0 {
+                    match read_uleb128(bytes, &mut terminal_cursor) {
+                        Some(value) => format!(" | resolver {}", hex(value)),
+                        None => {
+                            errors.push(format!("export trie resolver at {node_offset} is malformed"));
+                            active.remove(&node_offset);
+                            return;
+                        }
+                    }
+                } else {
+                    String::new()
+                };
+                format!("flags {} | address {}{}", hex(flags), hex(address), resolver)
+            };
+            exports.push(format!("{prefix}: {detail}"));
+        }
+
+        cursor = terminal_end;
+        let Some(child_count) = bytes.get(cursor).copied() else {
+            errors.push(format!("export trie child count at {node_offset} is missing"));
+            active.remove(&node_offset);
+            return;
+        };
+        cursor += 1;
+        for _ in 0..usize::from(child_count) {
+            let Some(edge) = read_blob_c_string(bytes, &mut cursor) else {
+                errors.push(format!("export trie edge at {node_offset} is malformed"));
+                break;
+            };
+            let Some(child_offset) = read_uleb128(bytes, &mut cursor)
+                .and_then(|value| usize::try_from(value).ok())
+            else {
+                errors.push(format!("export trie child offset at {node_offset} is malformed"));
+                break;
+            };
+            visit(bytes, child_offset, &format!("{prefix}{edge}"), depth + 1, active, exports, errors);
+            if exports.len() >= 256 {
+                break;
+            }
+        }
+        active.remove(&node_offset);
+    }
+
+    let mut exports = Vec::new();
+    let mut errors = Vec::new();
+    let read_size = (size as usize).min(MAX_TABLE_BYTES);
+    let Some(bytes) = read_at(file, file_size, u64::from(offset), read_size)? else {
+        errors.push("Mach-O export trie exceeds file bounds".to_string());
+        return Ok((exports, errors));
+    };
+    let mut active = HashSet::new();
+    visit(&bytes, 0, "", 0, &mut active, &mut exports, &mut errors);
+    if size as usize > MAX_TABLE_BYTES {
+        errors.push("Mach-O export trie truncated to parser byte limit".to_string());
+    }
+    Ok((exports, errors))
+}
+
+fn macho_code_signature_report<R: Read + Seek>(
+    file: &mut R,
+    file_size: u64,
+    offset: u32,
+    size: u32,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let Some(bytes) = read_at(
+        file,
+        file_size,
+        u64::from(offset),
+        (size as usize).min(MAX_TABLE_BYTES),
+    )? else {
+        errors.push("Mach-O code-signature blob exceeds file bounds".to_string());
+        return Ok((lines, errors));
+    };
+    let Some(magic) = u32_at(&bytes, 0, false) else {
+        errors.push("Mach-O code-signature blob is truncated".to_string());
+        return Ok((lines, errors));
+    };
+    let parse_code_directory = |blob: &[u8]| -> Option<String> {
+        if blob.len() < 40 || u32_at(blob, 0, false)? != 0xFADE_0C02 {
+            return None;
+        }
+        let length = u32_at(blob, 4, false)? as usize;
+        if length > blob.len() || length < 40 {
+            return None;
+        }
+        let version = u32_at(blob, 8, false)?;
+        let flags = u32_at(blob, 12, false)?;
+        let hash_offset = u32_at(blob, 16, false)?;
+        let identifier_offset = u32_at(blob, 20, false)? as usize;
+        let special_slots = u32_at(blob, 24, false)?;
+        let code_slots = u32_at(blob, 28, false)?;
+        let code_limit = u32_at(blob, 32, false)?;
+        let hash_size = blob[36];
+        let hash_type = blob[37];
+        let platform = blob[38];
+        let identifier = if identifier_offset < length {
+            fixed_name(&blob[identifier_offset..length])
+        } else {
+            "<invalid identifier offset>".to_string()
+        };
+        Some(format!(
+            "CodeDirectory: version {} | flags {} | hash offset {} | hash size {} | hash type {} | platform {} | special slots {} | code slots {} | code limit {} | identifier {}",
+            hex(u64::from(version)),
+            hex(u64::from(flags)),
+            hash_offset,
+            hash_size,
+            hash_type,
+            platform,
+            special_slots,
+            code_slots,
+            code_limit,
+            identifier
+        ))
+    };
+
+    match magic {
+        0xFADE_0CC0 => {
+            let blob_length = u32_at(&bytes, 4, false).unwrap_or(0) as usize;
+            let count = (u32_at(&bytes, 8, false).unwrap_or(0) as usize).min(128);
+            lines.push(format!("embedded signature SuperBlob: {count} indexed blobs"));
+            for index in 0..count {
+                let at = 12 + index * 8;
+                if at + 8 > bytes.len() || at + 8 > blob_length {
+                    errors.push("code-signature index table is truncated".to_string());
+                    break;
+                }
+                let slot_type = u32_at(&bytes, at, false).unwrap_or(0);
+                let child_offset = u32_at(&bytes, at + 4, false).unwrap_or(0) as usize;
+                if child_offset.checked_add(8).is_none_or(|end| end > bytes.len()) {
+                    errors.push("code-signature child blob offset is invalid".to_string());
+                    continue;
+                }
+                let child_magic = u32_at(&bytes, child_offset, false).unwrap_or(0);
+                let child_length = u32_at(&bytes, child_offset + 4, false).unwrap_or(0) as usize;
+                lines.push(format!(
+                    "slot {} -> blob magic {} | {} bytes",
+                    slot_type,
+                    hex(u64::from(child_magic)),
+                    child_length
+                ));
+                if child_length <= bytes.len().saturating_sub(child_offset) {
+                    if let Some(directory) = parse_code_directory(&bytes[child_offset..child_offset + child_length]) {
+                        lines.push(directory);
+                    }
+                } else {
+                    errors.push("code-signature child blob exceeds data bounds".to_string());
+                }
+            }
+        }
+        0xFADE_0C02 => {
+            if let Some(directory) = parse_code_directory(&bytes) {
+                lines.push(directory);
+            } else {
+                errors.push("CodeDirectory header is malformed".to_string());
+            }
+        }
+        _ => lines.push(format!("unrecognized code-signature blob magic {}", hex(u64::from(magic)))),
+    }
+    if size as usize > MAX_TABLE_BYTES {
+        errors.push("code-signature blob truncated to parser byte limit".to_string());
+    }
+    Ok((lines, errors))
+}
+
+fn macho_relocation_type(cpu_type: u32, kind: u8) -> &'static str {
+    match cpu_type {
+        0x0100_0007 => match kind {
+            0 => "X86_64_RELOC_UNSIGNED",
+            1 => "X86_64_RELOC_SIGNED",
+            2 => "X86_64_RELOC_BRANCH",
+            3 => "X86_64_RELOC_GOT_LOAD",
+            4 => "X86_64_RELOC_GOT",
+            5 => "X86_64_RELOC_SUBTRACTOR",
+            6 => "X86_64_RELOC_SIGNED_1",
+            7 => "X86_64_RELOC_SIGNED_2",
+            8 => "X86_64_RELOC_SIGNED_4",
+            9 => "X86_64_RELOC_TLV",
+            _ => "X86_64_RELOC_OTHER",
+        },
+        0x0100_000C => match kind {
+            0 => "ARM64_RELOC_UNSIGNED",
+            1 => "ARM64_RELOC_SUBTRACTOR",
+            2 => "ARM64_RELOC_BRANCH26",
+            3 => "ARM64_RELOC_PAGE21",
+            4 => "ARM64_RELOC_PAGEOFF12",
+            5 => "ARM64_RELOC_GOT_LOAD_PAGE21",
+            6 => "ARM64_RELOC_GOT_LOAD_PAGEOFF12",
+            7 => "ARM64_RELOC_POINTER_TO_GOT",
+            8 => "ARM64_RELOC_TLVP_LOAD_PAGE21",
+            9 => "ARM64_RELOC_TLVP_LOAD_PAGEOFF12",
+            10 => "ARM64_RELOC_ADDEND",
+            11 => "ARM64_RELOC_AUTHENTICATED_POINTER",
+            _ => "ARM64_RELOC_OTHER",
+        },
+        7 => match kind {
+            0 => "GENERIC_RELOC_VANILLA",
+            1 => "GENERIC_RELOC_PAIR",
+            2 => "GENERIC_RELOC_SECTDIFF",
+            3 => "GENERIC_RELOC_PB_LA_PTR",
+            4 => "GENERIC_RELOC_LOCAL_SECTDIFF",
+            5 => "GENERIC_RELOC_TLV",
+            _ => "GENERIC_RELOC_OTHER",
+        },
+        _ => "MACHO_RELOC_OTHER",
+    }
+}
+
 fn inspect_macho<R: Read + Seek>(
     file: &mut R,
     prefix: &[u8],
@@ -2227,12 +2519,17 @@ fn inspect_macho<R: Read + Seek>(
     let mut cursor = 0_usize;
     let mut command_lines = Vec::new();
     let mut segment_lines = Vec::new();
+    let mut relocation_lines = Vec::new();
+    let mut relocation_count = 0_u64;
     let mut section_count = 0_u64;
     let mut dylibs = Vec::new();
     let mut symtab: Option<(u32, u32, u32, u32)> = None;
     let mut code_signature = None;
     let mut entry_point = None;
     let mut export_trie = None;
+    let mut dyld_export = None;
+    let mut uuid = None;
+    let mut build_version = None;
     let mut command_errors = Vec::new();
 
     for index in 0..command_count {
@@ -2320,12 +2617,13 @@ fn inspect_macho<R: Read + Seek>(
                         }
                         let section_name = fixed_name(&cmd[at..at + 16]);
                         let section_segment = fixed_name(&cmd[at + 16..at + 32]);
-                        let (address, section_size, offset, relocations, section_flags) =
+                        let (address, section_size, offset, relocation_offset, relocations, section_flags) =
                             if command == 0x19 {
                                 (
                                     u64_at(cmd, at + 32, little).unwrap_or(0),
                                     u64_at(cmd, at + 40, little).unwrap_or(0),
                                     u64::from(u32_at(cmd, at + 48, little).unwrap_or(0)),
+                                    u32_at(cmd, at + 56, little).unwrap_or(0),
                                     u32_at(cmd, at + 60, little).unwrap_or(0),
                                     u32_at(cmd, at + 64, little).unwrap_or(0),
                                 )
@@ -2334,11 +2632,12 @@ fn inspect_macho<R: Read + Seek>(
                                     u64::from(u32_at(cmd, at + 32, little).unwrap_or(0)),
                                     u64::from(u32_at(cmd, at + 36, little).unwrap_or(0)),
                                     u64::from(u32_at(cmd, at + 40, little).unwrap_or(0)),
+                                    u32_at(cmd, at + 48, little).unwrap_or(0),
                                     u32_at(cmd, at + 52, little).unwrap_or(0),
                                     u32_at(cmd, at + 56, little).unwrap_or(0),
                                 )
                             };
-                        segment_lines.push(format!("  {section_segment},{section_name}: VA {} | size {} | file {} | relocations {} | flags {}", hex(address), section_size, hex(offset), relocations, hex(u64::from(section_flags))));
+                        segment_lines.push(format!("  {section_segment},{section_name}: VA {} | size {} | file {} | relocations {} at {} | flags {}", hex(address), section_size, hex(offset), relocations, hex(u64::from(relocation_offset)), hex(u64::from(section_flags))));
                         let section_type = section_flags & 0xFF;
                         if !matches!(section_type, 0x01 | 0x0C | 0x12)
                             && offset
@@ -2348,6 +2647,59 @@ fn inspect_macho<R: Read + Seek>(
                             command_errors.push(format!("section {section_segment},{section_name} file range exceeds file bounds"));
                         }
                         section_count += 1;
+                        relocation_count = relocation_count.saturating_add(u64::from(relocations));
+                        if relocations > 0 {
+                            if relocations as usize > MAX_TABLE_ENTRIES {
+                                command_errors.push(format!("section {section_segment},{section_name} relocation count exceeds parser limit"));
+                            } else if let Some(relocation_bytes) = read_at(
+                                file,
+                                file_size,
+                                u64::from(relocation_offset),
+                                (relocations as usize).saturating_mul(8),
+                            )? {
+                                for relocation_index in 0..(relocations as usize).min(16) {
+                                    let relocation_at = relocation_index * 8;
+                                    if relocation_at + 8 > relocation_bytes.len() {
+                                        break;
+                                    }
+                                    let raw_address = u32_at(&relocation_bytes, relocation_at, little).unwrap_or(0);
+                                    let info = u32_at(&relocation_bytes, relocation_at + 4, little).unwrap_or(0);
+                                    let scattered = raw_address & 0x8000_0000 != 0;
+                                    let (address_value, symbol, kind, pcrel, length, external) = if scattered {
+                                        (
+                                            raw_address & 0x00FF_FFFF,
+                                            0,
+                                            ((raw_address >> 28) & 0x0F) as u8,
+                                            raw_address & (1 << 30) != 0,
+                                            ((raw_address >> 25) & 0x03) as u8,
+                                            false,
+                                        )
+                                    } else {
+                                        (
+                                            raw_address,
+                                            info & 0x00FF_FFFF,
+                                            ((info >> 28) & 0x0F) as u8,
+                                            info & (1 << 24) != 0,
+                                            ((info >> 25) & 0x03) as u8,
+                                            info & (1 << 27) != 0,
+                                        )
+                                    };
+                                    if relocation_lines.len() < 128 {
+                                        relocation_lines.push(format!(
+                                            "{section_segment},{section_name}: address {} | {} | symbol {}{} | pcrel {} | width {}",
+                                            hex(u64::from(address_value)),
+                                            macho_relocation_type(cpu_type, kind),
+                                            symbol,
+                                            if external { " (external)" } else { "" },
+                                            pcrel,
+                                            1_u8 << length
+                                        ));
+                                    }
+                                }
+                            } else {
+                                command_errors.push(format!("relocation table for {section_segment},{section_name} exceeds file bounds"));
+                            }
+                        }
                     }
                 }
             }
@@ -2381,6 +2733,23 @@ fn inspect_macho<R: Read + Seek>(
                 export_trie = Some((
                     u32_at(cmd, 8, little).unwrap_or(0),
                     u32_at(cmd, 12, little).unwrap_or(0),
+                ));
+            }
+            0x22 | 0x8000_0022 if size >= 48 => {
+                dyld_export = Some((
+                    u32_at(cmd, 40, little).unwrap_or(0),
+                    u32_at(cmd, 44, little).unwrap_or(0),
+                ));
+            }
+            0x1B if size >= 24 => {
+                uuid = Some(bytes_to_hex(&cmd[8..24]));
+            }
+            0x32 if size >= 24 => {
+                build_version = Some((
+                    u32_at(cmd, 8, little).unwrap_or(0),
+                    u32_at(cmd, 12, little).unwrap_or(0),
+                    u32_at(cmd, 16, little).unwrap_or(0),
+                    u32_at(cmd, 20, little).unwrap_or(0),
                 ));
             }
             _ => {}
@@ -2419,6 +2788,65 @@ fn inspect_macho<R: Read + Seek>(
             "export trie",
             format!("file offset {} | {} bytes", hex(u64::from(offset)), size),
         ));
+    }
+    if let Some(value) = uuid {
+        fields.push(("UUID", value));
+    }
+    if let Some((platform, minimum, sdk, tools)) = build_version {
+        fields.push((
+            "build version",
+            format!(
+                "platform {} | minimum {}.{}.{} | SDK {}.{}.{} | tools {}",
+                macho_platform(platform),
+                minimum >> 16,
+                (minimum >> 8) & 0xff,
+                minimum & 0xff,
+                sdk >> 16,
+                (sdk >> 8) & 0xff,
+                sdk & 0xff,
+                tools
+            ),
+        ));
+    }
+
+    let export_location = export_trie.or(dyld_export);
+    let mut extra_errors = Vec::new();
+    if let Some((offset, size)) = export_location {
+        let (exports, errors) = macho_export_trie_report(file, file_size, offset, size)?;
+        fields.push((
+            "exports",
+            if exports.is_empty() {
+                "export trie present; no symbol entries decoded".to_string()
+            } else {
+                exports.join("\n")
+            },
+        ));
+        extra_errors.extend(errors);
+    } else {
+        fields.push(("exports", "no export trie load command found".to_string()));
+    }
+    fields.push((
+        "relocations",
+        format!(
+            "{relocation_count} section relocation entries{}",
+            if relocation_lines.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", relocation_lines.join("\n"))
+            }
+        ),
+    ));
+    if let Some((offset, size)) = code_signature {
+        let (signature, errors) = macho_code_signature_report(file, file_size, offset, size)?;
+        fields.push((
+            "code-signature metadata",
+            if signature.is_empty() {
+                "signature blob present; no metadata decoded".to_string()
+            } else {
+                signature.join("\n")
+            },
+        ));
+        extra_errors.extend(errors);
     }
 
     if let Some((symbol_offset, symbol_count, string_offset, string_size)) = symtab {
@@ -2460,10 +2888,11 @@ fn inspect_macho<R: Read + Seek>(
     } else {
         fields.push(("symbol table", "LC_SYMTAB not present".to_string()));
     }
+    command_errors.extend(extra_errors);
     fields.push((
         "validation",
         if command_errors.is_empty() {
-            "load-command boundaries passed basic bounds checks".to_string()
+            "load-command, segment, section, relocation, and export-table boundaries passed basic bounds checks".to_string()
         } else {
             command_errors.join("; ")
         },
@@ -2567,6 +2996,25 @@ fn inspect_macho_fat<R: Read + Seek>(
         format: "Mach-O Universal Binary",
         fields,
     })
+}
+
+
+fn macho_platform(value: u32) -> &'static str {
+    match value {
+        1 => "macOS",
+        2 => "iOS",
+        3 => "tvOS",
+        4 => "watchOS",
+        5 => "bridgeOS",
+        6 => "macCatalyst",
+        7 => "iOS Simulator",
+        8 => "tvOS Simulator",
+        9 => "watchOS Simulator",
+        10 => "DriverKit",
+        11 => "visionOS",
+        12 => "visionOS Simulator",
+        _ => "unknown",
+    }
 }
 
 fn macho_cpu(value: u32) -> &'static str {
