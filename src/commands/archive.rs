@@ -578,7 +578,7 @@ mod tests {
         let compressed = encoder.finish().unwrap();
         let mut bytes = Vec::new();
 
-        bytes.extend_from_slice(b"PK\\x03\\x04");
+        bytes.extend_from_slice(b"PK\x03\x04");
         bytes.extend_from_slice(&20_u16.to_le_bytes());
         bytes.extend_from_slice(&0_u16.to_le_bytes());
         bytes.extend_from_slice(&8_u16.to_le_bytes());
@@ -593,7 +593,7 @@ mod tests {
         bytes.extend_from_slice(&compressed);
         let central_offset = bytes.len() as u32;
 
-        bytes.extend_from_slice(b"PK\\x01\\x02");
+        bytes.extend_from_slice(b"PK\x01\x02");
         bytes.extend_from_slice(&20_u16.to_le_bytes());
         bytes.extend_from_slice(&20_u16.to_le_bytes());
         bytes.extend_from_slice(&0_u16.to_le_bytes());
@@ -613,7 +613,7 @@ mod tests {
         bytes.extend_from_slice(name_bytes);
         let central_size = bytes.len() as u32 - central_offset;
 
-        bytes.extend_from_slice(b"PK\\x05\\x06");
+        bytes.extend_from_slice(b"PK\x05\x06");
         bytes.extend_from_slice(&0_u16.to_le_bytes());
         bytes.extend_from_slice(&0_u16.to_le_bytes());
         bytes.extend_from_slice(&1_u16.to_le_bytes());
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn recursively_inspects_deflated_nested_archives_after_crc_validation() {
-        let inner = stored_zip("nested.bin", b"\\x7FELFsample");
+        let inner = stored_zip("nested.bin", b"\x7FELFsample");
         let outer = deflated_zip("inner.zip", &inner);
         let mut state = ScanState::default();
         scan_zip(&outer, "", 0, &mut state).unwrap();
