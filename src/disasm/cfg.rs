@@ -744,7 +744,6 @@ fn update_register_constants(
                 _ => None,
             }
         }
-        _ => None,
     };
     if let Some(value) = value {
         constants.insert(destination, normalize_pointer_value(value, architecture));
