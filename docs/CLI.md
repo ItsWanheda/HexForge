@@ -81,14 +81,14 @@ hexforge structure <FILE>
 
 Performs bounded static inspection of ELF, PE, Mach-O, PNG, ZIP, and PDF files. Executable formats receive deeper table analysis:
 
-- **PE:** DOS and COFF headers, PE32/PE32+ optional-header fields, subsystem and DLL characteristics, section table, data-directory inventory, import libraries and imported names, and named exports. Import and export name lookup uses checked RVA-to-file-offset mapping.
-- **ELF:** 32-bit and 64-bit headers in either byte order, program headers and load segments, section headers and names, symbol-table previews, relocation counts, and shared-library dependencies from dynamic sections.
-- **Mach-O:** thin 32-bit and 64-bit headers, bounded load-command traversal, segment and section summaries, linked dylibs, symbol-table previews, code-signature and export-trie locations, and universal-binary architecture slices.
+- **PE:** DOS/COFF and PE32/PE32+ headers, section table, data directories, checked RVA-to-file mapping, imported libraries/names, named exports with ordinal validation, bounded resource-tree entries, base-relocation previews, WIN_CERTIFICATE record metadata, CodeView RSDS/NB10 PDB references, TLS callback pointers, and selected load-configuration fields.
+- **ELF:** ELF32/ELF64 in either byte order, program headers/load segments, section headers/names, symbol-table summaries, dynamic import/export previews, REL/RELA relocation previews, DT_NEEDED dependencies from section tables or PT_DYNAMIC, PT_NOTE/SHT_NOTE records, GNU build IDs, and GNU ABI tags.
+- **Mach-O:** thin 32-bit/64-bit and universal/fat headers, bounded load-command traversal, segments and sections, linked dylibs, nlist symbol/import/export previews, section relocation previews, export-trie names, UUID and build-version metadata, and CodeDirectory details from code-signature blobs.
 - **PNG, ZIP, and PDF:** the existing lightweight signature and leading-header fields remain available.
 
 Parser resource limits cap table counts, table buffers, and string reads. File ranges are checked before they are followed. The --json form exposes the same report fields in schema-versioned output.
 
-This is static structural analysis, not a complete format validator. It does not decompress or execute content, verify Authenticode or Apple code signatures, fully decode every resource or relocation type, reconstruct every export-trie entry, or establish file safety. Findings describe parsed metadata; they are not malware verdicts. Malformed or truncated structures produce validation notes where the available header permits them.
+This is static structural analysis, not a complete format validator. It does not decompress or execute content, cryptographically verify Authenticode or Apple code signatures, apply relocations, resolve every symbol, decode all architecture-specific metadata, or establish file safety. Certificate and CodeDirectory output is metadata only; it is not a signature-validity result. Findings describe parsed metadata; they are not malware verdicts. Malformed or truncated structures produce validation notes where the available header permits them.
 
 ## entropy and stats
 
