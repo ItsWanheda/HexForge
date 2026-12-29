@@ -38,7 +38,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Search | Hex, UTF-8/ASCII, byte-aligned binary patterns; overlapping and cross-buffer matches |
 | Comparison | Streaming byte comparison, size differences, bounded difference samples |
 | File recognition | Curated magic-byte signatures for common executable, archive, image, audio, document, and database formats |
-| Structure readers | Selected ELF, PE, Mach-O, PNG, ZIP, and PDF header fields |
+| Structure readers | PE headers, sections, data directories, imports and exports; ELF segments, sections, symbols, relocations and dependencies; Mach-O load commands, segments, sections, dylibs and symbols; PNG, ZIP and PDF headers |
 | Statistical analysis | Shannon entropy, 256-bin byte frequencies, printable-byte and zero-byte counts |
 | String analysis | Printable ASCII, UTF-16LE, UTF-16BE, null-byte regions, repeated byte sequences |
 | Visualization | Text histogram and fixed-size offset map |
@@ -115,7 +115,7 @@ hexforge signatures unknown.bin
 hexforge structure firmware.bin
 ```
 
-The format readers expose selected header fields for ELF, PE, Mach-O, PNG, ZIP, and PDF. They do not parse or validate every structure, section, object, checksum, or payload.
+The executable readers perform bounded static table analysis for PE, ELF, and Mach-O: PE imports/exports and RVA mapping; ELF program/section headers, symbol summaries, relocation counts and dynamic dependencies; Mach-O load commands, segment/section metadata, dylibs, symbols and universal slices. PNG, ZIP, and PDF retain their lightweight readers. These parsers do not decompress or execute content, validate every relocation/resource, verify digital signatures, or establish file safety.
 
 ### Analyze and extract
 
@@ -198,8 +198,10 @@ src/
 ├── io_utils.rs             # read-only opening and resilient bounded reads
 ├── binary.rs               # pattern parsing and streaming search
 ├── output.rs               # versioned JSON and text serialization
+├── formats/model.rs        # checked address mapping, ranges, and parser limits
+├── formats/executable.rs   # bounded PE, ELF, and Mach-O table analysis
 ├── commands/               # focused command implementations
-└── formats/                # lightweight file-header readers
+└── formats/                # bounded PE/ELF/Mach-O plus common file-format readers
 
 tests/                      # CLI and regression integration tests
 fuzz/                       # cargo-fuzz targets for untrusted binary inputs
