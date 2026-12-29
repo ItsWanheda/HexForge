@@ -28,6 +28,22 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_cli_process_starts_without_stack_overflow() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hexforge"))
+        .arg("--version")
+        .output()
+        .expect("start HexForge version command");
+    assert!(
+        output.status.success(),
+        "status: {:?}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn extracts_ascii_strings() {
     let path = fixture(b"\x01hello\x00world\x00");
