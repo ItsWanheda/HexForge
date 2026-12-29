@@ -580,6 +580,23 @@ fn rejects_integer_overflow_and_missing_fill_count_without_writing() {
 }
 
 #[test]
+fn intrusion_audit_alias_is_offline_and_never_executes_or_connects() {
+    let input = fixture(&[0x00, 0x01, 0x02, 0x03, 0x04]);
+    let result = run(&["intrusion-audit", path_arg(&input), "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["command"], "surface");
+    assert_eq!(report["performed_execution"], false);
+    assert_eq!(report["network_activity"], false);
+    assert!(report["recognized_formats"].as_array().unwrap().is_empty());
+    fs::remove_file(input).unwrap();
+}
+
+#[test]
 fn spoofs_pe_timestamp_by_name_to_a_guarded_copy() {
     let mut pe = vec![0_u8; 0x300];
     pe[..2].copy_from_slice(b"MZ");
