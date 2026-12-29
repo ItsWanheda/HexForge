@@ -725,7 +725,8 @@ fn schedule(
     let Some(address) = address else {
         return;
     };
-    if declared_end.is_some_and(|end| address >= end)
+    if address < current_function
+        || declared_end.is_some_and(|end| address >= end)
         || (address != current_function && known_function_starts.contains(&address))
         || find_region(regions, address).is_none()
     {
@@ -1029,6 +1030,41 @@ mod tests {
             .unwrap();
         assert_eq!(entry.instruction_count(), 1);
         assert_eq!(worker.instruction_count(), 2);
+    }
+
+    #[test]
+    fn does_not_traverse_backward_outside_the_seeded_function_start() {
+        let image = ExecutableImage {
+            path: "backward-function-boundary.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            entrypoint_architecture: None,
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x1000,
+                bytes: vec![
+                    0x55, 0x48, 0x89, 0xE5, 0xC3, // preceding function
+                    0xE9, 0xF6, 0xFF, 0xFF, 0xFF, // jmp back to 0x1000
+                ],
+            }],
+            symbols: Vec::new(),
+            data_symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        let report = analyze_image(image, &[0x1005], AnalysisLimits::default()).unwrap();
+        let seeded = report
+            .functions
+            .iter()
+            .find(|function| function.address == 0x1005)
+            .unwrap();
+        assert_eq!(seeded.instruction_count(), 1);
+        assert!(seeded.blocks.iter().flat_map(|block| &block.instructions).all(
+            |instruction| instruction.address >= 0x1005
+        ));
     }
 
     #[test]
