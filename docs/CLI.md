@@ -79,9 +79,16 @@ A signature match is a format hint, not proof of file validity or safety. The da
 hexforge structure <FILE>
 ~~~
 
-Inspects selected header fields for supported ELF, PE, Mach-O, PNG, ZIP, and PDF formats. ELF output includes class, byte order, type, machine, entry point, and header size when available. PE output includes the PE offset, machine, section count, optional-header size, and characteristics. PNG output includes basic IHDR dimensions and color fields. ZIP output describes a recognized leading record. PDF output reports the version string.
+Performs bounded static inspection of ELF, PE, Mach-O, PNG, ZIP, and PDF files. Executable formats receive deeper table analysis:
 
-This is partial structural inspection. It does not parse every section, validate checksums or CRCs, decompress content, follow all offsets, or establish file safety. Unknown or truncated structures may produce only a format candidate and a validation note.
+- **PE:** DOS and COFF headers, PE32/PE32+ optional-header fields, subsystem and DLL characteristics, section table, data-directory inventory, import libraries and imported names, and named exports. Import and export name lookup uses checked RVA-to-file-offset mapping.
+- **ELF:** 32-bit and 64-bit headers in either byte order, program headers and load segments, section headers and names, symbol-table previews, relocation counts, and shared-library dependencies from dynamic sections.
+- **Mach-O:** thin 32-bit and 64-bit headers, bounded load-command traversal, segment and section summaries, linked dylibs, symbol-table previews, code-signature and export-trie locations, and universal-binary architecture slices.
+- **PNG, ZIP, and PDF:** the existing lightweight signature and leading-header fields remain available.
+
+Parser resource limits cap table counts, table buffers, and string reads. File ranges are checked before they are followed. The --json form exposes the same report fields in schema-versioned output.
+
+This is static structural analysis, not a complete format validator. It does not decompress or execute content, verify Authenticode or Apple code signatures, fully decode every resource or relocation type, reconstruct every export-trie entry, or establish file safety. Findings describe parsed metadata; they are not malware verdicts. Malformed or truncated structures produce validation notes where the available header permits them.
 
 ## entropy and stats
 
