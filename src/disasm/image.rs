@@ -1482,12 +1482,8 @@ mod tests {
         let options = ImageOptions::default();
 
         let truncated_dos = b"MZ";
-        let error = load_image_from_bytes(
-            Path::new("truncated-pe-dos"),
-            truncated_dos,
-            &options,
-        )
-        .unwrap_err();
+        let error = load_image_from_bytes(Path::new("truncated-pe-dos"), truncated_dos, &options)
+            .unwrap_err();
         assert!(error.contains("truncated PE DOS header"));
 
         let mut outside_header = vec![0_u8; 64];
