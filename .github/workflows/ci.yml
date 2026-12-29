@@ -51,6 +51,9 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Compile performance benchmarks
+        run: cargo bench --locked --no-run
+
       - name: Build release binary
         run: cargo build --locked --release
 
