@@ -3336,6 +3336,14 @@ fn inspect_macho<R: Read + Seek>(
     if fat {
         return inspect_macho_fat(file, magic, file_size);
     }
+    inspect_macho_thin(file, prefix, file_size)
+}
+
+fn inspect_macho_thin<R: Read + Seek>(
+    file: &mut R,
+    prefix: &[u8],
+    file_size: u64,
+) -> io::Result<StructureReport> {
     let little = matches!(magic, [0xCE, 0xFA, 0xED, 0xFE] | [0xCF, 0xFA, 0xED, 0xFE]);
     let is_64 = matches!(magic, [0xCF, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCF]);
     let header_size = if is_64 { 32 } else { 28 };
@@ -4073,7 +4081,7 @@ fn inspect_macho_fat<R: Read + Seek>(
                         if let Some(slice_prefix) = read_at(file, file_size, offset, prefix_length)?
                         {
                             let mut bounded = BoundedSliceReader::new(file, offset, size);
-                            let report = inspect_macho(&mut bounded, &slice_prefix, size)?;
+                            let report = inspect_macho_thin(&mut bounded, &slice_prefix, size)?;
                             let image_format = report.format;
                             let mut summary = Vec::new();
                             for (name, value) in report.fields {
