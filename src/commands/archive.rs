@@ -512,8 +512,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::scan_zip;
-    use super::ScanState;
+    use super::{scan_zip, ScanState, MAX_ENTRY_BYTES};
     use crc32fast::hash;
     use flate2::write::DeflateEncoder;
     use flate2::Compression;
