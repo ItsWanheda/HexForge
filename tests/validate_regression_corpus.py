@@ -354,7 +354,7 @@ def evaluate_labels(
     string_results = [
         {
             "label": value,
-            "present": value.encode("utf-8") + b"\\x00" in binary,
+            "present": value.encode("utf-8") + b"\x00" in binary,
         }
         for value in fixture["labels"]["byte_strings"]
     ]
