@@ -436,6 +436,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
 
     if type(analysis.get("block_count")) is not int or analysis["block_count"] != totals["block_count"]:
         issue(-1, "analysis", "top-level block_count does not match function CFG totals")
+    if not isinstance(analysis.get("limits_reached"), bool):
+        issue(-1, "analysis", "limits_reached is missing or is not a boolean")
     if (
         type(analysis.get("instruction_count")) is not int
         or analysis["instruction_count"] != totals["instruction_count"]
@@ -461,6 +463,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         call_graph_summary["unresolved_call_site_count"] = len(unresolved)
         if isinstance(call_graph.get("truncated"), bool):
             call_graph_summary["truncated"] = call_graph["truncated"]
+        else:
+            issue(-1, "analysis", "call_graph truncated state is missing or is not a boolean")
     else:
         issue(-1, "analysis", "call_graph is missing or is not an object")
 
@@ -470,6 +474,9 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         "flow_counts": dict(sorted(flow_totals.items())),
         "edge_kind_counts": dict(sorted(edge_totals.items())),
         "call_graph": call_graph_summary,
+        "analysis_limits_reached": analysis["limits_reached"] if isinstance(
+            analysis.get("limits_reached"), bool
+        ) else None,
         "structural_issue_count": issue_count,
         "structural_issue_examples": issue_examples,
         "functions": function_results,
