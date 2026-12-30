@@ -2140,7 +2140,7 @@ fn build_function(
                                 regions,
                                 *endianness,
                             )
-                        }
+                        },
                         FlowKind::ConditionalJump => current_function_target,
                         FlowKind::Jump => {
                             known_function_starts.contains(&target) || current_function_target
