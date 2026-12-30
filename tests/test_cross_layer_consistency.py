@@ -385,6 +385,27 @@ class CrossLayerConsistencyMetricsTests(unittest.TestCase):
                 for item in result["structural_issue_examples"])
         )
 
+
+    def test_decoded_direct_call_target_must_have_an_xref(self) -> None:
+        analysis = make_valid_analysis()
+        report = analysis["cross_reference_analysis"]
+        report["edges"] = [
+            edge for edge in report["edges"]
+            if not (edge["from"] == 0x1002 and edge["to"] == 0x3000)
+        ]
+        report["edge_count"] -= 1
+        next(node for node in report["nodes"] if node["address"] == 0x1002)[
+            "outgoing_count"
+        ] = 0
+        next(node for node in report["nodes"] if node["address"] == 0x3000)[
+            "incoming_count"
+        ] = 0
+        result = cross_layer_consistency_metrics(analysis, "direct-call-without-xref")
+        self.assertTrue(
+            any("direct control-flow target has no matching xref" in item["reason"]
+                for item in result["structural_issue_examples"])
+        )
+
     def test_call_graph_truncation_records_missing_edges_without_fabricating_links(self) -> None:
         analysis = make_valid_analysis()
         graph = analysis["call_graph"]
