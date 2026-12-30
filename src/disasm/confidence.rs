@@ -1585,6 +1585,9 @@ mod tests {
         assert_eq!(unresolved.to, None);
         assert_eq!(unresolved.score, None);
         assert_eq!(unresolved.level, ConfidenceLevel::Unknown);
+        assert_eq!(output.summary.reference_count, 1);
+        assert_eq!(output.summary.resolved_reference_count, 0);
+        assert_eq!(output.summary.reference_unknown, 1);
     }
 
     #[test]
