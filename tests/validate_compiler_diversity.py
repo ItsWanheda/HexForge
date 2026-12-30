@@ -81,13 +81,12 @@ def build_command(
     optimization: str, lto: bool = False,
 ) -> list[str]:
     if kind in {"msvc", "clang-cl"}:
-        flags = {
-            "O0": "/Od", "O1": "/O1", "O2": "/O2", "O3": "/Ox",
-            "Os": "/O1", "Oz": "/O1",
-        }
+        flags = {"O0": "/Od", "O1": "/O1", "O2": "/O2", "O3": "/Ox"}
+        if kind == "clang-cl" and optimization in {"Os", "Oz"}:
+            flags[optimization] = "/Os" if optimization == "Os" else "/Oz"
+        if optimization not in flags:
+            raise RuntimeError(f"{kind} does not expose a distinct {optimization} profile")
         command = [*compiler, "/nologo", flags[optimization], "/W3"]
-        if optimization in {"Os", "Oz"}:
-            command.append("/Os" if kind == "clang-cl" and optimization == "Os" else "")
         if lto:
             command.append("/GL" if kind == "msvc" else "/flto")
         if kind == "msvc":
@@ -273,7 +272,6 @@ def main() -> int:
             )
             if os.name == "nt":
                 binary = binary.with_suffix(".exe")
-            command = build_command(compiler, kind, source, binary, optimization, lto)
             record = {
                 "compiler": compiler[0], "compiler_kind": kind,
                 "compiler_version": compiler_version(compiler, kind),
@@ -282,6 +280,10 @@ def main() -> int:
                 "command": command, "source_sha256": sha256(source),
             }
             try:
+                if kind == "msvc" and optimization in {"Os", "Oz"}:
+                    raise RuntimeError(f"MSVC has no distinct {optimization} profile in this harness")
+                command = build_command(compiler, kind, source, binary, optimization, lto)
+                record["command"] = command
                 built = run(command, f"compile {profile} with {compiler[0]}")
                 if not binary.is_file() or binary.stat().st_size == 0:
                     raise RuntimeError(f"compiler did not create a non-empty output: {binary}")
@@ -298,8 +300,11 @@ def main() -> int:
                     "unsupported option", "ignoring unknown option",
                     "not supported", "unknown option",
                 )
-                unsupported = capability_probe and any(
-                    marker in message.lower() for marker in unsupported_markers
+                unsupported = (
+                    (kind == "msvc" and optimization in {"Os", "Oz"})
+                    or (capability_probe and any(
+                        marker in message.lower() for marker in unsupported_markers
+                    ))
                 )
                 record["status"] = "unsupported" if unsupported else "failed"
                 record["error"] = message
