@@ -2060,6 +2060,70 @@ mod tests {
     }
 
     #[test]
+    fn decoded_control_flow_reference_requires_exact_instruction_target_agreement() {
+        let caller = function(
+            0x1000,
+            "entry-point",
+            vec![
+                instruction(0x1000, FlowKind::Call, Some(0x2000)),
+                instruction(0x1001, FlowKind::Return, None),
+            ],
+        );
+        let input = report(
+            vec![caller],
+            vec![super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x3000,
+                kind: XrefKind::Call,
+                target_name: None,
+            }],
+        );
+        let output = confidence(&input);
+        let reference = output.reference(0x1000, 0x3000, XrefKind::Call).unwrap();
+
+        assert!(reference.evidence.iter().any(|evidence| {
+            evidence.code == "decoded_instruction_target_conflicts_with_xref"
+                && evidence.polarity == EvidencePolarity::Contradicting
+        }));
+        assert!(!reference.evidence.iter().any(|evidence| {
+            evidence.code == "decoded_instruction_target_matches_xref"
+        }));
+    }
+
+    #[test]
+    fn overlapping_source_function_ownership_limits_reference_confidence() {
+        let first = function(
+            0x1000,
+            "symbol",
+            vec![instruction(0x1000, FlowKind::Call, Some(0x3000))],
+        );
+        let second = function(
+            0x2000,
+            "symbol",
+            vec![instruction(0x1000, FlowKind::Call, Some(0x3000))],
+        );
+        let input = report(
+            vec![first, second],
+            vec![super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x3000,
+                kind: XrefKind::Call,
+                target_name: None,
+            }],
+        );
+        let output = confidence(&input);
+        let reference = output.reference(0x1000, 0x3000, XrefKind::Call).unwrap();
+
+        assert!(reference.evidence.iter().any(|evidence| {
+            evidence.code == "source_instruction_has_overlapping_function_owners"
+                && evidence.polarity == EvidencePolarity::Limiting
+        }));
+        assert!(!reference.evidence.iter().any(|evidence| {
+            evidence.code == "source_function_has_independent_origin"
+        }));
+    }
+
+    #[test]
     fn data_reference_from_an_indirect_call_is_not_marked_as_flow_conflict() {
         let caller = function(
             0x1000,
