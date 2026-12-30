@@ -1498,9 +1498,7 @@ struct FunctionBuildContext<'a> {
     endianness: Endianness,
 }
 
-fn is_mips_r6_forbidden_slot_cti(
-    instruction: &super::model::Instruction,
-) -> Option<bool> {
+fn is_mips_r6_forbidden_slot_cti(instruction: &super::model::Instruction) -> Option<bool> {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
     if matches!(
         instruction.flow,
@@ -2116,7 +2114,8 @@ fn build_function(
                         result.diagnostics.push(format!(
                             "MIPS Release 6 compact conditional branch at 0x{address:X} has an undecodable forbidden slot; the not-taken path remains unresolved"
                         ));
-                        if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some() {
+                        if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some()
+                        {
                             ArchitectureSchedule {
                                 regions,
                                 declared_end,
@@ -2972,7 +2971,8 @@ fn form_basic_blocks(
                     let forbidden_slot = architecture.is_mips_r6()
                         && last.annotations.iter().any(|annotation| {
                             annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
-                                || annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+                                || annotation
+                                    == "MIPS Release 6 compact-branch forbidden-slot unresolved"
                         });
                     if !forbidden_slot || last.target.is_some() {
                         if let Some(next) = last.next_address() {
@@ -2992,7 +2992,8 @@ fn form_basic_blocks(
                         && is_mips_compact_conditional_branch(last)
                         && last.annotations.iter().any(|annotation| {
                             annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
-                                || annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+                                || annotation
+                                    == "MIPS Release 6 compact-branch forbidden-slot unresolved"
                         });
                     if !forbidden_slot {
                         if let Some(next) = last.next_address() {
@@ -4296,8 +4297,7 @@ mod tests {
 
     #[test]
     fn branch_likely_shared_slot_preserves_taken_and_independent_fallthrough_edges() {
-        let mut independent_branch =
-            instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
+        let mut independent_branch = instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
         independent_branch.size = 4;
         independent_branch.mnemonic = "beq".to_string();
         let mut independent_delay = instruction(0x5FF4, FlowKind::Return, None);
@@ -4571,12 +4571,12 @@ mod tests {
 
         let build = build_function(&context, &seed, 16);
         assert!(build.instructions.contains_key(&0x7304));
-        assert!(build.instructions[&0x7300].annotations.iter().all(|annotation| {
-            !annotation.contains("forbidden-slot")
-        }));
+        assert!(build.instructions[&0x7300]
+            .annotations
+            .iter()
+            .all(|annotation| { !annotation.contains("forbidden-slot") }));
         assert!(!build.diagnostics.iter().any(|diagnostic| {
-            diagnostic.contains("forbidden slot")
-                && diagnostic.contains("Reserved Instruction")
+            diagnostic.contains("forbidden slot") && diagnostic.contains("Reserved Instruction")
         }));
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32R6);
         let entry = blocks.iter().find(|block| block.start == 0x7300).unwrap();
@@ -4625,9 +4625,12 @@ mod tests {
         let build = build_function(&context, &seed, 16);
         assert!(build.instructions.contains_key(&0x7400));
         assert!(!build.instructions.contains_key(&0x7404));
-        assert!(build.instructions[&0x7400].annotations.iter().any(|annotation| {
-            annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
-        }));
+        assert!(build.instructions[&0x7400]
+            .annotations
+            .iter()
+            .any(|annotation| {
+                annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+            }));
         assert!(build.diagnostics.iter().any(|diagnostic| {
             diagnostic.contains("undecodable forbidden slot")
                 && diagnostic.contains("remains unresolved")
