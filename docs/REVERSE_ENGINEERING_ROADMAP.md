@@ -185,3 +185,11 @@ Every feature must include:
 - Extends the native source fixture with loop/conditional flow, a wider switch, and a tail-call candidate. The compiler may lower these constructs differently; source patterns are not treated as expected machine-level edges.
 - Compares aggregate CFG metrics against O0 without assuming stable function identities or treating optimization-driven graph changes as defects. MIPS-specific typed delay-slot edge labels are preserved as observed categories.
 - **Evidence boundary:** no independent CFG ground-truth labels are present. Tests and compiler matrices have not been executed in this implementation pass. The current CFG schema counts trap instructions but does not model language exception/landing-pad edges separately; switch classification remains heuristic; unresolved indirect transfers remain unresolved rather than guessed.
+
+
+### Remaining D9 sequence (planned)
+- **D9.6 — Reference-resolution reliability:** evaluate direct, indirect, data, string, import, and cross-reference target recovery across compilers and optimization profiles.
+- **D9.7 — Cross-layer consistency:** compare CFG, call graph, references, data flow, confidence, and validation evidence for contradictions and missing links.
+- **D9.8 — Regression corpus:** establish independently labelled cross-architecture/compiler fixtures and preserve reproducible regression cases.
+- **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
+- **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, and execution evidence.
