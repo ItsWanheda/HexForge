@@ -427,10 +427,7 @@ fn mips_delay_slot_successors(
     architecture: DisasmArchitecture,
 ) -> HashMap<u64, Vec<u64>> {
     let mut successors_by_slot = HashMap::<u64, Vec<u64>>::new();
-    if !matches!(
-        architecture,
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
-    ) {
+    if !architecture.is_mips() {
         return successors_by_slot;
     }
 
@@ -510,6 +507,14 @@ fn propagate_register_constants(
         let mut successors = Vec::with_capacity(2);
         if has_mips_delayed_branch(architecture, instruction) {
             successors.extend(next);
+            if is_mips_branch_likely(instruction) {
+                if let Some(after_slot) = next
+                    .and_then(|slot_address| instructions.get(&slot_address))
+                    .and_then(super::model::Instruction::next_address)
+                {
+                    successors.push(after_slot);
+                }
+            }
         } else if instruction.flow == FlowKind::Normal {
             if let Some(delayed) = delay_slot_successors.get(&address) {
                 successors.extend(delayed.iter().copied());
@@ -1212,6 +1217,11 @@ fn build_function(
             };
             let mut instruction = decoded.instruction;
             let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
+            if delay_slot_fallthrough == Some(false) {
+                instruction.annotations.push(
+                    "MIPS branch-likely taken-only delay slot".to_string(),
+                );
+            }
             if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
                 result.diagnostics.push(format!(
                     "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
@@ -1223,6 +1233,22 @@ fn build_function(
                 );
                 instruction.flow = FlowKind::Invalid;
                 instruction.target = None;
+            }
+            if current_architecture.is_mips_r6()
+                && instruction.flow != FlowKind::Normal
+                && address >= 4
+            {
+                let previous_address = address - 4;
+                if let Some(previous) = result.instructions.get_mut(&previous_address) {
+                    if is_mips_compact_conditional_branch(previous) {
+                        previous.annotations.push(
+                            "MIPS Release 6 compact-branch forbidden-slot fallthrough".to_string(),
+                        );
+                        result.diagnostics.push(format!(
+                            "MIPS Release 6 compact conditional branch at 0x{previous_address:X} has a control-transfer instruction at 0x{address:X} in its forbidden slot; the not-taken path raises Reserved Instruction"
+                        ));
+                    }
+                }
             }
             let mut data_references = decoded.data_references.clone();
             if let Some(target) = resolve_indirect_memory_data_reference(
@@ -1356,8 +1382,7 @@ fn build_function(
                         );
                     }
                     if !schedule_mips_delay_slot(
-                        FlowKind::Call,
-                        next,
+                        &instruction,
                         &mut DelaySlotSchedule {
                             architecture: current_architecture,
                             regions,
@@ -1411,8 +1436,7 @@ fn build_function(
                         );
                     }
                     if !schedule_mips_delay_slot(
-                        FlowKind::ConditionalJump,
-                        next,
+                        &instruction,
                         &mut DelaySlotSchedule {
                             architecture: current_architecture,
                             regions,
@@ -1426,6 +1450,20 @@ fn build_function(
                     ) {
                         schedule(
                             next,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
+                    if is_mips_branch_likely(&instruction) {
+                        // Classic MIPS32/64 instructions are 4 bytes wide. The
+                        // not-taken branch-likely path annuls the slot entirely.
+                        let annulled_fallthrough = next.and_then(|slot| slot.checked_add(4));
+                        schedule(
+                            annulled_fallthrough,
                             regions,
                             declared_end,
                             known_function_starts,
@@ -1499,8 +1537,7 @@ fn build_function(
                         );
                     }
                     schedule_mips_delay_slot(
-                        FlowKind::Jump,
-                        next,
+                        &instruction,
                         &mut DelaySlotSchedule {
                             architecture: current_architecture,
                             regions,
@@ -1528,8 +1565,7 @@ fn build_function(
                 }
                 FlowKind::Return => {
                     schedule_mips_delay_slot(
-                        FlowKind::Return,
-                        next,
+                        &instruction,
                         &mut DelaySlotSchedule {
                             architecture: current_architecture,
                             regions,
