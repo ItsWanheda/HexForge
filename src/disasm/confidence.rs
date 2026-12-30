@@ -1224,6 +1224,32 @@ fn score_reference(
             .collect::<Vec<_>>();
         let source_is_heuristic_only = !source_origins.is_empty()
             && source_origins.iter().all(|source| *source == "prologue-heuristic");
+        let source_is_call_derived_only = !source_origins.is_empty()
+            && source_origins.iter().all(|source| {
+                matches!(
+                    *source,
+                    "direct-call"
+                        | "indirect-register-call"
+                        | "cfg-constant-indirect-call"
+                        | "mips-r6-conditional-compact-call"
+                )
+            });
+        let source_origin_is_unclassified = !source_origins.is_empty()
+            && source_origins.iter().all(|source| {
+                !matches!(
+                    *source,
+                    "entry-point"
+                        | "symbol"
+                        | "symbol-call"
+                        | "symbol-indirect-call"
+                        | "user-entry"
+                        | "prologue-heuristic"
+                        | "direct-call"
+                        | "indirect-register-call"
+                        | "cfg-constant-indirect-call"
+                        | "mips-r6-conditional-compact-call"
+                )
+            });
         if source_origin_support {
             score.add(
                 "source_function_has_independent_origin",
@@ -1232,7 +1258,7 @@ fn score_reference(
                 5,
                 8,
                 1,
-                "at least one source function is anchored by an entry point, parsed symbol, or explicit user entry",
+                "the unique source function is anchored by a verified image entry, parsed function symbol, or explicit user entry",
             );
         } else if source_is_heuristic_only {
             score.add(
@@ -1243,6 +1269,26 @@ fn score_reference(
                 8,
                 1,
                 "all source functions containing this reference were discovered by prologue heuristics",
+            );
+        } else if source_is_call_derived_only {
+            score.add(
+                "source_function_is_call_derived_only",
+                "source_origin",
+                EvidencePolarity::Limiting,
+                -3,
+                8,
+                1,
+                "source functions were themselves discovered through call targets, so they do not independently anchor this reference",
+            );
+        } else if source_origin_is_unclassified {
+            score.add(
+                "source_function_origin_unclassified",
+                "source_origin",
+                EvidencePolarity::Limiting,
+                -3,
+                8,
+                1,
+                "the source function discovery provenance is not calibrated as an independent anchor",
             );
         }
         if source_entrypoint_mismatch {
