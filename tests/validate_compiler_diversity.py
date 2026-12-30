@@ -77,25 +77,36 @@ def compiler_target(command: list[str], kind: str) -> str | None:
 
 
 def build_command(
-    compiler: list[str], kind: str, source: Path, output: Path
+    compiler: list[str], kind: str, source: Path, output: Path,
+    optimization: str, lto: bool = False,
 ) -> list[str]:
     if kind in {"msvc", "clang-cl"}:
-        command = [*compiler, "/nologo", "/O2", "/W3"]
+        flags = {
+            "O0": "/Od", "O1": "/O1", "O2": "/O2", "O3": "/Ox",
+            "Os": "/O1", "Oz": "/O1",
+        }
+        command = [*compiler, "/nologo", flags[optimization], "/W3"]
+        if optimization in {"Os", "Oz"}:
+            command.append("/Os" if kind == "clang-cl" and optimization == "Os" else "")
+        if lto:
+            command.append("/GL" if kind == "msvc" else "/flto")
         if kind == "msvc":
             command.append("/Bv")
         command.extend([str(source), f"/Fe{output}"])
-        return command
-    return [
-        *compiler,
-        "-O2",
-        "-g0",
-        "-fno-ident",
-        "-Wall",
-        "-Wextra",
-        str(source),
-        "-o",
-        str(output),
-    ]
+        return [item for item in command if item]
+    command = [*compiler, f"-{optimization.lower()}", "-g0", "-fno-ident",
+               "-Wall", "-Wextra"]
+    if lto:
+        command.append("-flto")
+    command.extend([str(source), "-o", str(output)])
+    return command
+
+
+def optimization_profiles(include_lto: bool) -> list[tuple[str, bool]]:
+    profiles = [(level, False) for level in ("O0", "O1", "O2", "O3", "Os", "Oz")]
+    if include_lto:
+        profiles.extend((("O2", True), ("Os", True)))
+    return profiles
 
 
 def json_command(hexforge: Path, arguments: list[str], description: str) -> dict:
@@ -214,8 +225,11 @@ def main() -> int:
         help="compiler command to test; repeat to select multiple compilers",
     )
     parser.add_argument(
-        "--output-dir",
-        type=Path,
+        "--include-lto", action="store_true",
+        help="also test O2+LTO and Os+LTO where the selected toolchain supports them",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path,
         help="retain generated binaries and compiler-matrix.json in this directory",
     )
     args = parser.parse_args()
@@ -246,49 +260,97 @@ def main() -> int:
 
     records: list[dict] = []
     failures: list[dict] = []
-    for index, compiler in enumerate(compilers, start=1):
+    profiles = optimization_profiles(args.include_lto)
+    for compiler_index, compiler in enumerate(compilers, start=1):
         kind = compiler_kind(compiler)
         label = Path(compiler[0]).stem.lower().replace(" ", "-")
-        binary = output_dir / f"compiler-{index}-{label}-fixture"
-        if os.name == "nt":
-            binary = binary.with_suffix(".exe")
-        command = build_command(compiler, kind, source, binary)
-        record = {
-            "compiler": compiler[0],
-            "compiler_kind": kind,
-            "compiler_version": compiler_version(compiler, kind),
-            "target": compiler_target(compiler, kind),
-            "command": command,
-            "source_sha256": sha256(source),
-        }
-        try:
-            built = run(command, f"compile with {compiler[0]}")
-            if not binary.is_file() or binary.stat().st_size == 0:
-                raise RuntimeError(f"compiler did not create a non-empty output: {binary}")
-            record["compiler_output"] = (built.stdout + built.stderr)[-6000:]
-            record["binary"] = str(binary)
-            record["binary_sha256"] = sha256(binary)
-            record["analysis"] = validate_binary(hexforge, binary)
-            record["status"] = "validated"
-        except RuntimeError as error:
-            record["status"] = "failed"
-            record["error"] = str(error)
-            failures.append({"compiler": compiler[0], "error": str(error)})
-        records.append(record)
+        compiler_records: list[dict] = []
+        for optimization, lto in profiles:
+            profile = optimization + ("+LTO" if lto else "")
+            binary = output_dir / (
+                f"compiler-{compiler_index}-{label}-{optimization.lower()}"
+                f"{'-lto' if lto else ''}-fixture"
+            )
+            if os.name == "nt":
+                binary = binary.with_suffix(".exe")
+            command = build_command(compiler, kind, source, binary, optimization, lto)
+            record = {
+                "compiler": compiler[0], "compiler_kind": kind,
+                "compiler_version": compiler_version(compiler, kind),
+                "target": compiler_target(compiler, kind),
+                "optimization": optimization, "lto": lto, "profile": profile,
+                "command": command, "source_sha256": sha256(source),
+            }
+            try:
+                built = run(command, f"compile {profile} with {compiler[0]}")
+                if not binary.is_file() or binary.stat().st_size == 0:
+                    raise RuntimeError(f"compiler did not create a non-empty output: {binary}")
+                record["compiler_output"] = (built.stdout + built.stderr)[-6000:]
+                record["binary"] = str(binary)
+                record["binary_sha256"] = sha256(binary)
+                record["analysis"] = validate_binary(hexforge, binary)
+                record["status"] = "validated"
+            except RuntimeError as error:
+                message = str(error)
+                capability_probe = optimization == "Oz" or lto
+                unsupported_markers = (
+                    "unrecognized command-line option", "unknown argument",
+                    "unsupported option", "ignoring unknown option",
+                    "not supported", "unknown option",
+                )
+                unsupported = capability_probe and any(
+                    marker in message.lower() for marker in unsupported_markers
+                )
+                record["status"] = "unsupported" if unsupported else "failed"
+                record["error"] = message
+                if not unsupported:
+                    failures.append({"compiler": compiler[0], "profile": profile, "error": message})
+            records.append(record)
+            compiler_records.append(record)
+
+        baseline = next(
+            (item for item in compiler_records
+             if item["optimization"] == "O0" and not item["lto"]
+             and item["status"] == "validated"),
+            None,
+        )
+        for item in compiler_records:
+            if item["status"] != "validated":
+                continue
+            if baseline is None:
+                item["comparison"] = {"status": "baseline_unavailable"}
+                continue
+            current = item["analysis"]
+            reference = baseline["analysis"]
+            item["comparison"] = {
+                "baseline_profile": "O0",
+                "function_count_delta": current["function_count"] - reference["function_count"],
+                "instruction_count_delta": current["instruction_count"] - reference["instruction_count"],
+                "architecture_unchanged": current["architecture"] == reference["architecture"],
+                "format_unchanged": current["format"] == reference["format"],
+                "interpretation": (
+                    "Count changes are observations, not defects: optimization may inline, "
+                    "outline, merge, or eliminate code. Semantic equivalence requires "
+                    "independent ground truth and is not inferred from count deltas."
+                ),
+            }
 
     report = {
         "schema_version": 1,
-        "methodology": "d9-compiler-diversity-v1",
+        "methodology": "d9-optimization-resilience-v1",
         "source": str(source.relative_to(repository)),
         "source_sha256": sha256(source),
         "hexforge": str(hexforge),
-        "compiler_count": len(records),
-        "validated_compiler_count": sum(item["status"] == "validated" for item in records),
-        "failed_compiler_count": len(failures),
+        "compiler_count": len(compilers),
+        "profile_count": len(profiles),
+        "validated_profile_count": sum(item["status"] == "validated" for item in records),
+        "unsupported_profile_count": sum(item["status"] == "unsupported" for item in records),
+        "failed_profile_count": len(failures),
         "results": records,
         "interpretation": (
-            "Compiler outputs are independently validated. Different function or instruction "
-            "counts are recorded, not treated as proof of a defect or forced to match."
+            "Each compiler/optimization profile is analyzed independently. Optimization-driven "
+            "layout and count changes are not treated as correctness failures. D7 consistency "
+            "checks cross-layer invariants, not semantic equivalence to source ground truth."
         ),
     }
     report_path = output_dir / "compiler-matrix.json"
