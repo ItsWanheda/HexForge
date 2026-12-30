@@ -1536,21 +1536,21 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
             if not flow_matches:
                 issue("xref kind conflicts with decoded instruction flow", source)
             if (
-                kind in {"call", "tail_call", "branch"}
-                and edge.get("evidence") == "decoded_control_flow"
+                kind in {"call", "tail_call", "branch", "import"}
                 and instruction.get("target") is not None
                 and instruction.get("target") != target
             ):
                 issue("decoded control-flow target disagrees with xref destination", source)
         target_function = edge.get("target_function")
-        if target_function is not None and (
-            not address(target_function) or target_function != target or target_function not in function_addresses
-        ):
+        if target in function_addresses:
+            if target_function != target:
+                issue("xref to a recovered function entry omits or misstates target_function", source)
+        elif target_function is not None:
             issue("xref target_function does not match a recovered function entry", source)
 
         if kind in {"call", "tail_call", "import"} and isinstance(owners, list):
             callgraph_target_kind = (
-                "function" if target_function is not None
+                "function" if target in function_addresses
                 else "import" if kind == "import" or edge.get("target_kind") == "import"
                 else "unresolved_target"
             )
