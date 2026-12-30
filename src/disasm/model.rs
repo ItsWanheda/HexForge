@@ -749,6 +749,7 @@ impl AnalysisReport {
         output.push_str(&cross_reference_analysis.text_summary());
         output.push_str("\nEvidence-based confidence\n");
         output.push_str(&analysis_confidence.text_summary());
+        output.push_str(&analysis_confidence.text_details(200));
         output.push_str("\nCall-graph intelligence\n");
         output.push_str(&call_graph.text_summary());
         for function in &self.functions {
