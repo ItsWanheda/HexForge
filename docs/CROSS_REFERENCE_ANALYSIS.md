@@ -56,3 +56,14 @@ The D9 compiler/optimization harness now validates the serialized cross-referenc
 The matrix records target-kind, edge-kind, node-kind, and evidence-provenance distributions alongside import/string/symbol/data/unknown targets, function relationships, shared data, constant uses, and resolved/unresolved memory metrics. O0 comparisons are aggregate observations; optimization may alter the reference inventory without proving a missing reference is a defect.
 
 A resolved edge is an observed destination with a classification, not proof of semantic identity. Unknown targets remain resolved only as addresses; unresolved targets remain targetless. The compiler fixture now includes a named string marker and an indirect pointer-based data read to broaden the source scenarios. No compiler-specific reference precision/recall claim is made without independent ground-truth labels.
+
+
+## D9.6 — Reference-resolution reliability
+
+The D9 compiler/optimization harness now validates the serialized cross-reference graph against its associated data-flow and D6 confidence reports. It reconciles node degrees, edge endpoints and target classifications, source/target function ownership, function-relationship sites, constant-use records, shared-data relationships, resolved memory accesses, unresolved memory/control-flow records, and the D6 resolved/unknown reference inventory.
+
+The matrix records target-kind, edge-kind, node-kind, and evidence-provenance distributions alongside import/string/symbol/data/unknown targets, function relationships, shared data, constant uses, and resolved/unresolved memory metrics. Resolved control-flow references also retain their evidence category: decoded control-flow versus constant-propagation resolution. These labels describe provenance and are not a universal direct/indirect instruction classifier.
+
+O0 comparisons are aggregate observations; optimization may alter the reference inventory without proving a missing reference is a defect. A resolved edge is an observed destination with a classification, not proof of semantic identity. Unknown targets remain resolved only as addresses; unresolved targets remain targetless. If the xref report is truncated, missing data-edge correspondence is recorded as a coverage gap, not automatically treated as a structural contradiction.
+
+The compiler fixture now includes a named string marker and an indirect pointer-based data read to broaden the source scenarios. No compiler-specific reference precision/recall claim is made without independent ground-truth labels.
