@@ -387,7 +387,7 @@ def validate_native_decompilation(hexforge: Path, fixture: Path) -> None:
     if not pseudocode.strip() or target.get("name", "") not in pseudocode:
         raise RuntimeError(f"{fixture.name}: pseudocode omitted the selected compiler function")
     operations = [
-        instruction.get("operation")
+        instruction.get("operation", {}).get("operation")
         for block in target["llil"]["blocks"]
         for instruction in block.get("instructions", [])
     ]
