@@ -2263,8 +2263,7 @@ fn is_recoverable_internal_target(
 ) -> bool {
     if target < policy.function_start
         || policy.declared_end.is_some_and(|end| target >= end)
-        || (target != policy.function_start
-            && policy.known_function_starts.contains(&target))
+        || (target != policy.function_start && policy.known_function_starts.contains(&target))
         || !is_aligned_code_target(target, architecture)
     {
         return false;
@@ -2282,12 +2281,7 @@ fn is_recoverable_internal_target(
 
     target == policy.function_start
         || already_decoded
-        || has_prologue_evidence(
-            target,
-            architecture,
-            policy.regions,
-            policy.endianness,
-        )
+        || has_prologue_evidence(target, architecture, policy.regions, policy.endianness)
 }
 
 fn is_confident_indirect_call_target(
@@ -2375,9 +2369,7 @@ fn form_basic_blocks(
                 }
                 if let Some(next) = instruction.next_address() {
                     if has_mips_delayed_branch(architecture, instruction) {
-                        if is_mips_branch_likely(instruction)
-                            && instructions.contains_key(&next)
-                        {
+                        if is_mips_branch_likely(instruction) && instructions.contains_key(&next) {
                             leaders.insert(next);
                         }
                         if let Some(after_slot) = instructions
