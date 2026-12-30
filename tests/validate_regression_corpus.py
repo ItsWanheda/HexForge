@@ -267,6 +267,7 @@ def evaluate_labels(
         name for name in expected_functions if len(function_records.get(name, [])) > 1
     ]
     function_addresses: dict[str, int] = {}
+    invalid_function_addresses: list[str] = []
     for name in recovered_functions:
         addresses = {
             item.get("address") for item in function_records[name]
@@ -274,8 +275,12 @@ def evaluate_labels(
         }
         if len(addresses) == 1:
             function_addresses[name] = next(iter(addresses))
+        else:
+            invalid_function_addresses.append(name)
 
-    truncated = xrefs.get("truncated") is True
+    if not isinstance(xrefs.get("truncated"), bool):
+        raise CorpusError(f"{fixture['id']}: cross-reference truncation state is missing or invalid")
+    truncated = xrefs["truncated"]
     expected_edges = fixture["labels"]["call_edges"]
     closed_sources = set(fixture["_normalized_closed_sources"])
     expected_by_source: dict[str, set[str]] = {}
@@ -335,8 +340,14 @@ def evaluate_labels(
     edge_tp = len(true_positives)
     edge_fp = len(false_positives)
     edge_fn = len(false_negatives)
-    edge_precision = edge_tp / (edge_tp + edge_fp) if edge_tp + edge_fp else None
-    edge_recall = edge_tp / (edge_tp + edge_fn) if scored_edges and edge_tp + edge_fn else None
+    edge_precision = (
+        edge_tp / (edge_tp + edge_fp)
+        if scored_edges and edge_tp + edge_fp else None
+    )
+    edge_recall = (
+        edge_tp / (edge_tp + edge_fn)
+        if scored_edges and edge_tp + edge_fn else None
+    )
 
     node_by_name: dict[str, list[dict[str, Any]]] = {}
     for node in xrefs["nodes"]:
@@ -368,6 +379,8 @@ def evaluate_labels(
         label_errors.append("missing required function symbols")
     if duplicate_functions:
         label_errors.append("duplicate recovered function symbols")
+    if invalid_function_addresses:
+        label_errors.append("required function symbols have missing or invalid entry addresses")
     if false_positives:
         label_errors.append("unexpected direct call edges in a closed-world source function")
     if false_negatives:
@@ -400,6 +413,7 @@ def evaluate_labels(
             "true_positives": len(recovered_functions),
             "false_negatives": missing_functions,
             "duplicate_recoveries": duplicate_functions,
+            "invalid_entry_addresses": invalid_function_addresses,
             "recall": len(recovered_functions) / len(expected_functions) if expected_functions else None,
             "precision": None,
             "precision_note": "The source label set is not a closed-world inventory of every compiler/runtime function in the executable.",
