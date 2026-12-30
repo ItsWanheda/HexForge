@@ -88,7 +88,7 @@ pub struct FunctionConfidence {
     pub corroborating_call_site_count: usize,
     /// All distinct recovered functions containing an incoming site.
     pub observed_caller_count: usize,
-    /// Distinct non-heuristic caller functions with a valid decoded site.
+    /// Distinct symbol/entry/user-anchored caller functions with a valid decoded site.
     pub independent_caller_count: usize,
     pub declared_extent_consistent: Option<bool>,
     pub evidence: Vec<ConfidenceEvidence>,
