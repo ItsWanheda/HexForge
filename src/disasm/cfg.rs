@@ -147,8 +147,21 @@ pub fn analyze_image_ref(
         let function_architecture = seed.architecture.unwrap_or(image.architecture);
         let decoder = Decoder::new(function_architecture, image.endianness)
             .map_err(|error| error.to_string())?;
+        let alternate_architecture = match function_architecture {
+            DisasmArchitecture::Arm => Some(DisasmArchitecture::Thumb),
+            DisasmArchitecture::Thumb => Some(DisasmArchitecture::Arm),
+            _ => None,
+        };
+        let alternate_decoder = alternate_architecture
+            .map(|architecture| Decoder::new(architecture, image.endianness))
+            .transpose()
+            .map_err(|error| error.to_string())?;
         let context = FunctionBuildContext {
             decoder: &decoder,
+            alternate_decoder: alternate_decoder
+                .as_ref()
+                .map(|decoder| decoder as &dyn DisassemblyBackend),
+            alternate_architecture,
             regions: &image.regions,
             symbols: &image.symbols,
             data_symbols: &image.data_symbols,
@@ -1128,6 +1141,8 @@ fn schedule_mips_delay_slot(
 
 struct FunctionBuildContext<'a> {
     decoder: &'a dyn DisassemblyBackend,
+    alternate_decoder: Option<&'a dyn DisassemblyBackend>,
+    alternate_architecture: Option<DisasmArchitecture>,
     regions: &'a [CodeRegion],
     symbols: &'a [FunctionSymbol],
     data_symbols: &'a [DataSymbol],
@@ -1150,6 +1165,46 @@ fn mips_r6_compact_forbidden_slot_is_cti(
     Some(decoded.instruction.flow != FlowKind::Normal)
 }
 
+struct ArchitectureSchedule<'a> {
+    regions: &'a [CodeRegion],
+    declared_end: Option<u64>,
+    known_function_starts: &'a HashSet<u64>,
+    current_function: u64,
+    worklist: &'a mut VecDeque<u64>,
+    scheduled: &'a mut HashSet<u64>,
+    architecture_by_address: &'a mut HashMap<u64, DisasmArchitecture>,
+    diagnostics: &'a mut Vec<String>,
+}
+
+impl ArchitectureSchedule<'_> {
+    fn schedule(&mut self, address: Option<u64>, architecture: DisasmArchitecture) {
+        let Some(address) = address else {
+            return;
+        };
+        if let Some(existing) = self.architecture_by_address.get(&address) {
+            if *existing != architecture {
+                self.diagnostics.push(format!(
+                    "control-flow target 0x{address:X} is reached in both {} and {} state; ambiguous mixed-state decoding was refused",
+                    existing.label(),
+                    architecture.label()
+                ));
+                return;
+            }
+        } else {
+            self.architecture_by_address.insert(address, architecture);
+        }
+        schedule(
+            Some(address),
+            self.regions,
+            self.declared_end,
+            self.known_function_starts,
+            self.current_function,
+            self.worklist,
+            self.scheduled,
+        );
+    }
+}
+
 fn build_function(
     context: &FunctionBuildContext<'_>,
     seed: &FunctionSeed,
@@ -1157,6 +1212,8 @@ fn build_function(
 ) -> FunctionBuild {
     let FunctionBuildContext {
         decoder,
+        alternate_decoder,
+        alternate_architecture,
         regions,
         symbols,
         data_symbols,
@@ -1170,6 +1227,7 @@ fn build_function(
         .and_then(|size| seed.address.checked_add(size));
     let mut worklist = VecDeque::from([seed.address]);
     let mut scheduled = HashSet::from([seed.address]);
+    let mut architecture_by_address = HashMap::from([(seed.address, current_architecture)]);
     let mut decoded_count = 0_usize;
     let mut call_targets = HashSet::new();
     let mut mips_delay_slot_fallthrough = HashMap::<u64, bool>::new();
@@ -1214,8 +1272,23 @@ fn build_function(
                 ));
                 continue;
             };
+            let instruction_architecture = architecture_by_address
+                .get(&address)
+                .copied()
+                .unwrap_or(current_architecture);
+            let instruction_decoder = if instruction_architecture == current_architecture {
+                *decoder
+            } else if Some(instruction_architecture) == *alternate_architecture {
+                (*alternate_decoder).unwrap_or(*decoder)
+            } else {
+                result.diagnostics.push(format!(
+                    "no decoder is available for {} state at 0x{address:X}; path recovery stopped",
+                    instruction_architecture.label()
+                ));
+                continue;
+            };
             let decoded: Option<DecodedInstruction> =
-                match decoder.decode_one(bytes, file_offset, address) {
+                match instruction_decoder.decode_one(bytes, file_offset, address) {
                     Ok(value) => value,
                     Err(error) => {
                         result
@@ -1233,6 +1306,21 @@ fn build_function(
                 continue;
             };
             let mut instruction = decoded.instruction;
+            if instruction_architecture != current_architecture {
+                instruction.annotations.push(format!(
+                    "decoded in {} state after an interworking control transfer",
+                    instruction_architecture.label()
+                ));
+            }
+            if instruction_architecture.is_mips_r6()
+                && instruction.mnemonic.eq_ignore_ascii_case("bxj")
+            {
+                result.diagnostics.push(format!(
+                    "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
+                ));
+                instruction.flow = FlowKind::Invalid;
+                instruction.target = None;
+            }
             let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
             if delay_slot_fallthrough == Some(false) {
                 instruction.annotations.push(
@@ -1265,13 +1353,14 @@ fn build_function(
             if let Some(target) = resolve_indirect_memory_data_reference(
                 &instruction,
                 &result.instructions,
-                current_architecture,
+                instruction_architecture,
             ) {
                 data_references.push(target);
                 data_references.sort_unstable();
                 data_references.dedup();
             }
             let mut inferred_indirect_target = false;
+            let mut inferred_target_architecture = None;
             if instruction.target.is_none()
                 && matches!(
                     instruction.flow,
@@ -1281,19 +1370,48 @@ fn build_function(
                 if let Some(raw_target) = resolve_indirect_register_target(
                     &instruction,
                     &result.instructions,
-                    current_architecture,
+                    instruction_architecture,
                 ) {
-                    let target = normalize_code_target(raw_target, current_architecture);
-                    let target_is_current_function = target >= seed.address
-                        && (declared_end.is_some_and(|end| target < end)
-                            || result.instructions.contains_key(&target));
-                    let admissible = find_region(regions, target).is_some()
-                        && (instruction.flow == FlowKind::Call
-                            || known_function_starts.contains(&target)
-                            || target_is_current_function);
+                    let target_architecture = resolve_target_architecture(
+                        &instruction,
+                        raw_target,
+                        instruction_architecture,
+                        None,
+                    );
+                    let target = normalize_code_target(raw_target, target_architecture);
+                    let target_is_current_function = is_recoverable_internal_target(
+                        target,
+                        address,
+                        seed.address,
+                        declared_end,
+                        known_function_starts,
+                        regions,
+                        target_architecture,
+                        result.instructions.contains_key(&target),
+                    );
+                    let admissible = match instruction.flow {
+                        FlowKind::Call => is_confident_indirect_call_target(
+                            target,
+                            target_architecture,
+                            symbols,
+                            known_function_starts,
+                            regions,
+                        ),
+                        FlowKind::ConditionalJump => target_is_current_function,
+                        FlowKind::Jump => {
+                            known_function_starts.contains(&target) || target_is_current_function
+                        }
+                        _ => false,
+                    };
                     if admissible {
                         instruction.target = Some(target);
                         inferred_indirect_target = true;
+                        inferred_target_architecture = Some(target_architecture);
+                    } else {
+                        instruction.annotations.push(
+                            "indirect target unresolved: target lacks sufficient function-boundary or executable-region evidence"
+                                .to_string(),
+                        );
                     }
                 }
             }
@@ -1451,7 +1569,7 @@ fn build_function(
                         && next
                             .and_then(|_| {
                                 mips_r6_compact_forbidden_slot_is_cti(
-                                    *decoder,
+                                    instruction_decoder,
                                     region,
                                     &instruction,
                                 )
