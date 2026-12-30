@@ -552,30 +552,28 @@ fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobR
             decompilation: executed.decompilation,
             error: None,
         },
-        Err(error) => {
-            BatchJobResult {
-                index,
-                file: job
-                    .file
-                    .as_ref()
-                    .map(|path| resolve_path(base_directory, path).display().to_string())
-                    .or_else(|| {
-                        job.project
-                            .as_ref()
-                            .map(|path| resolve_path(base_directory, path).display().to_string())
-                    })
-                    .unwrap_or_else(|| "<missing file>".to_string()),
-                project: job
-                    .project
-                    .as_ref()
-                    .map(|path| resolve_path(base_directory, path).display().to_string()),
-                status: "failed".to_string(),
-                source_sha256: None,
-                project_sha256: None,
-                analysis: None,
-                decompilation: None,
-                error: Some(error.to_string()),
-            }
+        Err(error) => BatchJobResult {
+            index,
+            file: job
+                .file
+                .as_ref()
+                .map(|path| resolve_path(base_directory, path).display().to_string())
+                .or_else(|| {
+                    job.project
+                        .as_ref()
+                        .map(|path| resolve_path(base_directory, path).display().to_string())
+                })
+                .unwrap_or_else(|| "<missing file>".to_string()),
+            project: job
+                .project
+                .as_ref()
+                .map(|path| resolve_path(base_directory, path).display().to_string()),
+            status: "failed".to_string(),
+            source_sha256: None,
+            project_sha256: None,
+            analysis: None,
+            decompilation: None,
+            error: Some(error.to_string()),
         },
     }
 }
