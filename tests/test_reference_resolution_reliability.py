@@ -73,7 +73,7 @@ def make_valid_analysis() -> dict:
     unresolved_memory = {
         "function_address": 0x1000, "instruction_address": 0x1013,
         "operation": "read", "region": "stack", "base_register": "rbp",
-        "index_register": None, "relative_offset": -8,
+        "index_register": None, "relative_offset": "-8",
         "evidence": "base_register_not_resolved",
     }
     confidence_references = [
