@@ -829,8 +829,10 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         ):
             issue("unresolved memory index register must be a string or null", index)
         offset = unresolved.get("relative_offset")
-        if offset is not None and type(offset) is not int:
-            issue("unresolved memory relative_offset must be an integer or null", index)
+        if offset is not None and (
+            not isinstance(offset, str) or not offset.lstrip("-").isdigit()
+        ):
+            issue("unresolved memory relative_offset must be a decimal string or null", index)
         operation = unresolved.get("operation")
         evidence = unresolved.get("evidence")
         if isinstance(operation, str):
