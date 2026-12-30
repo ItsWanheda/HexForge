@@ -199,8 +199,17 @@ Every feature must include:
 - Compares aggregate reference metrics and category distributions with each compiler's O0 profile. Compiler/optimization changes are recorded rather than treated as semantic errors without independent labels.
 - **Evidence boundary:** independent cross-compiler reference ground truth is not yet attached. The targeted tests and compiler matrix have not been executed in this implementation pass; D9.6 adds report integrity and measured observations, not reference precision/recall proof.
 
+### D9.7 — cross-layer consistency (implemented; execution evidence pending)
+- Added cross-layer reconciliation of CFG, data-flow, xref, call graph, D6 confidence, and D7 validation JSON.
+- Checks nested function/block/instruction totals, one-to-one data-flow function coverage, and per-function instruction ownership for register dependencies, constants, memory, stack accesses, return-value facts, and call-argument flows.
+- Requires xref source/owner information to agree with CFG-derived instruction ownership; checks xref kind against decoded flow and verifies that decoded direct calls/branches have matching typed xrefs unless xref truncation is explicit.
+- Re-derives call-graph edges/sites from xrefs and function relationships. Verifies call-site ownership, edge/reference counts, endpoint node kinds, fan-in/out, unresolved call parity, roots/leaves, entry-point reachability, SCC membership, recursion, and component metadata.
+- Reconciles call-graph D6 function/edge confidence with per-function and per-site D6 evidence. Reconciles D7 checked counts, severity counts, consistency flag, and truncation state; D7 warnings remain distinct from errors.
+- Explicit truncation is retained as coverage context. Missing call-graph sites in truncated graphs and missing direct-transfer xrefs in truncated xref reports are measured rather than replaced with guessed relationships.
+- Adds 15 focused D9.7 regression cases and O0 compiler-profile deltas for direct-transfer/xref links, call-graph topology, recursion, reachability, unresolved calls, missing sites, and D7 findings/errors/warnings.
+- **Evidence boundary:** the validator measures internal report consistency; it does not establish source-level semantic correctness or whole-program completeness. D9.7 tests and compiler/optimization runs have not been executed in this implementation pass.
+
 ### Remaining D9 sequence (planned)
-- **D9.7 — Cross-layer consistency:** compare CFG, call graph, references, data flow, confidence, and validation evidence for contradictions and missing links.
 - **D9.8 — Regression corpus:** establish independently labelled cross-architecture/compiler fixtures and preserve reproducible regression cases.
 - **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
 - **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, and execution evidence.
