@@ -394,7 +394,7 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
 
     def test_missing_reference_report_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "cross_reference_analysis"):
-            reference_resolution_metrics({}, "missing-xref-analysis")
+            reference_resolution_metrics({"functions": []}, "missing-xref-analysis")
 
 
 if __name__ == "__main__":
