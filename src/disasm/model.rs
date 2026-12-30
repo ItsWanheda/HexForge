@@ -837,70 +837,65 @@ impl AnalysisReport {
     }
 
     pub fn call_graph_dot(&self) -> String {
+        let graph = self.call_graph();
         let mut output = String::from(
             "digraph HexForgeCallGraph {\n  graph [rankdir=LR];\n  node [fontname=\"monospace\"];\n",
         );
-        let function_by_address = self
-            .functions
-            .iter()
-            .map(|function| (function.address, function))
-            .collect::<BTreeMap<_, _>>();
-        for function in &self.functions {
-            output.push_str(&format!(
-                "  f{:X} [shape=box,label=\"{}\\n0x{:X}\"];\n",
-                function.address,
-                escape_dot(&function.name),
-                function.address
-            ));
-        }
 
-        let mut external_targets = BTreeSet::new();
-        let mut edges = BTreeSet::new();
-        for xref in self.cross_references.iter().filter(|xref| {
-            matches!(
-                xref.kind,
-                XrefKind::Call | XrefKind::TailCall | XrefKind::Import
-            )
-        }) {
-            let source = self.functions.iter().find(|function| {
-                function.blocks.iter().any(|block| {
-                    block
-                        .instructions
-                        .iter()
-                        .any(|instruction| instruction.address == xref.from)
-                })
-            });
-            let Some(source) = source else {
-                continue;
+        for node in &graph.nodes {
+            let node_id = match node.kind {
+                super::callgraph::CallGraphNodeKind::Function => format!("f{:X}", node.address),
+                super::callgraph::CallGraphNodeKind::Import => format!("imp{:X}", node.address),
+                super::callgraph::CallGraphNodeKind::UnresolvedTarget => {
+                    format!("unresolved{:X}", node.address)
+                }
             };
-            if function_by_address.contains_key(&xref.to) {
-                edges.insert((source.address, xref.to));
-            } else {
-                external_targets.insert(xref.to);
-                edges.insert((source.address, xref.to));
-            }
-        }
-
-        for target in external_targets {
-            let name = self
-                .cross_references
-                .iter()
-                .find(|xref| xref.to == target)
-                .and_then(|xref| xref.target_name.as_deref())
-                .unwrap_or("external");
+            let name = node.name.as_deref().unwrap_or(match node.kind {
+                super::callgraph::CallGraphNodeKind::Function => "function",
+                super::callgraph::CallGraphNodeKind::Import => "import",
+                super::callgraph::CallGraphNodeKind::UnresolvedTarget => "unresolved target",
+            });
+            let shape = match node.kind {
+                super::callgraph::CallGraphNodeKind::Function => "box",
+                super::callgraph::CallGraphNodeKind::Import => "diamond",
+                super::callgraph::CallGraphNodeKind::UnresolvedTarget => "octagon",
+            };
+            let confidence = node
+                .confidence_score
+                .map(|score| format!("\\nconfidence {score}/100"))
+                .unwrap_or_default();
+            let recursive = if node.recursive { ",peripheries=2" } else { "" };
             output.push_str(&format!(
-                "  ext{:X} [shape=diamond,label=\"{}\\n0x{:X}\"];\n",
-                target,
+                "  {node_id} [shape={shape},label=\"{}\\n0x{:X}{confidence}\"{recursive}];\n",
                 escape_dot(name),
-                target
+                node.address
             ));
         }
-        for (source, target) in edges {
-            if function_by_address.contains_key(&target) {
-                output.push_str(&format!("  f{:X} -> f{:X};\n", source, target));
-            } else {
-                output.push_str(&format!("  f{:X} -> ext{:X};\n", source, target));
-            }
+
+        for edge in &graph.edges {
+            let source = format!("f{:X}", edge.from);
+            let target = match edge.target_kind {
+                super::callgraph::CallGraphNodeKind::Function => format!("f{:X}", edge.to),
+                super::callgraph::CallGraphNodeKind::Import => format!("imp{:X}", edge.to),
+                super::callgraph::CallGraphNodeKind::UnresolvedTarget => {
+                    format!("unresolved{:X}", edge.to)
+                }
+            };
+            let style = match edge.kind {
+                XrefKind::Import => "dotted",
+                XrefKind::TailCall => "dashed",
+                _ if edge.target_kind
+                    == super::callgraph::CallGraphNodeKind::UnresolvedTarget =>
+                {
+                    "dashed"
+                }
+                _ => "solid",
+            };
+            output.push_str(&format!(
+                "  {source} -> {target} [label=\"{} ({} sites)\",style={style}];\n",
+                edge.kind.label(),
+                edge.reference_count
+            ));
         }
         output.push_str("}\n");
         output
