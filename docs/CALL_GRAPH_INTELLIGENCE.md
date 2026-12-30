@@ -4,7 +4,7 @@ HexForge's D5 call graph is derived from recovered functions and the typed D4 cr
 
 ## Graph model
 
-- **Function nodes** represent recovered function entry addresses. They retain the function name and D3 discovery-confidence score.
+- **Function nodes** represent recovered function entry addresses. They retain the function name and the D6 evidence-based boundary score/level. The D3 source-origin prior is not used as the call-graph confidence.
 - **Import nodes** represent resolved import/IAT targets. Import edges remain distinguishable from calls to recovered functions.
 - **Unresolved-target nodes** preserve a known call destination address when that destination did not resolve to a recovered function or a recognized import. They are not promoted to functions.
 - **Call edges** represent direct or conservatively resolved calls, with the instruction sites and reference count.
@@ -34,7 +34,7 @@ AnalysisReport::call_graph() returns a CallGraphReport with:
 - reachable_from(address) for all reachable graph nodes, including import and unresolved-address nodes.
 - shortest_path(from, to) for the shortest known function-to-function call path.
 
-The top-level disassembly JSON adds a call_graph object. The text report includes graph metrics. AnalysisReport::call_graph_dot() renders function, import, unresolved-target, ordinary-call, tail-call, recursive-component, and call-site information in Graphviz DOT.
+The top-level disassembly JSON adds a call_graph object. Function nodes use the same D6 evidence score exposed by analysis_confidence.functions[]; import and unresolved-target nodes do not receive invented function scores. The text report includes graph metrics. AnalysisReport::call_graph_dot() renders function, import, unresolved-target, ordinary-call, tail-call, recursion, and D6 confidence information in Graphviz DOT. See Analysis Confidence (ANALYSIS_CONFIDENCE.md) for the scoring model.
 
 ## Resource limits and interpretation
 
