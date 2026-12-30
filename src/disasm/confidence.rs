@@ -29,7 +29,7 @@ impl ConfidenceLevel {
         }
     }
 
-    fn from_score(score: u8, has_evidence: bool) -> Self {
+    pub fn from_score(score: u8, has_evidence: bool) -> Self {
         if !has_evidence {
             Self::Unknown
         } else {
