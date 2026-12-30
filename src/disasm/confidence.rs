@@ -500,7 +500,7 @@ fn score_function(
             EvidencePolarity::Supporting,
             direct_points + constant_points,
             18,
-            decoded_call_sites.len(),
+            all_call_sites.len(),
             format!(
                 "{} decoded direct and {} constant-resolved call sites reach this exact function entry",
                 decoded_call_sites.len(),
@@ -1465,7 +1465,7 @@ mod tests {
         let call_points = finding
             .evidence
             .iter()
-            .filter(|evidence| evidence.code == "incoming_decoded_call_sites")
+            .filter(|evidence| evidence.code == "incoming_call_site_corroboration")
             .map(|evidence| evidence.points)
             .sum::<i16>();
         assert!(call_points <= 18);
