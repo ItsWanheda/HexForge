@@ -1224,6 +1224,798 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
 
 
 
+
+def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
+    """Reconcile CFG, data flow, xrefs, call graph, D6 confidence and D7 validation."""
+    issue_examples: list[dict] = []
+    issue_count = 0
+
+    def issue(reason: str, address: int | None = None) -> None:
+        nonlocal issue_count
+        issue_count += 1
+        if len(issue_examples) < 100:
+            item = {"reason": reason}
+            if address is not None:
+                item["address"] = address
+            issue_examples.append(item)
+
+    def address(value: object) -> bool:
+        return type(value) is int and value >= 0
+
+    def array(parent: dict, key: str, layer: str) -> list:
+        value = parent.get(key)
+        if not isinstance(value, list):
+            issue(f"{layer}.{key} is missing or is not an array")
+            return []
+        return value
+
+    functions = analysis.get("functions")
+    if not isinstance(functions, list):
+        raise RuntimeError(f"{binary_name}: disassembly omitted functions for D9.7")
+    function_addresses: set[int] = set()
+    function_instructions: dict[int, set[int]] = {}
+    instruction_owners: dict[int, set[int]] = {}
+    instruction_records: dict[int, dict] = {}
+    function_names: dict[int, str] = {}
+    block_count = 0
+    instruction_count = 0
+
+    for function_index, function in enumerate(functions):
+        if not isinstance(function, dict):
+            issue("function inventory contains a non-object record")
+            continue
+        function_address = function.get("address")
+        if not address(function_address):
+            issue("function has an invalid entry address")
+            continue
+        if function_address in function_addresses:
+            issue("function inventory contains a duplicate entry address", function_address)
+        function_addresses.add(function_address)
+        function_instructions[function_address] = set()
+        function_names[function_address] = (
+            function["name"] if isinstance(function.get("name"), str) else ""
+        )
+        blocks = function.get("blocks")
+        if not isinstance(blocks, list):
+            issue("function blocks is missing or is not an array", function_address)
+            blocks = []
+        if type(function.get("block_count")) is not int or function["block_count"] != len(blocks):
+            issue("function block_count disagrees with its block inventory", function_address)
+        local_block_starts: set[int] = set()
+        local_instruction_count = 0
+        for block_index, block in enumerate(blocks):
+            block_count += 1
+            if not isinstance(block, dict):
+                issue("basic block is not an object", function_address)
+                continue
+            start = block.get("start")
+            end = block.get("end")
+            if not address(start) or not address(end) or end < start:
+                issue("basic block has an invalid extent", function_address)
+            elif start in local_block_starts:
+                issue("function contains duplicate basic-block starts", start)
+            else:
+                local_block_starts.add(start)
+            instructions = block.get("instructions")
+            if not isinstance(instructions, list):
+                issue("basic block instructions is missing or is not an array", function_address)
+                instructions = []
+            if (
+                type(block.get("instruction_count")) is not int
+                or block["instruction_count"] != len(instructions)
+            ):
+                issue("basic-block instruction_count disagrees with its instructions", function_address)
+            local_instruction_count += len(instructions)
+            instruction_count += len(instructions)
+            for instruction in instructions:
+                if not isinstance(instruction, dict):
+                    issue("instruction inventory contains a non-object record", function_address)
+                    continue
+                instruction_address = instruction.get("address")
+                size = instruction.get("size")
+                flow = instruction.get("flow")
+                if not address(instruction_address):
+                    issue("instruction has an invalid address", function_address)
+                    continue
+                if type(size) is not int or size <= 0:
+                    issue("instruction has an invalid size", instruction_address)
+                if not isinstance(flow, str):
+                    issue("instruction flow is missing or invalid", instruction_address)
+                function_instructions[function_address].add(instruction_address)
+                instruction_owners.setdefault(instruction_address, set()).add(function_address)
+                instruction_records.setdefault(instruction_address, instruction)
+        if (
+            type(function.get("instruction_count")) is not int
+            or function["instruction_count"] != local_instruction_count
+        ):
+            issue("function instruction_count disagrees with its blocks", function_address)
+
+    if type(analysis.get("function_count")) is not int or analysis["function_count"] != len(function_addresses):
+        issue("top-level function_count disagrees with the recovered function inventory")
+    if type(analysis.get("block_count")) is not int or analysis["block_count"] != block_count:
+        issue("top-level block_count disagrees with the function/block inventory")
+    if type(analysis.get("instruction_count")) is not int or analysis["instruction_count"] != instruction_count:
+        issue("top-level instruction_count disagrees with the function/instruction inventory")
+
+    # D6 function and reference records provide the confidence values copied
+    # into call-graph nodes and edges.
+    confidence = analysis.get("analysis_confidence")
+    if not isinstance(confidence, dict):
+        issue("analysis_confidence is missing or invalid")
+        confidence = {}
+    confidence_functions = array(confidence, "functions", "analysis_confidence")
+    confidence_references = array(confidence, "references", "analysis_confidence")
+    confidence_function_by_address: dict[int, dict] = {}
+    for finding in confidence_functions:
+        if not isinstance(finding, dict) or not address(finding.get("address")):
+            issue("D6 function confidence record has an invalid address")
+            continue
+        owner = finding["address"]
+        if owner in confidence_function_by_address:
+            issue("D6 has duplicate function confidence findings", owner)
+        confidence_function_by_address[owner] = finding
+        if owner not in function_addresses:
+            issue("D6 function confidence references an absent recovered function", owner)
+
+    confidence_reference_by_key: dict[tuple[int, int, str], dict] = {}
+    for finding in confidence_references:
+        if not isinstance(finding, dict):
+            issue("D6 reference confidence record is not an object")
+            continue
+        source, target, kind = finding.get("from"), finding.get("to"), finding.get("kind")
+        if finding.get("resolved") is not True or not address(source) or not address(target) or not isinstance(kind, str):
+            continue
+        key = (source, target, kind)
+        if key in confidence_reference_by_key:
+            issue("D6 has duplicate resolved reference-confidence findings", source)
+        confidence_reference_by_key[key] = finding
+
+    data_flow = analysis.get("data_flow")
+    if not isinstance(data_flow, dict):
+        issue("data_flow is missing or invalid")
+        data_flow = {}
+    dataflow_functions = array(data_flow, "functions", "data_flow")
+    dataflow_by_owner: dict[int, dict] = {}
+    dataflow_instruction_fact_count = {
+        "register_dependencies": 0,
+        "constant_values": 0,
+        "memory_accesses": 0,
+        "stack_variables": 0,
+        "return_value_definitions": 0,
+        "call_argument_flows": 0,
+    }
+    expected_call_argument_sites: set[tuple[int, int, int]] = set()
+
+    for function_data in dataflow_functions:
+        if not isinstance(function_data, dict) or not address(function_data.get("function")):
+            issue("data-flow function record has an invalid owner")
+            continue
+        owner = function_data["function"]
+        if owner in dataflow_by_owner:
+            issue("data-flow contains duplicate function summaries", owner)
+        dataflow_by_owner[owner] = function_data
+        if owner not in function_addresses:
+            issue("data-flow summary belongs to an absent recovered function", owner)
+        local_instructions = function_instructions.get(owner, set())
+
+        for dependency in array(function_data, "register_dependencies", "data_flow.function"):
+            dataflow_instruction_fact_count["register_dependencies"] += 1
+            if not isinstance(dependency, dict):
+                issue("register dependency is not an object", owner)
+                continue
+            for field in ("definition", "use"):
+                site = dependency.get(field)
+                if not address(site) or site not in local_instructions:
+                    issue(f"register dependency {field} site is outside its owning function", site if address(site) else owner)
+
+        for fact in array(function_data, "constant_values", "data_flow.function"):
+            dataflow_instruction_fact_count["constant_values"] += 1
+            if not isinstance(fact, dict) or not address(fact.get("instruction")) or fact["instruction"] not in local_instructions:
+                issue("constant-value fact does not map to an instruction in its owning function", owner)
+
+        for access in array(function_data, "memory_accesses", "data_flow.function"):
+            dataflow_instruction_fact_count["memory_accesses"] += 1
+            if not isinstance(access, dict) or not address(access.get("instruction")) or access["instruction"] not in local_instructions:
+                issue("memory access does not map to an instruction in its owning function", owner)
+
+        for variable in array(function_data, "stack_variables", "data_flow.function"):
+            dataflow_instruction_fact_count["stack_variables"] += 1
+            if not isinstance(variable, dict):
+                issue("stack-variable record is not an object", owner)
+                continue
+            for site in variable.get("access_sites", []) if isinstance(variable.get("access_sites"), list) else []:
+                if not address(site) or site not in local_instructions:
+                    issue("stack-variable access site is outside its owning function", site if address(site) else owner)
+
+        for value in array(function_data, "return_value_definitions", "data_flow.function"):
+            dataflow_instruction_fact_count["return_value_definitions"] += 1
+            if not isinstance(value, dict):
+                issue("return-value definition is not an object", owner)
+                continue
+            return_site = value.get("return_site")
+            instruction = instruction_records.get(return_site)
+            if not address(return_site) or return_site not in local_instructions or not isinstance(instruction, dict) or instruction.get("flow") != "return":
+                issue("return-value definition site does not resolve to a return instruction in its function", return_site if address(return_site) else owner)
+            definitions = value.get("definitions")
+            if not isinstance(definitions, list):
+                issue("return-value definition sites are missing or invalid", owner)
+                definitions = []
+            for site in definitions:
+                if not address(site) or site not in local_instructions:
+                    issue("return-value definition references an instruction outside its function", site if address(site) else owner)
+
+        for flow in array(function_data, "call_argument_flows", "data_flow.function"):
+            dataflow_instruction_fact_count["call_argument_flows"] += 1
+            if not isinstance(flow, dict):
+                issue("call-argument flow is not an object", owner)
+                continue
+            caller = owner
+            callee = flow.get("callee_function")
+            call_site = flow.get("call_site")
+            instruction = instruction_records.get(call_site)
+            if (
+                not address(call_site) or call_site not in local_instructions
+                or not isinstance(instruction, dict) or instruction.get("flow") != "call"
+            ):
+                issue("call-argument flow site does not resolve to a call instruction in its caller", call_site if address(call_site) else owner)
+            if not address(callee):
+                issue("call-argument flow has an invalid callee address", owner)
+            elif address(call_site):
+                expected_call_argument_sites.add((caller, callee, call_site))
+            definitions = flow.get("definition_sites")
+            if not isinstance(definitions, list):
+                issue("call-argument definition_sites is missing or invalid", owner)
+                definitions = []
+            for site in definitions:
+                if not address(site) or site not in local_instructions:
+                    issue("call-argument definition site is outside its caller function", site if address(site) else owner)
+
+    if set(dataflow_by_owner) != function_addresses:
+        issue("data-flow function summaries do not cover the recovered function inventory")
+    if type(data_flow.get("function_count")) is not int or data_flow["function_count"] != len(dataflow_functions):
+        issue("data_flow.function_count disagrees with its function summaries")
+    dataflow_count_fields = {
+        "register_dependency_count": "register_dependencies",
+        "constant_fact_count": "constant_values",
+        "memory_access_count": "memory_accesses",
+        "stack_variable_count": "stack_variables",
+    }
+    for field, inventory in dataflow_count_fields.items():
+        if (
+            type(data_flow.get(field)) is not int
+            or data_flow[field] != dataflow_instruction_fact_count[inventory]
+        ):
+            issue(f"data_flow.{field} disagrees with per-function facts")
+
+    xrefs = analysis.get("cross_reference_analysis")
+    if not isinstance(xrefs, dict):
+        issue("cross_reference_analysis is missing or invalid")
+        xrefs = {}
+    xref_nodes = array(xrefs, "nodes", "cross_reference_analysis")
+    xref_edges = array(xrefs, "edges", "cross_reference_analysis")
+    xref_relationships = array(xrefs, "function_relationships", "cross_reference_analysis")
+    xref_nodes_by_address: dict[int, dict] = {}
+    for node in xref_nodes:
+        if not isinstance(node, dict) or not address(node.get("address")):
+            issue("xref node has an invalid address")
+            continue
+        node_address = node["address"]
+        if node_address in xref_nodes_by_address:
+            issue("xref node inventory contains duplicate addresses", node_address)
+        xref_nodes_by_address[node_address] = node
+        if node_address in instruction_owners:
+            owners = node.get("containing_functions")
+            expected = instruction_owners[node_address]
+            if not isinstance(owners, list) or set(owner for owner in owners if address(owner)) != expected:
+                issue("xref node containing_functions disagrees with CFG instruction ownership", node_address)
+
+    xref_keys: set[tuple[int, int, str]] = set()
+    xref_edge_by_key: dict[tuple[int, int, str], dict] = {}
+    expected_call_graph_edges: dict[tuple[int, int, str, str], set[int]] = {}
+    for edge in xref_edges:
+        if not isinstance(edge, dict):
+            issue("xref edge is not an object")
+            continue
+        source, target, kind = edge.get("from"), edge.get("to"), edge.get("kind")
+        if not address(source) or not address(target) or not isinstance(kind, str):
+            issue("xref edge has invalid endpoints or kind")
+            continue
+        key = (source, target, kind)
+        if key in xref_keys:
+            issue("xref edge inventory contains duplicates", source)
+        xref_keys.add(key)
+        xref_edge_by_key[key] = edge
+        instruction = instruction_records.get(source)
+        owners = edge.get("source_functions")
+        expected_owners = instruction_owners.get(source, set())
+        if instruction is None:
+            issue("xref source does not map to a CFG instruction", source)
+        if not isinstance(owners, list) or set(owner for owner in owners if address(owner)) != expected_owners:
+            issue("xref source_functions disagrees with CFG instruction ownership", source)
+        if instruction is not None:
+            flow = instruction.get("flow")
+            flow_matches = (
+                (kind in {"call", "import"} and flow == "call")
+                or (kind in {"tail_call", "branch"} and flow in {"jump", "conditional_jump"})
+                or (kind == "data" and flow != "invalid")
+            )
+            if not flow_matches:
+                issue("xref kind conflicts with decoded instruction flow", source)
+            if (
+                kind in {"call", "tail_call", "branch"}
+                and edge.get("evidence") == "decoded_control_flow"
+                and instruction.get("target") is not None
+                and instruction.get("target") != target
+            ):
+                issue("decoded control-flow target disagrees with xref destination", source)
+        target_function = edge.get("target_function")
+        if target_function is not None and (
+            not address(target_function) or target_function != target or target_function not in function_addresses
+        ):
+            issue("xref target_function does not match a recovered function entry", source)
+
+        if kind in {"call", "tail_call", "import"} and isinstance(owners, list):
+            callgraph_target_kind = (
+                "function" if target_function is not None
+                else "import" if kind == "import" or edge.get("target_kind") == "import"
+                else "unresolved_target"
+            )
+            for owner in owners:
+                if address(owner) and owner in function_addresses:
+                    expected_call_graph_edges.setdefault(
+                        (owner, target, kind, callgraph_target_kind), set()
+                    ).add(source)
+
+    for relationship in xref_relationships:
+        if not isinstance(relationship, dict):
+            issue("xref function relationship is not an object")
+            continue
+        source_function = relationship.get("from_function")
+        target_function = relationship.get("to_function")
+        kind = relationship.get("kind")
+        sites = relationship.get("sites")
+        if (
+            kind not in {"call", "tail_call"}
+            or not address(source_function) or source_function not in function_addresses
+            or not address(target_function) or target_function not in function_addresses
+            or not isinstance(sites, list)
+        ):
+            continue
+        for site in sites:
+            if address(site):
+                expected_call_graph_edges.setdefault(
+                    (source_function, target_function, kind, "function"), set()
+                ).add(site)
+
+    # Reconcile data-flow interprocedural argument sites with the xref call sites.
+    xref_call_sites = {
+        (edge.get("from"), edge.get("to"), edge.get("kind"))
+        for edge in xref_edges if isinstance(edge, dict)
+        and edge.get("kind") == "call"
+        and address(edge.get("from")) and address(edge.get("to"))
+    }
+    for caller, callee, site in expected_call_argument_sites:
+        if (site, callee, "call") not in xref_call_sites:
+            issue("data-flow call-argument flow has no matching resolved call xref", site)
+
+    call_graph = analysis.get("call_graph")
+    if not isinstance(call_graph, dict):
+        issue("call_graph is missing or invalid")
+        call_graph = {}
+    graph_nodes = array(call_graph, "nodes", "call_graph")
+    graph_edges = array(call_graph, "edges", "call_graph")
+    graph_components = array(call_graph, "components", "call_graph")
+    graph_unresolved_calls = array(call_graph, "unresolved_call_sites", "call_graph")
+    graph_node_by_address: dict[int, dict] = {}
+    graph_edges_by_key: dict[tuple[int, int, str, str], dict] = {}
+    graph_incoming: dict[int, int] = {}
+    graph_outgoing: dict[int, int] = {}
+    observed_call_graph_edges: dict[tuple[int, int, str, str], set[int]] = {}
+
+    for node in graph_nodes:
+        if not isinstance(node, dict) or not address(node.get("address")):
+            issue("call-graph node has an invalid address")
+            continue
+        node_address = node["address"]
+        if node_address in graph_node_by_address:
+            issue("call-graph node inventory contains duplicate addresses", node_address)
+        graph_node_by_address[node_address] = node
+        if node.get("kind") not in {"function", "import", "unresolved_target"}:
+            issue("call-graph node has an unknown kind", node_address)
+        if node.get("kind") == "function" and node_address not in function_addresses:
+            issue("call-graph function node is absent from the recovered function inventory", node_address)
+        if node.get("kind") == "function":
+            finding = confidence_function_by_address.get(node_address)
+            if finding is None:
+                issue("call-graph function node has no matching D6 function confidence", node_address)
+            elif (
+                node.get("confidence_score") != finding.get("score")
+                or node.get("confidence_level") != finding.get("level")
+            ):
+                issue("call-graph function-node confidence disagrees with D6", node_address)
+        for field in ("fan_in", "fan_out"):
+            if type(node.get(field)) is not int or node[field] < 0:
+                issue(f"call-graph node {field} is invalid", node_address)
+
+    function_nodes = {
+        node_address for node_address, node in graph_node_by_address.items()
+        if node.get("kind") == "function"
+    }
+    if function_nodes != function_addresses:
+        issue("call-graph function-node inventory does not match recovered functions")
+
+    for edge in graph_edges:
+        if not isinstance(edge, dict):
+            issue("call-graph edge is not an object")
+            continue
+        source, target, kind, target_kind = (
+            edge.get("from"), edge.get("to"), edge.get("kind"), edge.get("target_kind")
+        )
+        if (
+            not address(source) or not address(target)
+            or kind not in {"call", "tail_call", "import"}
+            or target_kind not in {"function", "import", "unresolved_target"}
+        ):
+            issue("call-graph edge has invalid endpoints, kind, or target kind")
+            continue
+        key = (source, target, kind, target_kind)
+        if key in graph_edges_by_key:
+            issue("call-graph contains duplicate edges", source)
+        graph_edges_by_key[key] = edge
+        if source not in graph_node_by_address or target not in graph_node_by_address:
+            issue("call-graph edge endpoint is absent from its node inventory", source)
+        else:
+            if graph_node_by_address[source].get("kind") != "function":
+                issue("call-graph edge source is not a function node", source)
+            if graph_node_by_address[target].get("kind") != target_kind:
+                issue("call-graph edge target kind disagrees with its node", target)
+        graph_outgoing[source] = graph_outgoing.get(source, 0) + 1
+        graph_incoming[target] = graph_incoming.get(target, 0) + 1
+        sites = edge.get("call_sites")
+        if not isinstance(sites, list) or any(not address(site) for site in sites):
+            issue("call-graph call_sites is missing or invalid", source)
+            sites = []
+        valid_sites = [site for site in sites if address(site)]
+        if len(valid_sites) != len(set(valid_sites)):
+            issue("call-graph edge has duplicate call sites", source)
+        if type(edge.get("reference_count")) is not int or edge["reference_count"] != len(sites):
+            issue("call-graph reference_count disagrees with call_sites", source)
+        if any(site not in instruction_owners.get(source, set()) for site in valid_sites):
+            issue("call-graph call site is not owned by its source function", source)
+        observed_call_graph_edges[key] = set(valid_sites)
+
+        expected_scores = []
+        for site in valid_sites:
+            finding = confidence_reference_by_key.get((site, target, kind))
+            if finding is not None and type(finding.get("score")) is int:
+                expected_scores.append(finding["score"])
+        expected_score = min(expected_scores) if expected_scores else None
+        expected_level = (
+            "high" if expected_score is not None and expected_score >= 80
+            else "medium" if expected_score is not None and expected_score >= 50
+            else "low" if expected_score is not None
+            else None
+        )
+        if edge.get("confidence_score") != expected_score:
+            issue("call-graph edge confidence score disagrees with D6 site evidence", source)
+        if edge.get("confidence_level") != expected_level:
+            issue("call-graph edge confidence level disagrees with D6 site evidence", source)
+
+    call_graph_truncated = call_graph.get("truncated") is True
+    xref_truncated = xrefs.get("truncated") is True
+    missing_call_graph_edges = 0
+    for key, sites in expected_call_graph_edges.items():
+        observed_sites = observed_call_graph_edges.get(key, set())
+        if not observed_sites.issubset(sites):
+            issue("call-graph edge contains call sites absent from xref/function relationships", key[0])
+        missing_sites = sites - observed_sites
+        missing_call_graph_edges += len(missing_sites)
+        if missing_sites and not call_graph_truncated:
+            issue("call graph omits xref-derived call sites without reporting truncation", key[0])
+    for key, sites in observed_call_graph_edges.items():
+        if key not in expected_call_graph_edges:
+            issue("call-graph edge has no corresponding xref/function relationship", key[0])
+    if xref_truncated and not call_graph_truncated:
+        issue("call graph must preserve upstream xref truncation state")
+
+    for address_value, node in graph_node_by_address.items():
+        if node.get("fan_in") != graph_incoming.get(address_value, 0):
+            issue("call-graph node fan_in disagrees with its edge inventory", address_value)
+        if node.get("fan_out") != graph_outgoing.get(address_value, 0):
+            issue("call-graph node fan_out disagrees with its edge inventory", address_value)
+
+    unresolved_xref_calls = {
+        (
+            item.get("instruction_address"),
+            tuple(sorted(owner for owner in item.get("function_addresses", []) if address(owner)))
+        )
+        for item in xrefs.get("unresolved_control_flow", [])
+        if isinstance(item, dict) and item.get("flow") == "call"
+    }
+    unresolved_graph_calls = set()
+    for item in graph_unresolved_calls:
+        if not isinstance(item, dict) or not address(item.get("instruction_address")):
+            issue("call-graph unresolved call record is invalid")
+            continue
+        owners = item.get("function_addresses")
+        if not isinstance(owners, list):
+            issue("call-graph unresolved call owners are missing", item["instruction_address"])
+            owners = []
+        unresolved_graph_calls.add((
+            item["instruction_address"],
+            tuple(sorted(owner for owner in owners if address(owner)))
+        ))
+    if unresolved_graph_calls != unresolved_xref_calls:
+        issue("call-graph unresolved call inventory disagrees with xref unresolved control flow")
+
+    graph_function_adjacency = {owner: set() for owner in function_addresses}
+    graph_all_adjacency: dict[int, set[int]] = {}
+    graph_reverse_function_adjacency = {owner: set() for owner in function_addresses}
+    for edge in graph_edges:
+        if not isinstance(edge, dict) or not address(edge.get("from")) or not address(edge.get("to")):
+            continue
+        source, target = edge["from"], edge["to"]
+        graph_all_adjacency.setdefault(source, set()).add(target)
+        if edge.get("target_kind") == "function" and source in function_addresses and target in function_addresses:
+            graph_function_adjacency[source].add(target)
+            graph_reverse_function_adjacency[target].add(source)
+
+    # Recompute SCCs iteratively. The implementation avoids recursion so a
+    # large input cannot consume the Python recursion stack during validation.
+    visited: set[int] = set()
+    finish_order: list[int] = []
+    for root in sorted(function_addresses):
+        if root in visited:
+            continue
+        stack = [(root, False)]
+        while stack:
+            current, expanded = stack.pop()
+            if expanded:
+                finish_order.append(current)
+                continue
+            if current in visited:
+                continue
+            visited.add(current)
+            stack.append((current, True))
+            for neighbor in sorted(graph_function_adjacency.get(current, set()), reverse=True):
+                if neighbor not in visited:
+                    stack.append((neighbor, False))
+    reverse_adjacency = {owner: set() for owner in function_addresses}
+    for source, destinations in graph_function_adjacency.items():
+        for target in destinations:
+            reverse_adjacency[target].add(source)
+    visited.clear()
+    expected_components: list[tuple[tuple[int, ...], bool]] = []
+    for root in reversed(finish_order):
+        if root in visited:
+            continue
+        component: set[int] = set()
+        stack = [root]
+        visited.add(root)
+        while stack:
+            current = stack.pop()
+            component.add(current)
+            for neighbor in sorted(reverse_adjacency.get(current, set()), reverse=True):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    stack.append(neighbor)
+        ordered_component = tuple(sorted(component))
+        recursive = len(component) > 1 or root in graph_function_adjacency.get(root, set())
+        expected_components.append((ordered_component, recursive))
+    expected_components.sort(key=lambda item: item[0][0] if item[0] else -1)
+
+    observed_components: list[tuple[tuple[int, ...], bool]] = []
+    component_for_function: dict[int, tuple[int, bool]] = {}
+    for component in graph_components:
+        if not isinstance(component, dict):
+            issue("call-graph component is not an object")
+            continue
+        members = component.get("functions")
+        if not isinstance(members, list) or any(not address(member) for member in members):
+            issue("call-graph component has invalid function members")
+            members = []
+        members_tuple = tuple(sorted(members))
+        component_id = component.get("id")
+        recursive = component.get("recursive")
+        if not members_tuple or component_id != members_tuple[0] or not isinstance(recursive, bool):
+            issue("call-graph component id or recursive flag is invalid")
+            continue
+        if len(members_tuple) != len(set(members_tuple)):
+            issue("call-graph component contains duplicate functions", component_id)
+        observed_components.append((members_tuple, recursive))
+        for member in members_tuple:
+            if member in component_for_function:
+                issue("function appears in more than one call-graph component", member)
+            component_for_function[member] = (component_id, recursive)
+    observed_components.sort(key=lambda item: item[0][0] if item[0] else -1)
+    if observed_components != expected_components:
+        issue("call-graph strongly connected components disagree with function edges")
+    if set(component_for_function) != function_addresses:
+        issue("call-graph components do not partition the recovered function inventory")
+    for node_address, node in graph_node_by_address.items():
+        if node.get("kind") != "function":
+            continue
+        expected_component = component_for_function.get(node_address)
+        if expected_component is None or (
+            node.get("component_id") != expected_component[0]
+            or node.get("recursive") is not expected_component[1]
+        ):
+            issue("call-graph function-node SCC metadata disagrees with components", node_address)
+
+    entrypoint = analysis.get("entrypoint")
+    graph_entrypoint = call_graph.get("entrypoint")
+    if graph_entrypoint != entrypoint:
+        issue("call-graph entrypoint disagrees with the disassembly report")
+    valid_graph_entry = address(entrypoint) and entrypoint in function_addresses
+    reachable_nodes: set[int] | None = None
+    if valid_graph_entry:
+        reachable_nodes = {entrypoint}
+        queue = [entrypoint]
+        while queue:
+            current = queue.pop()
+            for neighbor in graph_all_adjacency.get(current, set()):
+                if neighbor not in reachable_nodes:
+                    reachable_nodes.add(neighbor)
+                    queue.append(neighbor)
+    for node_address, node in graph_node_by_address.items():
+        expected_reachable = (
+            reachable_nodes is not None and node_address in reachable_nodes
+            if reachable_nodes is not None else None
+        )
+        if node.get("reachable_from_entry") is not expected_reachable:
+            issue("call-graph node reachability disagrees with its graph and entrypoint", node_address)
+
+    expected_unreachable = sorted(
+        function_addresses - (reachable_nodes or set())
+    ) if reachable_nodes is not None else []
+    listed_unreachable = call_graph.get("unreachable_functions")
+    if not isinstance(listed_unreachable, list) or set(
+        owner for owner in listed_unreachable if address(owner)
+    ) != set(expected_unreachable):
+        issue("call-graph unreachable_functions disagrees with computed reachability")
+    expected_roots = sorted(
+        owner for owner in function_addresses
+        if not graph_reverse_function_adjacency.get(owner)
+    )
+    expected_leaves = sorted(
+        owner for owner in function_addresses
+        if not graph_function_adjacency.get(owner)
+    )
+    for field, expected in (("root_functions", expected_roots), ("leaf_functions", expected_leaves)):
+        values = call_graph.get(field)
+        if not isinstance(values, list) or set(owner for owner in values if address(owner)) != set(expected):
+            issue(f"call-graph {field} disagrees with function-edge topology")
+
+    recursive_function_count = sum(
+        1 for _, recursive in expected_components if recursive
+        for _member in ()
+    )
+    recursive_function_count = sum(
+        len(members) for members, recursive in expected_components if recursive
+    )
+    reachable_function_count = (
+        len(function_addresses.intersection(reachable_nodes))
+        if reachable_nodes is not None else 0
+    )
+    expected_count_fields = {
+        "function_count": len(function_addresses),
+        "node_count": len(graph_node_by_address),
+        "edge_count": len(graph_edges),
+        "function_edge_count": sum(
+            edge.get("target_kind") == "function" for edge in graph_edges if isinstance(edge, dict)
+        ),
+        "import_edge_count": sum(
+            edge.get("target_kind") == "import" for edge in graph_edges if isinstance(edge, dict)
+        ),
+        "component_count": len(expected_components),
+        "recursive_function_count": recursive_function_count,
+        "reachable_function_count": reachable_function_count,
+    }
+    for field, expected in expected_count_fields.items():
+        if type(call_graph.get(field)) is not int or call_graph[field] != expected:
+            issue(f"call_graph.{field} disagrees with its nested inventories")
+    if type(call_graph.get("truncated")) is not bool:
+        issue("call_graph truncated state is missing or invalid")
+
+    # D7 is retained as an independent validation layer. D9.7 reconciles
+    # its declared coverage and findings rather than replacing its judgement.
+    validation = analysis.get("analysis_validation")
+    if not isinstance(validation, dict):
+        issue("analysis_validation is missing or invalid")
+        validation = {}
+    validation_summary = validation.get("summary")
+    if not isinstance(validation_summary, dict):
+        issue("analysis_validation.summary is missing or invalid")
+        validation_summary = {}
+    validation_findings = array(validation, "findings", "analysis_validation")
+    severity_counts = {"error": 0, "warning": 0, "info": 0}
+    for finding in validation_findings:
+        if not isinstance(finding, dict):
+            issue("D7 validation finding is not an object")
+            continue
+        severity = finding.get("severity")
+        if not isinstance(severity, str) or severity not in severity_counts:
+            issue("D7 validation finding has unknown severity")
+        else:
+            severity_counts[severity] += 1
+        if not isinstance(finding.get("code"), str) or not isinstance(finding.get("detail"), str):
+            issue("D7 validation finding code/detail is missing or invalid")
+
+    validation_counts = {
+        "checked_functions": len(function_addresses),
+        "checked_instructions": instruction_count,
+        "checked_dataflow_functions": len(dataflow_functions),
+        "checked_xrefs": len(xref_edges),
+        "checked_confidence_functions": len(confidence_functions),
+        "checked_confidence_references": len(confidence_references),
+        "errors": severity_counts["error"],
+        "warnings": severity_counts["warning"],
+    }
+    for field, expected in validation_counts.items():
+        if type(validation_summary.get(field)) is not int or validation_summary[field] != expected:
+            issue(f"D7 validation summary {field} disagrees with its evidence inventory")
+    if validation.get("methodology_version") != "d7-cross-layer-v1":
+        issue("D7 methodology version is missing or unsupported")
+    expected_d7_consistent = severity_counts["error"] == 0
+    if validation.get("is_consistent") is not expected_d7_consistent:
+        issue("D7 is_consistent flag disagrees with finding severities")
+    expected_d7_truncated = (
+        analysis.get("limits_reached") is True
+        or data_flow.get("truncated") is True
+        or xrefs.get("truncated") is True
+    )
+    if validation_summary.get("truncated") is not expected_d7_truncated:
+        issue("D7 truncation state disagrees with upstream analysis layers")
+
+    # D6's per-function inventory must cover the recovered functions; its
+    # reference inventory must remain aligned with the enriched xref edges.
+    if set(confidence_function_by_address) != function_addresses:
+        issue("D6 function-confidence inventory does not cover recovered functions")
+    if {key for key, finding in confidence_reference_by_key.items()} != xref_keys:
+        if not (xrefs.get("truncated") is True and xref_keys.issubset(confidence_reference_by_key)):
+            issue("D6 resolved-reference inventory disagrees with xref edges")
+
+    return {
+        "methodology": "d9-cross-layer-consistency-v1",
+        "function_count": len(function_addresses),
+        "block_count": block_count,
+        "instruction_count": instruction_count,
+        "dataflow_function_count": len(dataflow_by_owner),
+        "dataflow_fact_counts": dataflow_instruction_fact_count,
+        "xref_node_count": len(xref_nodes),
+        "xref_edge_count": len(xref_edges),
+        "call_graph_node_count": len(graph_node_by_address),
+        "call_graph_edge_count": len(graph_edges),
+        "call_graph_expected_edge_count": len(expected_call_graph_edges),
+        "call_graph_missing_site_count": missing_call_graph_edges,
+        "call_graph_component_count": len(graph_components),
+        "call_graph_recursive_function_count": recursive_function_count,
+        "call_graph_reachable_function_count": reachable_function_count,
+        "call_graph_unresolved_call_count": len(graph_unresolved_calls),
+        "d6_function_confidence_count": len(confidence_functions),
+        "d6_reference_confidence_count": len(confidence_references),
+        "d7_finding_count": len(validation_findings),
+        "d7_severity_counts": severity_counts,
+        "d7_is_consistent": validation.get("is_consistent"),
+        "truncation": {
+            "analysis_limits_reached": analysis.get("limits_reached"),
+            "data_flow": data_flow.get("truncated"),
+            "cross_reference_analysis": xrefs.get("truncated"),
+            "call_graph": call_graph.get("truncated"),
+            "d7": validation_summary.get("truncated"),
+        },
+        "structural_issue_count": issue_count,
+        "structural_issue_examples": issue_examples,
+        "interpretation": (
+            "These checks reconcile serialized analysis layers and their derived relationships. "
+            "They do not prove source-level semantic correctness. D7 warnings remain distinct from "
+            "errors; unresolved targets remain unresolved; and graph omissions caused by explicit "
+            "truncation are reported as coverage gaps rather than fabricated links."
+        ),
+    }
+
+
+
 def validate_binary(hexforge: Path, binary: Path) -> dict:
     structure = json_command(
         hexforge, ["structure", str(binary)], f"structure {binary.name}"
