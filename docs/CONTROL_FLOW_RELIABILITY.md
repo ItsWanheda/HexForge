@@ -15,7 +15,7 @@ The checks follow the current disassembly JSON serializer:
 
 The harness checks report integrity: block and instruction counts, valid non-empty extents, instruction ordering and contiguity within blocks, block start/end agreement with the first/last instruction, function-entry instruction presence, unique block starts and successors, and exact agreement between typed edge targets and the block's successor list. Structural contradictions fail that compiler/profile result. Diagnostic samples are capped at 100 while aggregate counts remain complete.
 
-Reachability starts from the block containing the function entry instruction. This avoids assuming that an entry address must always be a block's first byte in every recovered graph. Successors that are not represented as local block starts are counted and sampled, not automatically rejected: a truncated CFG, a tail transfer, or incomplete indirect-target recovery can leave such a target outside the function-local graph.
+Reachability starts from the block containing the function entry instruction. This avoids assuming that an entry address must always be a block's first byte in every recovered graph. Successors that are not represented as local block starts are counted and sampled, not automatically rejected: a truncated CFG, a tail transfer, or incomplete target recovery can leave such a target outside the function-local graph.
 
 ## Metrics
 
@@ -23,7 +23,7 @@ The report includes:
 
 - Per-function and aggregate block, edge, instruction, reachable-block, and unreachable-block counts.
 - Counts by instruction flow kind and typed CFG edge kind, including architecture-specific MIPS delay-slot edge labels emitted by the CFG model.
-- Unresolved indirect branch/jump and indirect-call counts (a transfer with a null direct target).
+- Unresolved branch/jump and call target counts (transfers with a null decoded target; a missing target alone does not prove that the instruction is indirect).
 - Direct transfer counts, multi-successor dispatch candidates (three or more successors), and trap instruction counts.
 - Call-graph tail-call edge counts, unresolved call-site counts, call-graph truncation state, and the analysis-level limits_reached state.
 - O0-baseline deltas for CFG shape, reachability, transfer classes, flow kinds, edge kinds, trap counts, and tail-call edges.
