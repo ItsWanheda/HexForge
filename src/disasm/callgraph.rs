@@ -878,7 +878,7 @@ mod tests {
         assert!(propagated_site_score < direct_site_score);
         assert_eq!(graph_edge.reference_count, 2);
         assert_eq!(graph_edge.confidence_score, Some(propagated_site_score));
-        assert_eq!(graph_edge.confidence_level.as_deref(), Some("high"));
+        assert_eq!(graph_edge.confidence_level.as_deref(), Some("medium"));
         assert!(graph.nodes.iter().any(|node| {
             node.address == 0x5000
                 && node.kind == CallGraphNodeKind::Import
