@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn ranking_metrics_are_deterministic_and_scores_are_not_probabilities() {
         let mut data = Vec::new();
-        for index in 0..12 {
+        for index in 0..15 {
             data.push(item(
                 &format!("p{index}"),
                 Some(80 + index),
@@ -479,9 +479,9 @@ mod tests {
         assert_eq!(report.evaluation_status, "reviewable_not_calibrated");
         assert_eq!(report.roc_auc, Some(1.0));
         assert_eq!(report.average_precision, Some(1.0));
-        assert_eq!(report.scored_count, 24);
-        assert_eq!(report.by_kind[0].total_count, 12);
-        assert_eq!(report.by_kind[1].total_count, 12);
+        assert_eq!(report.scored_count, 30);
+        assert_eq!(report.by_kind[0].total_count, 15);
+        assert_eq!(report.by_kind[1].total_count, 15);
         assert!(report.json().to_json().contains("not a probability"));
     }
 
