@@ -2001,13 +2001,17 @@ mod tests {
             file_offset: u64,
             address: u64,
         ) -> Result<Option<DecodedInstruction>, DisassemblyError> {
-            Ok(self.instructions.get(&address).cloned().map(|mut instruction| {
-                instruction.file_offset = file_offset;
-                DecodedInstruction {
-                    instruction,
-                    data_references: Vec::new(),
-                }
-            }))
+            Ok(self
+                .instructions
+                .get(&address)
+                .cloned()
+                .map(|mut instruction| {
+                    instruction.file_offset = file_offset;
+                    DecodedInstruction {
+                        instruction,
+                        data_references: Vec::new(),
+                    }
+                }))
         }
     }
 
@@ -2825,9 +2829,7 @@ mod tests {
             Some(0x5038)
         );
         assert!(build.cross_references.iter().any(|reference| {
-            reference.from == 0x5028
-                && reference.to == 0x5038
-                && reference.kind == XrefKind::Branch
+            reference.from == 0x5028 && reference.to == 0x5038 && reference.kind == XrefKind::Branch
         }));
 
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
