@@ -560,6 +560,17 @@ mod tests {
     }
 
     #[test]
+    fn roc_auc_gives_tied_positive_and_negative_scores_half_credit() {
+        let observations = vec![
+            item("positive", Some(80), GroundTruth::Correct),
+            item("negative", Some(80), GroundTruth::Incorrect),
+        ];
+        let report = evaluate("tied-scores", &observations);
+        assert_eq!(report.roc_auc, Some(0.5));
+        assert_eq!(report.average_precision, Some(0.5));
+    }
+
+    #[test]
     fn unknown_scores_are_counted_but_not_ranked() {
         let dataset = CalibrationDataset::from_json(
             r#"{
