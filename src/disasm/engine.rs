@@ -1062,7 +1062,10 @@ mod tests {
         for architecture in architectures {
             for endianness in [Endianness::Little, Endianness::Big] {
                 Decoder::new(architecture, endianness).unwrap_or_else(|error| {
-                    panic!("decoder initialization failed for {} ({endianness:?}): {error}", architecture.label())
+                    panic!(
+                        "decoder initialization failed for {} ({endianness:?}): {error}",
+                        architecture.label()
+                    )
                 });
             }
         }
