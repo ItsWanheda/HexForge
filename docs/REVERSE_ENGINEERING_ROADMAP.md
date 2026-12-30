@@ -145,3 +145,10 @@ Every feature must include:
 - Claiming complete decompilation or perfect malware detection.
 - Replacing every mature debugger, emulator, disassembler, or decompiler instead of integrating proven engines.
 - Modifying source artifacts during inspection.
+
+
+### D9.1 — architecture coverage inventory and decoder-mode baseline (implemented)
+- Added an exhaustive regression test that initializes every declared DisasmArchitecture mode (x86-16/32/64, ARM, Thumb, AArch64, MIPS32/64 and Release 6 variants, PowerPC32/64, and RISC-V32/64) with both little- and big-endian settings. This verifies backend construction only; it does not claim that every instruction, endian/ABI combination, or analysis layer is semantically validated.
+- Audited the existing compiler-fixture validator. Its checked-in ELF object corpus exercises x86-32, ARM, MIPS32, PowerPC32, MIPS64, PowerPC64, RISC-V64, and AArch64 decoding from compiler-produced .text sections. The Linux PE fixture path additionally validates ARM/Thumb-2 and AArch64 images. The existing native fixture checks include structural inspection, disassembly output, D7 consistency, and self-comparison where the validator specifies them.
+- Explicit gaps remain: no compiler-produced x86-16 or RISC-V32 fixture in the current validator; no compiler-produced MIPS Release 6 fixture; no broad big-endian compiler corpus (PowerPC fixtures are big-endian, while the other listed ELF fixtures are little-endian); and no uniform per-architecture semantic ground-truth corpus for function boundaries, indirect control flow, references, or D6 confidence.
+- Architecture support is therefore reported by evidence layer, not as a single supported/unsupported flag. Decoder initialization, compiler-fixture decoding, executable-image parsing, and semantic-analysis validation are distinct claims.
