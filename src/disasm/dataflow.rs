@@ -1885,4 +1885,13 @@ mod tests {
         assert_eq!(parsed.displacement, Some(0x6000));
     }
 
+
+    #[test]
+    fn parenthesized_indexed_memory_operands_keep_both_registers() {
+        let parsed = super::parse_memory_operand("r3, 0(r4,r5)").unwrap();
+        assert_eq!(parsed.base_register.as_deref(), Some("r4"));
+        assert_eq!(parsed.index_register.as_deref(), Some("r5"));
+        assert_eq!(parsed.displacement, None);
+    }
+
 }
