@@ -25,6 +25,35 @@ struct FunctionBuild {
     limits_reached: bool,
 }
 
+fn find_data_symbol_at<'a>(
+    data_symbols: &'a [DataSymbol],
+    target: u64,
+) -> Option<&'a DataSymbol> {
+    data_symbols.iter().find(|symbol| {
+        if symbol.address == target {
+            return true;
+        }
+        symbol.name.starts_with("string:")
+            && symbol.size.is_some_and(|size| {
+                symbol
+                    .address
+                    .checked_add(size)
+                    .is_some_and(|end| target >= symbol.address && target < end)
+            })
+    })
+}
+
+fn find_import_symbol_at<'a>(
+    data_symbols: &'a [DataSymbol],
+    target: u64,
+) -> Option<&'a DataSymbol> {
+    data_symbols.iter().find(|symbol| {
+        symbol.address == target
+            && !symbol.name.starts_with("string:")
+            && symbol.name.contains('!')
+    })
+}
+
 pub fn analyze_image(
     image: ExecutableImage,
     user_entries: &[u64],
@@ -1919,7 +1948,7 @@ fn build_function(
             decoded_count = decoded_count.saturating_add(1);
 
             for target in &data_references {
-                let symbol = data_symbols.iter().find(|symbol| symbol.address == *target);
+                let symbol = find_data_symbol_at(data_symbols, *target);
                 result.cross_references.push(CrossReference {
                     from: address,
                     to: *target,
@@ -2011,7 +2040,7 @@ fn build_function(
                             });
                         }
                     } else if let Some(import) = data_references.iter().find_map(|target| {
-                        data_symbols.iter().find(|symbol| symbol.address == *target)
+                        find_import_symbol_at(data_symbols, *target)
                     }) {
                         result.cross_references.push(CrossReference {
                             from: address,
@@ -2279,7 +2308,7 @@ fn build_function(
                             .schedule(Some(target), target_architecture);
                         }
                     } else if let Some(import) = data_references.iter().find_map(|target| {
-                        data_symbols.iter().find(|symbol| symbol.address == *target)
+                        find_import_symbol_at(data_symbols, *target)
                     }) {
                         result.cross_references.push(CrossReference {
                             from: address,
@@ -2387,7 +2416,7 @@ fn build_function(
                         && reference.to == target
                         && reference.kind == XrefKind::Data
                 }) {
-                    let symbol = data_symbols.iter().find(|symbol| symbol.address == target);
+                    let symbol = find_data_symbol_at(data_symbols, target);
                     result.cross_references.push(CrossReference {
                         from: address,
                         to: target,
