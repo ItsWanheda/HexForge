@@ -261,14 +261,14 @@ def evaluate_labels(
             address_to_name[address] = normalized
 
     expected_functions = fixture["_normalized_functions"]
-    recovered_functions = [name for name in expected_functions if function_records.get(name)]
-    missing_functions = [name for name in expected_functions if not function_records.get(name)]
     duplicate_functions = [
         name for name in expected_functions if len(function_records.get(name, [])) > 1
     ]
     function_addresses: dict[str, int] = {}
     invalid_function_addresses: list[str] = []
-    for name in recovered_functions:
+    for name in expected_functions:
+        if not function_records.get(name):
+            continue
         addresses = {
             item.get("address") for item in function_records[name]
             if type(item.get("address")) is int and item["address"] >= 0
@@ -277,6 +277,8 @@ def evaluate_labels(
             function_addresses[name] = next(iter(addresses))
         else:
             invalid_function_addresses.append(name)
+    recovered_functions = [name for name in expected_functions if name in function_addresses]
+    missing_functions = [name for name in expected_functions if name not in function_addresses]
 
     if not isinstance(xrefs.get("truncated"), bool):
         raise CorpusError(f"{fixture['id']}: cross-reference truncation state is missing or invalid")
