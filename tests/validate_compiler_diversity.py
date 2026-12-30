@@ -468,36 +468,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
     else:
         issue(-1, "analysis", "call_graph is missing or is not an object")
 
-    resolved_control_flow_kinds = {"call", "tail_call", "branch"}
-    resolved_control_flow_reference_count = sum(
-        count for kind, count in edge_kind_counts.items()
-        if kind in resolved_control_flow_kinds
-    )
-    direct_decoded_control_flow_reference_count = sum(
-        1 for edge in arrays["edges"]
-        if isinstance(edge, dict)
-        and edge.get("kind") in resolved_control_flow_kinds
-        and edge.get("evidence") == "decoded_control_flow"
-    )
-    constant_propagation_control_flow_reference_count = sum(
-        1 for edge in arrays["edges"]
-        if isinstance(edge, dict)
-        and edge.get("kind") in resolved_control_flow_kinds
-        and edge.get("evidence") == "constant_propagation"
-    )
-    decoded_memory_reference_count = sum(
-        1 for edge in arrays["edges"]
-        if isinstance(edge, dict) and edge.get("evidence") == "decoded_memory_reference"
-    )
-    dataflow_resolved_reference_count = sum(
-        1 for edge in arrays["edges"]
-        if isinstance(edge, dict)
-        and edge.get("evidence") in {
-            "dataflow_symbol_resolution", "dataflow_address_resolution"
-        }
-    )
     return {
-        "methodology": "d9-reference-resolution-reliability-v1",
+        "methodology": "d9-control-flow-reliability-v1",
         "function_count": len(functions), **totals,
         "flow_counts": dict(sorted(flow_totals.items())),
         "edge_kind_counts": dict(sorted(edge_totals.items())),
@@ -1156,6 +1128,34 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         ):
             issue("shared-data relationship content disagrees with data-flow shared memory")
 
+    resolved_control_flow_kinds = {"call", "tail_call", "branch"}
+    resolved_control_flow_reference_count = sum(
+        count for kind, count in edge_kind_counts.items()
+        if kind in resolved_control_flow_kinds
+    )
+    direct_decoded_control_flow_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("kind") in resolved_control_flow_kinds
+        and edge.get("evidence") == "decoded_control_flow"
+    )
+    constant_propagation_control_flow_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("kind") in resolved_control_flow_kinds
+        and edge.get("evidence") == "constant_propagation"
+    )
+    decoded_memory_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict) and edge.get("evidence") == "decoded_memory_reference"
+    )
+    dataflow_resolved_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("evidence") in {
+            "dataflow_symbol_resolution", "dataflow_address_resolution"
+        }
+    )
     return {
         "methodology": "d9-reference-resolution-reliability-v1",
         "node_count": len(arrays["nodes"]),
