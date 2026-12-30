@@ -1671,7 +1671,7 @@ fn build_function(
                     );
                     instruction.flow = FlowKind::Invalid;
                     instruction.target = None;
-                } else if matches!(mnemonic.as_str(), "tbb" | "tbh") {
+                } else if matches!(mnemonic, "tbb" | "tbh") {
                     result.diagnostics.push(format!(
                         "Thumb table branch at 0x{address:X} has no resolved table entry; target remains unresolved"
                     ));
