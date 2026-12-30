@@ -226,18 +226,22 @@ fn analyze_function(
     truncated: &mut bool,
     diagnostics: &mut Vec<String>,
 ) -> FunctionDataFlow {
-    let blocks = function.blocks.iter().collect::<BTreeMap<_, _>>();
+    let blocks = function
+        .blocks
+        .iter()
+        .map(|block| (block.start, block))
+        .collect::<BTreeMap<_, _>>();
     let entry = if blocks.contains_key(&function.address) {
         function.address
     } else {
-        blocks.keys().next().map(|block| block.start).unwrap_or(function.address)
+        blocks.keys().next().copied().unwrap_or(function.address)
     };
 
     let mut predecessors = BTreeMap::<u64, BTreeSet<u64>>::new();
     for block in &function.blocks {
         predecessors.entry(block.start).or_default();
         for successor in &block.successors {
-            if blocks.contains_key(&successor) {
+            if blocks.contains_key(successor) {
                 predecessors.entry(*successor).or_default().insert(block.start);
             }
         }
@@ -664,7 +668,7 @@ fn register_family(register: &str, architecture: DisasmArchitecture) -> String {
         }
         if let Some(number) = register
             .strip_prefix('r')
-            .and_then(|suffix| suffix.trim_end_matches(['d', 'w', 'b']).parse::<u8>().ok())
+            .and_then(|suffix| suffix.trim_end_matches(|character| matches!(character, 'd' | 'w' | 'b')).parse::<u8>().ok())
             .filter(|number| (8..=15).contains(number))
         {
             return format!("r{number}");
@@ -743,9 +747,9 @@ fn abi_argument_registers(architecture: DisasmArchitecture) -> Vec<String> {
 
 fn return_value_register(architecture: DisasmArchitecture) -> &'static str {
     match architecture {
-        DisasmArchitecture::X86_16
-        | DisasmArchitecture::X86_32
-        | DisasmArchitecture::X86_64 => "rax",
+        DisasmArchitecture::X86_16 => "ax",
+        DisasmArchitecture::X86_32 => "eax",
+        DisasmArchitecture::X86_64 => "rax",
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb => "r0",
         DisasmArchitecture::Aarch64 => "x0",
         DisasmArchitecture::Mips32
