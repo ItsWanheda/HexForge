@@ -189,16 +189,17 @@ def discover_compilers(explicit: list[str]) -> list[list[str]]:
                 candidates.append([resolved])
 
     unique: list[list[str]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, ...]] = set()
     for command in candidates:
         if not command:
             continue
         resolved = shutil.which(command[0])
         if resolved is None and not Path(command[0]).is_file():
-            continue
+            raise RuntimeError(f"selected compiler was not found: {command[0]}")
         normalized = str(Path(resolved or command[0]).resolve()).casefold()
-        if normalized not in seen:
-            seen.add(normalized)
+        identity = (normalized, *command[1:])
+        if identity not in seen:
+            seen.add(identity)
             unique.append([resolved or command[0], *command[1:]])
     return unique
 
