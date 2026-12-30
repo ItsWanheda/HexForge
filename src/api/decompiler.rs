@@ -406,8 +406,7 @@ fn decompile_function(
     for (index, register) in argument_registers.iter().enumerate() {
         let key = register_variable(register, architecture);
         let variable_name = format!("arg{index}");
-        let ty = register_width(register)
-            .map_or_else(|| "uintptr_t".to_string(), integer_type);
+        let ty = register_width(register).map_or_else(|| "uintptr_t".to_string(), integer_type);
         variables.insert(
             key.clone(),
             IlVariable {
