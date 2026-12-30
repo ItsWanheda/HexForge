@@ -120,3 +120,13 @@ Each successfully analyzed compiler/optimization output now includes a function-
 The overlap scan caps recorded examples and stops after its bounded evidence budget. Discovery origin is provenance, not proof. Since optimized builds may inline, eliminate, outline, merge, or fold functions, source-level function names and addresses are not assumed to map one-to-one across builds.
 
 **Evidence boundary:** these metrics validate report integrity and describe boundary behavior; they do not establish precision/recall against independent ground truth. Compiler matrix execution remains pending.
+
+
+### D9.5 — control-flow reliability (implemented; execution evidence pending)
+- Extended the compiler-diversity runner to validate the serialized function/block/instruction/edge graph and calculate per-function plus aggregate CFG metrics. Structural contradictions such as count mismatches, malformed extents, duplicate block starts/successors, and inconsistent typed edge targets are reported as validation failures.
+- Measures CFG reachability, unreachable blocks, successor targets outside the function-local CFG, flow-kind and typed edge-kind counts, unresolved indirect branches/calls, direct transfers, multi-successor dispatch candidates, traps, and call-graph tail-call/unresolved-call evidence.
+- Reachability begins at the block containing the function-entry instruction. This does not assume that the entry address is always the block's first byte.
+- Compares aggregate CFG metrics against each compiler's O0 profile. These deltas are observations; optimization may restructure, merge, inline, outline, or eliminate code. The harness does not pair function identities across profiles.
+- Expanded the native format_smoke.c fixture with loop/conditional-branch, wider-switch, and tail-call-candidate source scenarios. Existing indirect callback and switch cases remain part of the fixture. Compiler output is inspected statically and never executed.
+- Multi-successor blocks are candidates, not proven switch dispatch. Unreachable blocks and successor targets outside a function-local graph are surfaced rather than automatically rejected. Trap instructions are counted, but the current CFG JSON has no separate language exception/landing-pad edge graph.
+- **Evidence boundary:** no independent source-ground-truth CFG edge labels are present, and no compiler matrix or D9.5 unit tests were executed in this pass. The milestone validates report integrity and adds measurable observations; it does not establish CFG edge precision/recall or source-level semantic correctness.
