@@ -602,6 +602,10 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             if type(node.get(field)) is not int or node[field] < 0:
                 issue(f"node {field} is invalid", index)
 
+    target_kind_priority = {
+        "unknown": 1, "data_address": 2, "code_address": 3,
+        "instruction": 4, "symbol": 5, "string": 6, "import": 7, "function": 8,
+    }
     incoming_counts: dict[int, int] = {}
     outgoing_counts: dict[int, int] = {}
     edge_keys: set[tuple[int, int, str]] = set()
@@ -664,6 +668,13 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             issue(f"reference edge has unknown target kind {target_kind!r}", index)
         else:
             target_kind_counts[target_kind] = target_kind_counts.get(target_kind, 0) + 1
+            target_node = node_by_address.get(target)
+            if (
+                target_node is not None
+                and target_node.get("kind") in target_kind_priority
+                and target_kind_priority[target_node["kind"]] < target_kind_priority[target_kind]
+            ):
+                issue("reference target node classification is weaker than an edge classification", index)
         evidence = edge.get("evidence")
         if not isinstance(evidence, str) or evidence not in evidence_kinds:
             issue(f"reference edge has unknown evidence provenance {evidence!r}", index)
@@ -844,6 +855,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             continue
         raw_reference_count += 1
         legacy_reference_keys.add((source, target, kind))
+    if len(legacy_reference_keys) != raw_reference_count:
+        issue("top-level cross_references contains duplicate entries")
     if not legacy_reference_keys.issubset(edge_keys):
         issue("cross_reference_analysis edges omit one or more legacy cross_references")
 
@@ -857,6 +870,9 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         dataflow_functions = []
     if type(data_flow.get("function_count")) is not int or data_flow["function_count"] != len(dataflow_functions):
         issue("data_flow function_count does not match its function inventory")
+    dataflow_function_addresses: set[int] = set()
+    if dataflow_function_addresses != function_addresses:
+        issue("data-flow function inventory does not match recovered functions")
     dataflow_memory_count = 0
     resolved_memory_count = 0
     unresolved_memory_count = 0
@@ -869,6 +885,10 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         owner = function_data.get("function")
         if not valid_address(owner) or owner not in function_addresses:
             issue("data-flow function has an invalid function address", index)
+        else:
+            if owner in dataflow_function_addresses:
+                issue("data-flow function inventory contains duplicate owners", index)
+            dataflow_function_addresses.add(owner)
         accesses = function_data.get("memory_accesses")
         if not isinstance(accesses, list):
             issue("data-flow memory_accesses is missing or is not an array", index)
@@ -886,6 +906,16 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                 issue("memory access operation or region is invalid", access_index)
             if not isinstance(access.get("evidence"), str):
                 issue("memory access evidence is invalid", access_index)
+            for optional_register in ("base_register", "index_register"):
+                value = access.get(optional_register)
+                if value is not None and not isinstance(value, str):
+                    issue(f"memory access {optional_register} must be a string or null", access_index)
+            if access.get("symbol") is not None and not isinstance(access.get("symbol"), str):
+                issue("memory access symbol must be a string or null", access_index)
+            if access.get("relative_offset") is not None and type(
+                access.get("relative_offset")
+            ) is not int:
+                issue("memory access relative_offset must be an integer or null", access_index)
             target = access.get("target")
             if target is None:
                 unresolved_memory_count += 1
@@ -1027,6 +1057,12 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             issue(f"D6 {field} does not match reference-confidence findings")
     if type(confidence_summary.get("truncated")) is not bool:
         issue("D6 confidence truncated state is missing or invalid")
+    reported_mean = confidence_summary.get("mean_reference_score")
+    calculated_mean = (
+        confidence_score_total // confidence_scored_count if confidence_scored_count else None
+    )
+    if reported_mean != calculated_mean:
+        issue("D6 mean_reference_score disagrees with resolved reference findings")
     if type(data_flow.get("truncated")) is bool and type(report.get("truncated")) is bool:
         expected_truncated = (
             analysis.get("limits_reached") is True
