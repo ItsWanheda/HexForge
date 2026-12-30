@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import json
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -72,8 +71,11 @@ def _repo_file(repo_root: Path, relative: object, field: str) -> Path:
         candidate_path.relative_to(resolved_root)
     except ValueError as error:
         raise CorpusError(f"{field} resolves outside the repository") from error
-    if (resolved_root / candidate).is_symlink():
-        raise CorpusError(f"{field} must not reference a symbolic link")
+    probe = resolved_root
+    for part in candidate.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            raise CorpusError(f"{field} must not reference a symbolic link")
     if not candidate_path.is_file():
         raise CorpusError(f"{field} does not identify an existing regular file: {relative}")
     return candidate_path
@@ -285,12 +287,10 @@ def evaluate_labels(
     truncated = xrefs["truncated"]
     expected_edges = fixture["labels"]["call_edges"]
     closed_sources = set(fixture["_normalized_closed_sources"])
-    expected_by_source: dict[str, set[str]] = {}
     accepted_by_pair: dict[tuple[str, str], set[str]] = {}
     for edge in expected_edges:
         source_name = normalize_symbol_name(edge["from"])
         target_name = normalize_symbol_name(edge["to"])
-        expected_by_source.setdefault(source_name, set()).add(target_name)
         accepted_by_pair[(source_name, target_name)] = set(edge["accepted_kinds"])
 
     observed_by_source: dict[str, dict[str, set[str]]] = {}
@@ -374,7 +374,11 @@ def evaluate_labels(
     missing_strings = [item["label"] for item in string_results if not item["present"]]
 
     d7 = analysis.get("analysis_validation")
-    d7_consistent = isinstance(d7, dict) and d7.get("is_consistent") is True
+    d7_consistent = (
+        isinstance(d7, dict)
+        and d7.get("methodology_version") == "d7-cross-layer-v1"
+        and d7.get("is_consistent") is True
+    )
 
     label_errors = []
     if missing_functions:
@@ -504,6 +508,12 @@ def run_corpus(
                 record["compiler_output"] = (built.stdout + built.stderr)[-6000:]
                 record["binary_sha256"] = sha256_file(binary)
                 analysis = json_command(hexforge, ["disasm", str(binary)], f"D9.8 disasm {binary.name}")
+                if analysis.get("format") not in {"ELF", "PE", "Mach-O"}:
+                    raise CorpusError(
+                        f"{binary.name}: unsupported executable format {analysis.get('format')!r}"
+                    )
+                if not isinstance(analysis.get("architecture"), str) or not analysis["architecture"]:
+                    raise CorpusError(f"{binary.name}: disassembly omitted architecture metadata")
                 record["format"] = analysis.get("format")
                 record["architecture"] = analysis.get("architecture")
                 record["function_count"] = analysis.get("function_count")
