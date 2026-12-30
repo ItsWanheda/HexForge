@@ -3,6 +3,7 @@ pub mod dataflow;
 pub mod engine;
 pub mod image;
 pub mod model;
+pub mod xref;
 
 use self::cfg::analyze_image;
 use self::image::{load_image, ImageOptions};
