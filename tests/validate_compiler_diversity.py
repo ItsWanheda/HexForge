@@ -582,7 +582,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         else:
             node_by_address[address] = node
         kind = node.get("kind")
-        if kind not in node_kinds:
+        if not isinstance(kind, str) or kind not in node_kinds:
             issue(f"reference node has unknown kind {kind!r}", index)
         else:
             node_kind_counts[kind] = node_kind_counts.get(kind, 0) + 1
@@ -617,7 +617,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if not valid_address(source) or not valid_address(target):
             issue("reference edge has an invalid source or target address", index)
             continue
-        if kind not in edge_kinds:
+        if not isinstance(kind, str) or not isinstance(kind, str) or kind not in edge_kinds:
             issue(f"reference edge has unknown kind {kind!r}", index)
             continue
         key = (source, target, kind)
@@ -655,12 +655,12 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                 issue("resolved target_function contradicts destination or target kind", index)
         elif target_kind == "function":
             issue("function target kind has no resolved target_function", index)
-        if target_kind not in node_kinds:
+        if not isinstance(target_kind, str) or target_kind not in node_kinds:
             issue(f"reference edge has unknown target kind {target_kind!r}", index)
         else:
             target_kind_counts[target_kind] = target_kind_counts.get(target_kind, 0) + 1
         evidence = edge.get("evidence")
-        if evidence not in evidence_kinds:
+        if not isinstance(evidence, str) or evidence not in evidence_kinds:
             issue(f"reference edge has unknown evidence provenance {evidence!r}", index)
         else:
             evidence_counts[evidence] = evidence_counts.get(evidence, 0) + 1
@@ -762,7 +762,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         address = unresolved.get("instruction_address")
         flow = unresolved.get("flow")
         owners = unresolved.get("function_addresses")
-        if not valid_address(address) or flow not in {"call", "jump", "conditional_jump"}:
+        if not valid_address(address) or not isinstance(flow, str) or flow not in {"call", "jump", "conditional_jump"}:
             issue("unresolved control-flow record has invalid address or flow", index)
             continue
         if not isinstance(owners, list) or any(
@@ -829,7 +829,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             issue("top-level cross-reference is not an object", index)
             continue
         source, target, kind = raw.get("from"), raw.get("to"), raw.get("kind")
-        if not valid_address(source) or not valid_address(target) or kind not in edge_kinds:
+        if not valid_address(source) or not valid_address(target) or not isinstance(kind, str) or kind not in edge_kinds:
             issue("top-level cross-reference has invalid endpoints or kind", index)
             continue
         raw_reference_count += 1
@@ -929,7 +929,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if not valid_address(source):
             issue("reference-confidence finding has an invalid source address", index)
             continue
-        if level not in confidence_level_counts:
+        if not isinstance(level, str) or level not in confidence_level_counts:
             issue(f"reference-confidence finding has unknown level {level!r}", index)
         else:
             confidence_level_counts[level] += 1
@@ -944,8 +944,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if resolved is True:
             if (
                 not valid_address(target)
-                or kind not in edge_kinds
-                or target_kind not in node_kinds
+                or not isinstance(kind, str) or kind not in edge_kinds
+                or not isinstance(target_kind, str) or target_kind not in node_kinds
                 or type(score) is not int
                 or not 0 <= score <= 100
             ):
@@ -973,7 +973,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         elif resolved is False:
             if target is not None or score is not None or target_kind is not None or level != "unknown":
                 issue("unresolved confidence finding invents target/score evidence", index)
-            if kind is not None and kind not in edge_kinds:
+            if kind is not None and (not isinstance(kind, str) or kind not in edge_kinds):
                 issue("unresolved confidence finding has unknown kind", index)
             key = (source, kind or "", tuple(sorted(owners)))
             confidence_unresolved[key] = confidence_unresolved.get(key, 0) + 1
