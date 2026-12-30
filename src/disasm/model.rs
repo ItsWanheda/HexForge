@@ -200,21 +200,41 @@ pub struct BasicBlock {
 
 impl BasicBlock {
     pub fn edge_kind(&self, successor: u64) -> &'static str {
-        match self.instructions.last().map(|instruction| instruction.flow) {
+        let last = self.instructions.last();
+        let delayed_terminator = if self.instructions.len() >= 2 {
+            let slot = last.expect("non-empty basic block");
+            self.instructions
+                .iter()
+                .rev()
+                .nth(1)
+                .filter(|branch| {
+                    matches!(
+                        branch.flow,
+                        FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return
+                    ) && branch.next_address() == Some(slot.address)
+                        && slot.flow == FlowKind::Normal
+                })
+        } else {
+            None
+        };
+        let terminator = delayed_terminator.or(last);
+
+        match terminator.map(|instruction| instruction.flow) {
             Some(FlowKind::ConditionalJump) => {
-                if self
-                    .instructions
-                    .last()
-                    .and_then(|instruction| instruction.target)
-                    == Some(successor)
-                {
+                if terminator.and_then(|instruction| instruction.target) == Some(successor) {
                     "conditional_taken"
                 } else {
                     "conditional_fallthrough"
                 }
             }
             Some(FlowKind::Jump) => "branch",
-            Some(FlowKind::Normal | FlowKind::Call) => "fallthrough",
+            Some(FlowKind::Normal | FlowKind::Call) => {
+                if last.and_then(Instruction::next_address) == Some(successor) {
+                    "fallthrough"
+                } else {
+                    "branch"
+                }
+            }
             Some(FlowKind::Return | FlowKind::Trap | FlowKind::Invalid) | None => "unknown",
         }
     }

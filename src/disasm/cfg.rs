@@ -170,7 +170,7 @@ pub fn analyze_image_ref(
             }
         }
 
-        let mut blocks = form_basic_blocks(&build.instructions);
+        let mut blocks = form_basic_blocks(&build.instructions, function_architecture);
         if block_total.saturating_add(blocks.len()) > limits.max_blocks {
             let remaining = limits.max_blocks.saturating_sub(block_total);
             blocks.truncate(remaining);
@@ -419,6 +419,53 @@ fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
     })
 }
 
+fn mips_delay_slot_successors(
+    instructions: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> HashMap<u64, Vec<u64>> {
+    let mut successors_by_slot = HashMap::<u64, Vec<u64>>::new();
+    if !matches!(
+        architecture,
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
+    ) {
+        return successors_by_slot;
+    }
+
+    for instruction in instructions.values() {
+        if !has_mips_delayed_branch(architecture, instruction.flow) {
+            continue;
+        }
+        let Some(slot_address) = instruction.next_address() else {
+            continue;
+        };
+        let Some(slot) = instructions.get(&slot_address) else {
+            continue;
+        };
+        if slot.flow != FlowKind::Normal {
+            continue;
+        }
+
+        let mut successors = Vec::with_capacity(2);
+        match instruction.flow {
+            FlowKind::ConditionalJump => {
+                successors.extend(instruction.target);
+                successors.extend(slot.next_address());
+            }
+            FlowKind::Jump => successors.extend(instruction.target),
+            FlowKind::Return => {}
+            _ => continue,
+        }
+        successors.sort_unstable();
+        successors.dedup();
+        let existing = successors_by_slot.entry(slot_address).or_default();
+        existing.extend(successors);
+        existing.sort_unstable();
+        existing.dedup();
+    }
+
+    successors_by_slot
+}
+
 fn propagate_register_constants(
     instructions: &BTreeMap<u64, super::model::Instruction>,
     entry: u64,
@@ -429,6 +476,7 @@ fn propagate_register_constants(
         return (incoming, false);
     }
 
+    let delay_slot_successors = mips_delay_slot_successors(instructions, architecture);
     let mut worklist = VecDeque::from([entry]);
     let mut queued = HashSet::from([entry]);
     incoming.insert(entry, HashMap::new());
@@ -457,14 +505,25 @@ fn propagate_register_constants(
 
         let next = instruction.next_address();
         let mut successors = Vec::with_capacity(2);
-        match instruction.flow {
-            FlowKind::Normal | FlowKind::Call => successors.extend(next),
-            FlowKind::ConditionalJump => {
-                successors.extend(instruction.target);
+        if has_mips_delayed_branch(architecture, instruction.flow) {
+            successors.extend(next);
+        } else if instruction.flow == FlowKind::Normal {
+            if let Some(delayed) = delay_slot_successors.get(&address) {
+                successors.extend(delayed.iter().copied());
+            } else {
                 successors.extend(next);
             }
-            FlowKind::Jump => successors.extend(instruction.target),
-            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+        } else {
+            match instruction.flow {
+                FlowKind::Call => successors.extend(next),
+                FlowKind::ConditionalJump => {
+                    successors.extend(instruction.target);
+                    successors.extend(next);
+                }
+                FlowKind::Jump => successors.extend(instruction.target),
+                FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+                FlowKind::Normal => unreachable!("normal instructions handled above"),
+            }
         }
 
         for successor in successors {
@@ -938,6 +997,62 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
     regions.iter().find(|region| region.contains(address))
 }
 
+fn has_mips_delay_slot(architecture: DisasmArchitecture, flow: FlowKind) -> bool {
+    matches!(
+        architecture,
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
+    ) && matches!(
+        flow,
+        FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+    )
+}
+
+fn has_mips_delayed_branch(architecture: DisasmArchitecture, flow: FlowKind) -> bool {
+    matches!(
+        architecture,
+        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
+    ) && matches!(
+        flow,
+        FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+    )
+}
+
+fn schedule_mips_delay_slot(
+    architecture: DisasmArchitecture,
+    flow: FlowKind,
+    next: Option<u64>,
+    regions: &[CodeRegion],
+    declared_end: Option<u64>,
+    known_function_starts: &HashSet<u64>,
+    current_function: u64,
+    worklist: &mut VecDeque<u64>,
+    scheduled: &mut HashSet<u64>,
+    delay_slot_fallthrough: &mut HashMap<u64, bool>,
+) -> bool {
+    if !has_mips_delay_slot(architecture, flow) {
+        return false;
+    }
+    let Some(slot) = next else {
+        return true;
+    };
+    let allows_fallthrough =
+        matches!(flow, FlowKind::Call | FlowKind::ConditionalJump) || scheduled.contains(&slot);
+    delay_slot_fallthrough
+        .entry(slot)
+        .and_modify(|existing| *existing |= allows_fallthrough)
+        .or_insert(allows_fallthrough);
+    schedule(
+        Some(slot),
+        regions,
+        declared_end,
+        known_function_starts,
+        current_function,
+        worklist,
+        scheduled,
+    );
+    true
+}
+
 struct FunctionBuildContext<'a> {
     decoder: &'a dyn DisassemblyBackend,
     regions: &'a [CodeRegion],
@@ -969,6 +1084,7 @@ fn build_function(
     let mut scheduled = HashSet::from([seed.address]);
     let mut decoded_count = 0_usize;
     let mut call_targets = HashSet::new();
+    let mut mips_delay_slot_fallthrough = HashMap::<u64, bool>::new();
 
     while let Some(address) = worklist.pop_front() {
         if decoded_count >= instruction_budget {
@@ -1026,6 +1142,19 @@ fn build_function(
             continue;
         };
         let mut instruction = decoded.instruction;
+        let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
+        if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
+            result.diagnostics.push(format!(
+                "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
+                instruction.mnemonic
+            ));
+            instruction.annotations.push(
+                "instruction appears in a MIPS delay slot; control-transfer semantics are unpredictable"
+                    .to_string(),
+            );
+            instruction.flow = FlowKind::Invalid;
+            instruction.target = None;
+        }
         let mut data_references = decoded.data_references.clone();
         if let Some(target) = resolve_indirect_memory_data_reference(
             &instruction,
@@ -1163,7 +1292,9 @@ fn build_function(
                         .annotations
                         .push("indirect call target pending CFG constant propagation".to_string());
                 }
-                schedule(
+                if !schedule_mips_delay_slot(
+                    current_architecture,
+                    FlowKind::Call,
                     next,
                     regions,
                     declared_end,
@@ -1171,7 +1302,18 @@ fn build_function(
                     seed.address,
                     &mut worklist,
                     &mut scheduled,
-                );
+                    &mut mips_delay_slot_fallthrough,
+                ) {
+                    schedule(
+                        next,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        seed.address,
+                        &mut worklist,
+                        &mut scheduled,
+                    );
+                }
             }
             FlowKind::ConditionalJump => {
                 if let Some(raw_target) = instruction.target {
@@ -1202,7 +1344,9 @@ fn build_function(
                         "conditional branch target pending CFG constant propagation".to_string(),
                     );
                 }
-                schedule(
+                if !schedule_mips_delay_slot(
+                    current_architecture,
+                    FlowKind::ConditionalJump,
                     next,
                     regions,
                     declared_end,
@@ -1210,7 +1354,18 @@ fn build_function(
                     seed.address,
                     &mut worklist,
                     &mut scheduled,
-                );
+                    &mut mips_delay_slot_fallthrough,
+                ) {
+                    schedule(
+                        next,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        seed.address,
+                        &mut worklist,
+                        &mut scheduled,
+                    );
+                }
             }
             FlowKind::Jump => {
                 if let Some(raw_target) = instruction.target {
@@ -1276,9 +1431,9 @@ fn build_function(
                         .annotations
                         .push("indirect jump target pending CFG constant propagation".to_string());
                 }
-            }
-            FlowKind::Normal => {
-                schedule(
+                schedule_mips_delay_slot(
+                    current_architecture,
+                    FlowKind::Jump,
                     next,
                     regions,
                     declared_end,
@@ -1286,9 +1441,37 @@ fn build_function(
                     seed.address,
                     &mut worklist,
                     &mut scheduled,
+                    &mut mips_delay_slot_fallthrough,
                 );
             }
-            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+            FlowKind::Normal => {
+                if delay_slot_fallthrough != Some(false) {
+                    schedule(
+                        next,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        seed.address,
+                        &mut worklist,
+                        &mut scheduled,
+                    );
+                }
+            }
+            FlowKind::Return => {
+                schedule_mips_delay_slot(
+                    current_architecture,
+                    FlowKind::Return,
+                    next,
+                    regions,
+                    declared_end,
+                    known_function_starts,
+                    seed.address,
+                    &mut worklist,
+                    &mut scheduled,
+                    &mut mips_delay_slot_fallthrough,
+                );
+            }
+            FlowKind::Trap | FlowKind::Invalid => {}
         }
         result.instructions.insert(address, instruction);
         if scheduled.len() > instruction_budget.saturating_mul(2).max(64) {
@@ -1518,10 +1701,14 @@ fn schedule(
     }
 }
 
-fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) -> Vec<BasicBlock> {
+fn form_basic_blocks(
+    instructions: &BTreeMap<u64, super::model::Instruction>,
+    architecture: DisasmArchitecture,
+) -> Vec<BasicBlock> {
     if instructions.is_empty() {
         return Vec::new();
     }
+
     let mut leaders = BTreeSet::new();
     if let Some(first) = instructions.keys().next() {
         leaders.insert(*first);
@@ -1529,19 +1716,45 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
     for instruction in instructions.values() {
         match instruction.flow {
             FlowKind::ConditionalJump | FlowKind::Jump => {
-                if instruction
+                if let Some(target) = instruction
                     .target
-                    .is_some_and(|target| instructions.contains_key(&target))
+                    .filter(|target| instructions.contains_key(target))
                 {
-                    leaders.insert(instruction.target.unwrap_or_default());
+                    leaders.insert(target);
                 }
                 if let Some(next) = instruction.next_address() {
+                    if has_mips_delayed_branch(architecture, instruction.flow) {
+                        if let Some(after_slot) = instructions
+                            .get(&next)
+                            .and_then(super::model::Instruction::next_address)
+                        {
+                            if instructions.contains_key(&after_slot) {
+                                leaders.insert(after_slot);
+                            }
+                        }
+                    } else if instructions.contains_key(&next) {
+                        leaders.insert(next);
+                    }
+                }
+            }
+            FlowKind::Return => {
+                if has_mips_delayed_branch(architecture, instruction.flow) {
+                    if let Some(after_slot) = instruction
+                        .next_address()
+                        .and_then(|slot| instructions.get(&slot))
+                        .and_then(super::model::Instruction::next_address)
+                    {
+                        if instructions.contains_key(&after_slot) {
+                            leaders.insert(after_slot);
+                        }
+                    }
+                } else if let Some(next) = instruction.next_address() {
                     if instructions.contains_key(&next) {
                         leaders.insert(next);
                     }
                 }
             }
-            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {
+            FlowKind::Trap | FlowKind::Invalid => {
                 if let Some(next) = instruction.next_address() {
                     if instructions.contains_key(&next) {
                         leaders.insert(next);
@@ -1567,6 +1780,7 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
             }
             assigned.insert(current);
             block_instructions.push(instruction.clone());
+
             let terminal = matches!(
                 instruction.flow,
                 FlowKind::ConditionalJump
@@ -1576,8 +1790,19 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
                     | FlowKind::Invalid
             );
             if terminal {
+                if has_mips_delayed_branch(architecture, instruction.flow) {
+                    if let Some(slot_address) = instruction.next_address() {
+                        if let Some(slot) = instructions.get(&slot_address) {
+                            if !assigned.contains(&slot_address) {
+                                assigned.insert(slot_address);
+                                block_instructions.push(slot.clone());
+                            }
+                        }
+                    }
+                }
                 break;
             }
+
             let Some(next) = instruction.next_address() else {
                 break;
             };
@@ -1589,37 +1814,78 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
         if block_instructions.is_empty() {
             continue;
         }
+
         let last = block_instructions.last().expect("non-empty basic block");
+        let delayed_terminator = block_instructions
+            .iter()
+            .rev()
+            .nth(1)
+            .filter(|branch| {
+                has_mips_delayed_branch(architecture, branch.flow)
+                    && branch.next_address() == Some(last.address)
+            });
         let mut successors = Vec::new();
-        match last.flow {
-            FlowKind::ConditionalJump => {
-                if let Some(target) = last.target {
-                    if instructions.contains_key(&target) {
-                        successors.push(target);
+
+        if let Some(terminator) = delayed_terminator {
+            if last.flow == FlowKind::Normal {
+                match terminator.flow {
+                    FlowKind::ConditionalJump => {
+                        if let Some(target) = terminator.target {
+                            if instructions.contains_key(&target) {
+                                successors.push(target);
+                            }
+                        }
+                        if let Some(fallthrough) = last.next_address() {
+                            if instructions.contains_key(&fallthrough) {
+                                successors.push(fallthrough);
+                            }
+                        }
                     }
-                }
-                if let Some(next) = last.next_address() {
-                    if instructions.contains_key(&next) {
-                        successors.push(next);
+                    FlowKind::Jump => {
+                        if let Some(target) = terminator.target {
+                            if instructions.contains_key(&target) {
+                                successors.push(target);
+                            }
+                        }
                     }
+                    FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
+                    FlowKind::Normal | FlowKind::Call => {}
                 }
             }
-            FlowKind::Jump => {
-                if let Some(target) = last.target {
-                    if instructions.contains_key(&target) {
-                        successors.push(target);
+        } else if has_mips_delayed_branch(architecture, last.flow) {
+            // Without a decoded delay slot, the post-transfer edge is unknown.
+        } else {
+            match last.flow {
+                FlowKind::ConditionalJump => {
+                    if let Some(target) = last.target {
+                        if instructions.contains_key(&target) {
+                            successors.push(target);
+                        }
+                    }
+                    if let Some(next) = last.next_address() {
+                        if instructions.contains_key(&next) {
+                            successors.push(next);
+                        }
                     }
                 }
-            }
-            FlowKind::Normal | FlowKind::Call => {
-                if let Some(next) = last.next_address() {
-                    if instructions.contains_key(&next) {
-                        successors.push(next);
+                FlowKind::Jump => {
+                    if let Some(target) = last.target {
+                        if instructions.contains_key(&target) {
+                            successors.push(target);
+                        }
                     }
                 }
+                FlowKind::Normal | FlowKind::Call => {
+                    if let Some(next) = last.next_address() {
+                        if instructions.contains_key(&next) {
+                            successors.push(next);
+                        }
+                    }
+                }
+                FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
             }
-            FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {}
         }
+
         successors.sort_unstable();
         successors.dedup();
         let end = last.next_address().unwrap_or(last.address);
@@ -1630,6 +1896,7 @@ fn form_basic_blocks(instructions: &BTreeMap<u64, super::model::Instruction>) ->
             successors,
         });
     }
+
     for (address, instruction) in instructions {
         if assigned.contains(address) {
             continue;
@@ -1675,48 +1942,51 @@ mod tests {
     }
 
     fn mips_diamond_instructions(right_high: u64) -> BTreeMap<u64, Instruction> {
-        let mut branch = instruction(0x1000, FlowKind::ConditionalJump, Some(0x1010));
+        let mut branch = instruction(0x1000, FlowKind::ConditionalJump, Some(0x1018));
         branch.size = 4;
-        let mut left_lui = instruction(0x1004, FlowKind::Normal, None);
+        let mut branch_slot = instruction(0x1004, FlowKind::Normal, None);
+        branch_slot.size = 4;
+        branch_slot.mnemonic = "nop".to_string();
+        let mut left_lui = instruction(0x1008, FlowKind::Normal, None);
         left_lui.size = 4;
         left_lui.mnemonic = "lui".to_string();
         left_lui.operands = "$t9, 0x40".to_string();
         left_lui.registers_written = vec!["t9".to_string()];
-        let mut left_ori = instruction(0x1008, FlowKind::Normal, None);
+        let mut left_ori = instruction(0x100C, FlowKind::Normal, None);
         left_ori.size = 4;
         left_ori.mnemonic = "ori".to_string();
         left_ori.operands = "$t9, $t9, 0x1234".to_string();
         left_ori.registers_written = vec!["t9".to_string()];
-        let mut left_jump = instruction(0x100C, FlowKind::Jump, Some(0x1020));
+        let mut left_jump = instruction(0x1010, FlowKind::Jump, Some(0x1028));
         left_jump.size = 4;
-
-        let mut right_lui = instruction(0x1010, FlowKind::Normal, None);
+        let mut left_jump_slot = instruction(0x1014, FlowKind::Normal, None);
+        left_jump_slot.size = 4;
+        left_jump_slot.mnemonic = "nop".to_string();
+        let mut right_lui = instruction(0x1018, FlowKind::Normal, None);
         right_lui.size = 4;
         right_lui.mnemonic = "lui".to_string();
         right_lui.operands = format!("$t9, 0x{right_high:X}");
         right_lui.registers_written = vec!["t9".to_string()];
-        let mut right_ori = instruction(0x1014, FlowKind::Normal, None);
+        let mut right_ori = instruction(0x101C, FlowKind::Normal, None);
         right_ori.size = 4;
         right_ori.mnemonic = "ori".to_string();
         right_ori.operands = "$t9, $t9, 0x1234".to_string();
         right_ori.registers_written = vec!["t9".to_string()];
-        let mut right_jump = instruction(0x1018, FlowKind::Jump, Some(0x1020));
+        let mut right_jump = instruction(0x1020, FlowKind::Jump, Some(0x1028));
         right_jump.size = 4;
-
-        let mut indirect = instruction(0x1020, FlowKind::Jump, None);
+        let mut right_jump_slot = instruction(0x1024, FlowKind::Normal, None);
+        right_jump_slot.size = 4;
+        right_jump_slot.mnemonic = "nop".to_string();
+        let mut indirect = instruction(0x1028, FlowKind::Jump, None);
         indirect.size = 4;
         indirect.mnemonic = "jr".to_string();
         indirect.operands = "$t9".to_string();
 
         BTreeMap::from([
-            (0x1000, branch),
-            (0x1004, left_lui),
-            (0x1008, left_ori),
-            (0x100C, left_jump),
-            (0x1010, right_lui),
-            (0x1014, right_ori),
-            (0x1018, right_jump),
-            (0x1020, indirect),
+            (0x1000, branch), (0x1004, branch_slot), (0x1008, left_lui),
+            (0x100C, left_ori), (0x1010, left_jump), (0x1014, left_jump_slot),
+            (0x1018, right_lui), (0x101C, right_ori), (0x1020, right_jump),
+            (0x1024, right_jump_slot), (0x1028, indirect),
         ])
     }
 
@@ -1926,11 +2196,11 @@ mod tests {
         let (incoming, limited) =
             propagate_register_constants(&instructions, 0x1000, DisasmArchitecture::Mips32);
         assert!(!limited);
-        let join_constants = incoming.get(&0x1020).unwrap();
+        let join_constants = incoming.get(&0x1028).unwrap();
         assert_eq!(join_constants.get("t9"), Some(&0x0040_1234));
         assert_eq!(
             resolve_indirect_register_target_from_constants(
-                instructions.get(&0x1020).unwrap(),
+                instructions.get(&0x1028).unwrap(),
                 join_constants,
                 DisasmArchitecture::Mips32,
             ),
@@ -1948,11 +2218,11 @@ mod tests {
         let (incoming, limited) =
             propagate_register_constants(&instructions, 0x1000, DisasmArchitecture::Mips32);
         assert!(!limited);
-        let join_constants = incoming.get(&0x1020).unwrap();
+        let join_constants = incoming.get(&0x1028).unwrap();
         assert!(!join_constants.contains_key("t9"));
         assert_eq!(
             resolve_indirect_register_target_from_constants(
-                instructions.get(&0x1020).unwrap(),
+                instructions.get(&0x1028).unwrap(),
                 join_constants,
                 DisasmArchitecture::Mips32,
             ),
@@ -1973,19 +2243,24 @@ mod tests {
         load.registers_written = vec!["t9".to_string()];
         let mut call = instruction(0x1804, FlowKind::Call, Some(0x3000));
         call.size = 4;
-        let mut branch = instruction(0x1808, FlowKind::Jump, None);
+        let mut delay_slot = instruction(0x1808, FlowKind::Normal, None);
+        delay_slot.size = 4;
+        delay_slot.mnemonic = "nop".to_string();
+        let mut branch = instruction(0x180C, FlowKind::Jump, None);
         branch.size = 4;
         branch.mnemonic = "jr".to_string();
         branch.operands = "$t9".to_string();
-        let instructions = BTreeMap::from([(0x1800, load), (0x1804, call), (0x1808, branch)]);
+        let instructions = BTreeMap::from([
+            (0x1800, load), (0x1804, call), (0x1808, delay_slot), (0x180C, branch),
+        ]);
         let (incoming, limited) =
             propagate_register_constants(&instructions, 0x1800, DisasmArchitecture::Mips32);
         assert!(!limited);
-        let constants = incoming.get(&0x1808).unwrap();
+        let constants = incoming.get(&0x180C).unwrap();
         assert!(!constants.contains_key("t9"));
         assert_eq!(
             resolve_indirect_register_target_from_constants(
-                instructions.get(&0x1808).unwrap(),
+                instructions.get(&0x180C).unwrap(),
                 constants,
                 DisasmArchitecture::Mips32
             ),
@@ -2329,10 +2604,92 @@ mod tests {
             (0x1001, instruction(0x1001, FlowKind::Return, None)),
             (0x1003, instruction(0x1003, FlowKind::Return, None)),
         ]);
-        let blocks = form_basic_blocks(&instructions);
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::X86_64);
         let entry = blocks.iter().find(|block| block.start == 0x1000).unwrap();
         assert_eq!(entry.successors, vec![0x1001, 0x1003]);
         assert_eq!(blocks.len(), 3);
+    }
+
+    #[test]
+    fn mips_conditional_branch_executes_delay_slot_before_taken_and_fallthrough_edges() {
+        use super::propagate_register_constants;
+        let mut branch = instruction(0x2000, FlowKind::ConditionalJump, Some(0x2010));
+        branch.size = 4;
+        branch.mnemonic = "beq".to_string();
+        let mut delay_slot = instruction(0x2004, FlowKind::Normal, None);
+        delay_slot.size = 4;
+        delay_slot.mnemonic = "lui".to_string();
+        delay_slot.operands = "$t0, 0x12".to_string();
+        delay_slot.registers_written = vec!["t0".to_string()];
+        let mut fallthrough = instruction(0x2008, FlowKind::Return, None);
+        fallthrough.size = 4;
+        let mut target = instruction(0x2010, FlowKind::Return, None);
+        target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x2000, branch), (0x2004, delay_slot), (0x2008, fallthrough), (0x2010, target),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
+        let entry = blocks.iter().find(|block| block.start == 0x2000).unwrap();
+        assert_eq!(
+            entry.instructions.iter().map(|item| item.address).collect::<Vec<_>>(),
+            vec![0x2000, 0x2004]
+        );
+        assert_eq!(entry.end, 0x2008);
+        assert_eq!(entry.successors, vec![0x2008, 0x2010]);
+        assert_eq!(entry.edge_kind(0x2010), "conditional_taken");
+        assert_eq!(entry.edge_kind(0x2008), "conditional_fallthrough");
+
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x2000, DisasmArchitecture::Mips32);
+        assert!(!limited);
+        assert_eq!(incoming[&0x2008].get("t0"), Some(&0x0012_0000));
+        assert_eq!(incoming[&0x2010].get("t0"), Some(&0x0012_0000));
+    }
+
+    #[test]
+    fn mips_unconditional_jump_executes_slot_without_creating_fallthrough_edge() {
+        let mut branch = instruction(0x3000, FlowKind::Jump, Some(0x3010));
+        branch.size = 4;
+        branch.mnemonic = "j".to_string();
+        let mut delay_slot = instruction(0x3004, FlowKind::Normal, None);
+        delay_slot.size = 4;
+        delay_slot.mnemonic = "nop".to_string();
+        let mut skipped = instruction(0x3008, FlowKind::Return, None);
+        skipped.size = 4;
+        let mut target = instruction(0x3010, FlowKind::Return, None);
+        target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x3000, branch), (0x3004, delay_slot), (0x3008, skipped), (0x3010, target),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips64);
+        let entry = blocks.iter().find(|block| block.start == 0x3000).unwrap();
+        assert_eq!(entry.instructions.len(), 2);
+        assert_eq!(entry.successors, vec![0x3010]);
+        assert_eq!(entry.edge_kind(0x3010), "branch");
+        assert!(!entry.successors.contains(&0x3008));
+    }
+
+    #[test]
+    fn mips_return_executes_its_delay_slot_and_stops_control_flow() {
+        let mut ret = instruction(0x4000, FlowKind::Return, None);
+        ret.size = 4;
+        ret.mnemonic = "jr".to_string();
+        ret.operands = "$ra".to_string();
+        let mut delay_slot = instruction(0x4004, FlowKind::Normal, None);
+        delay_slot.size = 4;
+        delay_slot.mnemonic = "addiu".to_string();
+        let mut after_return = instruction(0x4008, FlowKind::Return, None);
+        after_return.size = 4;
+        let instructions = BTreeMap::from([
+            (0x4000, ret), (0x4004, delay_slot), (0x4008, after_return),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
+        let block = blocks.iter().find(|block| block.start == 0x4000).unwrap();
+        assert_eq!(block.instructions.len(), 2);
+        assert!(block.successors.is_empty());
     }
 
     #[test]
@@ -2342,7 +2699,7 @@ mod tests {
             (0x1001, instruction(0x1001, FlowKind::Normal, None)),
             (0x1002, instruction(0x1002, FlowKind::Return, None)),
         ]);
-        let blocks = form_basic_blocks(&instructions);
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::X86_64);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].instructions.len(), 3);
         assert!(blocks[0].successors.is_empty());
