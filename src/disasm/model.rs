@@ -699,12 +699,23 @@ impl AnalysisReport {
         output.push_str(&data_flow.text_summary());
         for function in &self.functions {
             output.push_str(&format!(
-                "\nFunction {} (0x{:X}) [{} | {} confidence]\n",
+                "\nFunction {} (0x{:X}) [{} | {} confidence, {}/100]\n",
                 function.name,
                 function.address,
                 function.source,
-                function.discovery_confidence()
+                function.discovery_confidence(),
+                function.discovery_confidence_score()
             ));
+            if let Some(end) = function.decoded_end_address() {
+                output.push_str(&format!(
+                    "  Observed decoded extent: 0x{:X} ({} bytes from entry; not a declared function size)\n",
+                    end,
+                    function.recovered_size().unwrap_or_default()
+                ));
+            }
+            for evidence in function.discovery_evidence() {
+                output.push_str(&format!("  Boundary evidence: {}\n", evidence));
+            }
             for block in &function.blocks {
                 output.push_str(&format!(
                     "  Block 0x{:X} -> [{}]\n",
