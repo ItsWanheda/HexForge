@@ -610,6 +610,27 @@ fn score_function(
         ),
     }
 
+    let is_call_derived_seed = matches!(
+        function.source.as_str(),
+        "direct-call"
+            | "mips-r6-conditional-compact-call"
+            | "indirect-register-call"
+            | "cfg-constant-indirect-call"
+            | "symbol-call"
+            | "symbol-indirect-call"
+    );
+    if is_call_derived_seed && corroborating_call_sites.is_empty() {
+        score.add(
+            "call_seed_without_independent_site",
+            "call_corroboration",
+            EvidencePolarity::Limiting,
+            -4,
+            18,
+            observed_call_sites.len(),
+            "the function was seeded from a call, but no incoming site has an independently anchored caller and consistent decoded call instruction",
+        );
+    }
+
     if !decoded_call_sites.is_empty() || !propagated_call_sites.is_empty() {
         let direct_points = if decoded_call_sites.is_empty() {
             0
@@ -1804,6 +1825,35 @@ mod tests {
         assert_eq!(call_site_points, 14);
         assert_eq!(seed_points, 4);
         assert_eq!(call_site_points + seed_points, 18);
+    }
+
+    #[test]
+    fn call_derived_function_without_independent_call_site_is_limited() {
+        let caller = function(
+            0x1000,
+            "prologue-heuristic",
+            vec![instruction(0x1000, FlowKind::Call, Some(0x2000))],
+        );
+        let callee = function(
+            0x2000,
+            "direct-call",
+            vec![instruction(0x2000, FlowKind::Return, None)],
+        );
+        let references = vec![super::super::model::CrossReference {
+            from: 0x1000,
+            to: 0x2000,
+            kind: XrefKind::Call,
+            target_name: None,
+        }];
+        let output = confidence(&report(vec![caller, callee], references));
+        let finding = output.function(0x2000).unwrap();
+
+        assert_eq!(finding.incoming_call_site_count, 1);
+        assert_eq!(finding.corroborating_call_site_count, 0);
+        assert!(finding.evidence.iter().any(|evidence| {
+            evidence.code == "call_seed_without_independent_site"
+                && evidence.polarity == EvidencePolarity::Limiting
+        }));
     }
 
     #[test]
