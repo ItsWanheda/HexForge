@@ -360,8 +360,24 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         if (type(function.get("instruction_count")) is not int
                 or function["instruction_count"] != instruction_count):
             issue(function_index, name, "function instruction_count mismatch")
-        if type(entry) is not int or entry not in starts:
-            issue(function_index, name, "function entry has no matching basic block")
+        entry_block_start = None
+        if type(entry) is int:
+            for candidate_start, candidate_block in (
+                (block.get("start"), block) for block in blocks if isinstance(block, dict)
+            ):
+                candidate_instructions = candidate_block.get("instructions", [])
+                if (
+                    type(candidate_start) is int
+                    and isinstance(candidate_instructions, list)
+                    and any(
+                        isinstance(instruction, dict) and instruction.get("address") == entry
+                        for instruction in candidate_instructions
+                    )
+                ):
+                    entry_block_start = candidate_start
+                    break
+        if entry_block_start is None:
+            issue(function_index, name, "function entry has no matching decoded instruction")
 
         for source, targets in adjacency.items():
             for target in targets:
@@ -369,8 +385,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
                     dangling_examples.append({"from": source, "to": target})
 
         reachable: set[int] = set()
-        if type(entry) is int and entry in starts:
-            pending = [entry]
+        if entry_block_start is not None:
+            pending = [entry_block_start]
             while pending:
                 current = pending.pop()
                 if current in reachable:
