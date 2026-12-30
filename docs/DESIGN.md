@@ -6,7 +6,7 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 
 - src/main.rs: application entry point, process exit-code mapping, and top-level error handling.
 - src/lib.rs: crate entry point shared by the CLI, library consumers, and fuzz targets.
-- src/api/: public workbench contracts for loaders, architecture providers, disassemblers, analysis pipelines, reports, and copy-only patching.
+- src/api/: public workbench contracts for loaders, architecture providers, disassemblers, staged decompilation IL, the optional Ghidra headless adapter, reports, persistent projects, and copy-only patching.
 - src/io_utils.rs: read-only file opening, interrupted-read retry, and short-read filling.
 - src/cli.rs: Clap command definitions, enums, and numeric argument parsing.
 - src/binary.rs: reusable pattern parsing and bounded-memory byte search.
@@ -19,7 +19,13 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 
 The `hexforge::api` module is the supported high-level library entry point. Its loader and architecture-provider traits feed an ordered analysis pipeline; the built-in Capstone pass uses the same CFG/function/xref analyser as the CLI. Shared executable, instruction, function, block, and cross-reference models are re-exported through `api::model`. Reports expose versioned JSON and text serialization.
 
-The patch API accepts bounded same-length replacements, checks optional expected bytes, writes only to a new path, and verifies the resulting copy with SHA-256. It never writes to the source artifact. See [API.md](API.md) for usage and the E1 completion boundary.
+The patch API accepts bounded same-length replacements, checks optional expected bytes, writes only to a new path, and verifies the resulting copy with SHA-256. It never writes to the source artifact.
+
+## Decompilation
+
+The decompiler consumes the existing Capstone-backed AnalysisReport; it does not duplicate image loading, function discovery, or CFG construction. The native path lifts x86 instructions into LLIL, lowers to MLIL and HLIL, and keeps blocks and successor edges visible. Register and frame-slot naming plus ABI argument inference are heuristic. Unrecognized instructions remain opaque. Other architectures currently retain control-flow but do not receive native semantic lifting.
+
+An optional Ghidra headless adapter provides broader native decompilation when the operator installs Ghidra. It runs only analysis/decompilation in a temporary project, is time-bounded, caps output, and never executes the imported artifact. The native API and CLI remain usable without Ghidra. See [API.md](API.md) for usage and the E1 completion boundary.
 
 ## Persistent project model
 

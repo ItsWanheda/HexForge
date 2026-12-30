@@ -347,6 +347,58 @@ def validate_compiler_architecture_disassembly(
     )
 
 
+def validate_native_decompilation(hexforge: Path, fixture: Path) -> None:
+    report = run_json(
+        hexforge,
+        ["decompile", str(fixture), "--engine", "native"],
+        f"native decompilation {fixture.name}",
+    )
+    if report.get("command") != "decompile" or report.get("engine") != "native":
+        raise RuntimeError(f"{fixture.name}: unexpected native decompilation report metadata")
+    if report.get("complete") is not False:
+        raise RuntimeError(f"{fixture.name}: decompiler must not claim complete source recovery")
+    functions = report.get("functions", [])
+    target = next(
+        (function for function in functions
+         if function.get("name", "").lstrip("_").split("@", 1)[0] == "hexforge_fixture_transform"),
+        None,
+    )
+    if target is None:
+        target = next(
+            (function for function in functions
+             if any(
+                 instruction.get("operation") in ("assign", "binary", "compare", "call")
+                 for block in function.get("llil", {}).get("blocks", [])
+                 for instruction in block.get("instructions", [])
+             )),
+            None,
+        )
+    if target is None:
+        raise RuntimeError(
+            f"{fixture.name}: no compiler-generated function produced lifted native operations; "
+            f"available names={[item.get('name') for item in functions]!r}"
+        )
+    for stage in ("llil", "mlil", "hlil"):
+        if not isinstance(target.get(stage), dict):
+            raise RuntimeError(f"{fixture.name}: decompilation omitted {stage.upper()}")
+        if not target[stage].get("blocks"):
+            raise RuntimeError(f"{fixture.name}: {stage.upper()} contains no blocks")
+    pseudocode = target.get("pseudocode", "")
+    if not pseudocode.strip() or target.get("name", "") not in pseudocode:
+        raise RuntimeError(f"{fixture.name}: pseudocode omitted the selected compiler function")
+    operations = [
+        instruction.get("operation")
+        for block in target["llil"]["blocks"]
+        for instruction in block.get("instructions", [])
+    ]
+    if not any(operation in ("assign", "binary", "compare", "call") for operation in operations):
+        raise RuntimeError(f"{fixture.name}: no native semantic operations were lifted")
+    print(
+        f"Validated native decompilation: {fixture.name} | "
+        f"{len(functions)} functions | {len(operations)} LLIL instructions"
+    )
+
+
 def validate_surface(hexforge: Path, fixture: Path, expected_format: str) -> None:
     report = run_json(hexforge, ["surface", str(fixture)], f"surface {fixture.name}")
     formats = report.get("recognized_formats", [])
@@ -425,6 +477,7 @@ def main() -> int:
         else:
             validate_elf_content(hexforge, executable, is_library=False)
         validate_disassembly(hexforge, executable, expected_format)
+        validate_native_decompilation(hexforge, executable)
         validate_self_comparison(hexforge, executable)
         validate_surface(hexforge, executable, expected_format)
 
@@ -451,6 +504,7 @@ def main() -> int:
                     f"{pe32.name}: expected x86-32 disassembly, "
                     f"received {pe32_analysis.get('architecture')!r}"
                 )
+            validate_native_decompilation(hexforge, pe32)
 
         if sys.platform == "linux":
             pe_architecture_fixtures = (

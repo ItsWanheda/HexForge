@@ -376,6 +376,8 @@ fn emit_project(project: &Project, path: &Path, json_output: bool, action: &str)
                 },
                 "artifact_revisions": project.artifact_history().len(),
                 "analysis_snapshot_current": project.analysis_is_current(),
+                "decompilation_snapshot_current": project.decompilation_is_current(),
+                "decompilation_snapshot": project.decompilation_snapshot(),
                 "annotations": project.annotations(),
                 "artifact_history": project.artifact_history(),
                 "analysis_snapshot": project.analysis_snapshot()
@@ -401,6 +403,10 @@ fn emit_project(project: &Project, path: &Path, json_output: bool, action: &str)
         println!(
             "Current analysis snapshot: {}",
             project.analysis_is_current()
+        );
+        println!(
+            "Current decompilation snapshot: {}",
+            project.decompilation_is_current()
         );
     }
 }

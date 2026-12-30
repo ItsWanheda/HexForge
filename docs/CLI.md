@@ -288,6 +288,42 @@ hexforge debug <EXECUTABLE> --core <CORE_FILE> [--engine gdb|lldb] [--engine-pat
 
 Runs an optional GDB or LLDB installation in batch mode against an existing core file, using the supplied executable for symbols and address mapping. It requests thread lists, backtraces, and register state. The adapter passes an argument array (never a shell command), caps runtime at 60 seconds and stdout/stderr at 2 MiB each, and reports the external debugger's exit status and diagnostics. The target is not launched and no live PID is attached. GDB/LLDB support for core formats varies by platform and debugger build.
 
+## decompile
+
+~~~text
+hexforge decompile <FILE> [--arch <ARCH>] [--base-address <ADDRESS>] [--address <FUNCTION_ADDRESS>]
+    [--engine auto|native|ghidra] [--ghidra-headless <PATH>] [--timeout-seconds <SECONDS>]
+    [--output c|llil|mlil|hlil]
+hexforge decompile --project <PROJECT.hfp> [--engine <ENGINE>] [--output <STAGE>]
+~~~
+
+Decompiles discovered functions into C-like pseudocode. The analysis stage reuses the normal PE/ELF/Mach-O loader and CFG/function discovery engine. Raw code must specify --arch and --base-address; supply --address to seed a raw function that has no executable entry point. The command accepts the usual disassembly range, slice, and resource-limit options.
+
+Backend selection:
+- --engine auto (default) tries the installed Ghidra headless backend and falls back to native IL with an explicit diagnostic if Ghidra is unavailable or fails.
+- --engine native uses the built-in x86-16/32/64 lifter. It renders LLIL, MLIL, HLIL, and C-like pseudocode without external dependencies.
+- --engine ghidra requires Ghidra. Set HEXFORGE_GHIDRA_HEADLESS or pass --ghidra-headless as the launcher path or installation root. The adapter runs headless static analysis in a temporary project with bounded runtime and output; it never launches the sample.
+
+~~~bash
+# Built-in native x86-64 decompilation
+hexforge decompile sample.elf --address 0x401000 --engine native --json
+
+# Print just the high-level IL
+hexforge decompile raw.bin --arch x86-64 --base-address 0x401000 --address 0x401000 --engine native --output hlil
+
+# Use a saved project: target fingerprint is verified; project labels and prototypes are used
+hexforge decompile --project firmware.hfp --engine auto
+
+# Explicit Ghidra installation
+hexforge decompile firmware.exe --engine ghidra --ghidra-headless /opt/ghidra/support/analyzeHeadless
+~~~
+
+--output c prints pseudocode; llil, mlil, and hlil print the corresponding native IL stage as JSON. --json always emits the complete versioned DecompilationReport. IL-stage output uses the native backend; selecting --engine ghidra with an IL-only output is rejected.
+
+Native semantic lifting is currently x86-only. Unsupported opcodes remain opaque, and non-x86 instructions preserve decoded control-flow structure without being assigned guessed semantics. Register/stack variable names and inferred types are heuristic unless a project prototype supplies user definitions. CFG edges are emitted as explicit labels and gotos rather than claiming perfect loop/if structuring. Ghidra may provide more complete architecture support depending on its installed processor modules and analysis settings.
+
+The report's complete field is always false: pseudocode is not the original source code. Heuristic function boundaries carry their original discovery-confidence label. With --project, both analysis and decompilation snapshots are saved and tied to the artifact SHA-256; an accepted changed target invalidates both snapshots.
+
 ## project
 
 Manage persistent local analysis sessions stored as versioned JSON `.hfp` project files.

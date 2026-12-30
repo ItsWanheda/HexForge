@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[command(
     name = "hexforge",
     version,
-    about = "Inspect, search, compare, disassemble, assess attack surface, and edit binary files."
+    about = "Inspect, analyze, disassemble, decompile, compare, and deliberately edit binary files."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -63,6 +63,61 @@ pub enum Commands {
     Project {
         #[command(subcommand)]
         action: ProjectCommands,
+    },
+
+    /// Decompile discovered functions into pseudocode and inspectable IL stages.
+    ///
+    /// The native engine lifts common x86 instructions. Use --engine ghidra with a
+    /// Ghidra headless installation for higher-fidelity cross-architecture output.
+    Decompile {
+        /// Executable or raw binary to decompile (omit when --project supplies the target).
+        #[arg(required_unless_present = "project")]
+        file: Option<PathBuf>,
+        /// Use a saved project for target verification, analysis options, names, and prototypes.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Override or define the instruction-set architecture for raw input.
+        #[arg(long, value_enum)]
+        arch: Option<DisasmArch>,
+        /// Override byte order for raw input.
+        #[arg(long, value_enum)]
+        endian: Option<Endian>,
+        /// Base virtual address for raw input.
+        #[arg(long, value_parser = parse_number)]
+        base_address: Option<u64>,
+        /// Explicit function address to discover and decompile.
+        #[arg(long, value_parser = parse_number)]
+        address: Option<u64>,
+        /// Start file offset for raw or executable input.
+        #[arg(long, value_parser = parse_number)]
+        offset: Option<u64>,
+        /// Maximum input range in bytes.
+        #[arg(long, value_parser = parse_number)]
+        length: Option<u64>,
+        /// Architecture slice index for a universal Mach-O binary.
+        #[arg(long, default_value_t = 0)]
+        slice_index: usize,
+        /// Maximum functions to analyze.
+        #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(usize).range(1..=16384))]
+        max_functions: usize,
+        /// Maximum basic blocks to retain.
+        #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(usize).range(1..=65536))]
+        max_blocks: usize,
+        /// Maximum instructions to decode.
+        #[arg(long, default_value_t = 250000, value_parser = clap::value_parser!(usize).range(1..=2000000))]
+        max_instructions: usize,
+        /// Decompilation backend: auto uses Ghidra when available, otherwise native.
+        #[arg(long, value_enum, default_value = "auto")]
+        engine: DecompilerEngineChoice,
+        /// Ghidra analyzeHeadless launcher or Ghidra installation root.
+        #[arg(long)]
+        ghidra_headless: Option<PathBuf>,
+        /// Maximum Ghidra process runtime in seconds (1-600).
+        #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
+        timeout_seconds: u64,
+        /// Emit C-like pseudocode or an individual intermediate-IL stage.
+        #[arg(long, value_enum, default_value = "c")]
+        output: DecompileOutput,
     },
 
     /// Display a file as hexadecimal, decimal, binary, and ASCII bytes.
@@ -701,6 +756,21 @@ impl Endian {
 pub enum DebugEngine {
     Gdb,
     Lldb,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum DecompilerEngineChoice {
+    Auto,
+    Native,
+    Ghidra,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum DecompileOutput {
+    C,
+    Llil,
+    Mlil,
+    Hlil,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

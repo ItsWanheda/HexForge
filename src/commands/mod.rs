@@ -3,6 +3,7 @@ mod archive;
 mod checksum;
 mod compare;
 mod debug;
+mod decompile;
 mod disasm;
 mod dump;
 mod edit;
@@ -64,6 +65,44 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             format,
         } => inspect::run(&file, offset, length, width, format, json),
         Commands::Project { action } => project::run(action, json),
+        Commands::Decompile {
+            file,
+            project,
+            arch,
+            endian,
+            base_address,
+            address,
+            offset,
+            length,
+            slice_index,
+            max_functions,
+            max_blocks,
+            max_instructions,
+            engine,
+            ghidra_headless,
+            timeout_seconds,
+            output,
+        } => decompile::run(
+            decompile::DecompileOptions {
+                file,
+                project,
+                architecture: arch,
+                endian,
+                base_address,
+                function_address: address,
+                offset,
+                length,
+                slice_index,
+                max_functions,
+                max_blocks,
+                max_instructions,
+                engine,
+                ghidra_headless,
+                timeout_seconds,
+                output,
+            },
+            json,
+        ),
         Commands::Search(args) => search::run(args, json),
         Commands::Edit {
             file,

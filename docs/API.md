@@ -64,6 +64,45 @@ The current built-in pass is `DisassemblyPass`. Its output includes the existing
 
 `StructureReport` also implements `WorkbenchReport`. Load structural reports with `inspect_structures(path)`; the existing bounded parser diagnostics are preserved. Diagnostic codes and severities are evidence about parser validation, not a malware verdict or proof of safety.
 
+## Decompilation (E3)
+
+The decompiler shares the AnalysisReport produced by the built-in Capstone CFG engine. The native backend exposes three serializable intermediate stages:
+
+- **LLIL:** instruction-level operations, operands, branch/call targets, original instruction evidence, and basic-block successors.
+- **MLIL:** normalized assignments, expressions, stack/register variables, calls, comparisons, returns, and control-flow operations.
+- **HLIL:** C-like statements and pseudocode with basic-block labels and explicit branches.
+
+Native semantic lifting currently targets x86-16/32/64. It infers common register argument locations for the System V and Windows x64 ABIs, plus stack-passed arguments in x86/x64 frame-pointer layouts. Width-based integer types are provisional. Unsupported instructions remain visible as opaque IL rather than being guessed. Non-x86 architectures preserve decoded control flow but do not receive native semantic lifting yet.
+
+An optional Ghidra headless adapter provides source-like decompiler output across architectures supported by the installed Ghidra distribution. It has no compile-time dependency. Set HEXFORGE_GHIDRA_HEADLESS or pass the launcher path to GhidraDecompiler::discover; the adapter uses a temporary project, never executes the imported program, terminates on timeout, and caps exported pseudocode/log size. Ghidra must be installed locally.
+
+~~~rust
+use hexforge::api::{
+    AnalysisRequest, DecompileHints, NativeDecompiler, Workbench,
+};
+use hexforge::api::model::DisasmArchitecture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Raw code needs both its architecture and virtual base address.
+    let bytes = [0x48, 0x89, 0xF8, 0x48, 0x83, 0xC0, 0x01, 0xC3];
+    let mut request = AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x401000);
+    request.entries.push(0x401000);
+
+    let analysis = Workbench::default()
+        .analyze_bytes("raw-function.bin", &bytes, &request)?;
+    let disassembly = analysis.disassembly.as_ref().expect("standard pass");
+    let decompiled = NativeDecompiler.decompile(disassembly, &DecompileHints::default());
+
+    println!("{}", decompiled.to_text());
+    println!("{}", decompiled.render_stage(hexforge::api::IlStage::Hlil));
+    Ok(())
+}
+~~~
+
+The DecompilationReport has its own schema version and marks complete=false: pseudocode is a reconstruction, not recovered source. DecompileHints accepts project labels and user-defined function prototypes. Project-backed CLI decompilation persists the decompilation report against the project's current target SHA-256; changing the target invalidates both analysis and decompilation snapshots.
+
+The public native types include IlOperand, LlilOperation, MlilOperation, IlVariable, LowLevelFunction, MediumLevelFunction, HighLevelFunction, and DecompiledFunction. Consumers can inspect the stages separately or serialize the complete report with DecompilationReport::to_json.
+
 ## Copy-only patching
 
 The patch API is active, not read-only. `PatchSet` accepts same-length byte replacements and applies them to a new output file:

@@ -371,6 +371,17 @@ pub struct ProjectAnalysisSnapshot {
     pub report: Value,
 }
 
+/// Saved native/Ghidra decompilation bound to the exact project target fingerprint.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectDecompilationSnapshot {
+    pub captured_at_ms: u64,
+    pub artifact_sha256: String,
+    pub schema_version: u32,
+    pub engine: String,
+    pub report: Value,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectDocument {
@@ -389,6 +400,8 @@ struct ProjectDocument {
     artifact_history: Vec<ArtifactRevision>,
     #[serde(default)]
     analysis_snapshot: Option<ProjectAnalysisSnapshot>,
+    #[serde(default)]
+    decompilation_snapshot: Option<ProjectDecompilationSnapshot>,
 }
 
 /// An editable, in-memory project. Save through ProjectStore to retain optimistic
@@ -423,6 +436,7 @@ impl Project {
                 annotations: ProjectAnnotations::default(),
                 artifact_history: Vec::new(),
                 analysis_snapshot: None,
+                decompilation_snapshot: None,
             },
             storage_path: None,
             storage_digest: None,
@@ -500,6 +514,47 @@ impl Project {
             .is_some_and(|snapshot| snapshot.artifact_sha256 == self.document.artifact.sha256)
     }
 
+    pub fn decompilation_snapshot(&self) -> Option<&ProjectDecompilationSnapshot> {
+        self.document.decompilation_snapshot.as_ref()
+    }
+
+    pub fn decompilation_is_current(&self) -> bool {
+        self.document
+            .decompilation_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.artifact_sha256 == self.document.artifact.sha256)
+    }
+
+    pub fn set_decompilation_snapshot(
+        &mut self,
+        report: &crate::api::decompiler::DecompilationReport,
+    ) -> Result<(), ProjectError> {
+        let value = serde_json::to_value(report).map_err(|error| {
+            ProjectError::Invalid(format!("cannot encode decompilation snapshot: {error}"))
+        })?;
+        let encoded = serde_json::to_vec(&value).map_err(|error| {
+            ProjectError::Invalid(format!("cannot encode decompilation snapshot: {error}"))
+        })?;
+        if encoded.len() > MAX_ANALYSIS_SNAPSHOT_BYTES {
+            return Err(ProjectError::Invalid(format!(
+                "decompilation snapshot exceeds the {}-byte project limit",
+                MAX_ANALYSIS_SNAPSHOT_BYTES
+            )));
+        }
+        self.document.decompilation_snapshot = Some(ProjectDecompilationSnapshot {
+            captured_at_ms: now_ms(),
+            artifact_sha256: self.document.artifact.sha256.clone(),
+            schema_version: report.schema_version,
+            engine: report.engine.clone(),
+            report: value,
+        });
+        Ok(())
+    }
+
+    pub fn clear_decompilation_snapshot(&mut self) {
+        self.document.decompilation_snapshot = None;
+    }
+
     pub fn needs_migration(&self) -> bool {
         self.migrated
     }
@@ -551,6 +606,7 @@ impl Project {
         }
         self.document.artifact = observed;
         self.document.analysis_snapshot = None;
+        self.document.decompilation_snapshot = None;
         Ok(())
     }
 
@@ -583,6 +639,7 @@ impl Project {
 
     pub fn clear_analysis_snapshot(&mut self) {
         self.document.analysis_snapshot = None;
+        self.document.decompilation_snapshot = None;
     }
 
     pub fn upsert_label(&mut self, label: FunctionLabel) -> Result<(), ProjectError> {
@@ -1576,6 +1633,23 @@ fn validate_project(document: &ProjectDocument) -> Result<(), ProjectError> {
             ));
         }
     }
+    if let Some(snapshot) = &document.decompilation_snapshot {
+        validate_sha256(&snapshot.artifact_sha256)?;
+        if snapshot.schema_version == 0 {
+            return Err(ProjectError::Invalid(
+                "decompilation snapshot schema version must be greater than zero".to_string(),
+            ));
+        }
+        validate_text("decompilation engine", &snapshot.engine, 128, false)?;
+        let encoded = serde_json::to_vec(&snapshot.report).map_err(|error| {
+            ProjectError::Invalid(format!("invalid decompilation snapshot: {error}"))
+        })?;
+        if encoded.len() > MAX_ANALYSIS_SNAPSHOT_BYTES {
+            return Err(ProjectError::Invalid(
+                "decompilation snapshot exceeds the project limit".to_string(),
+            ));
+        }
+    }
     let total = serde_json::to_vec(document).map_err(|error| {
         ProjectError::Invalid(format!("cannot validate project serialization: {error}"))
     })?;
@@ -1653,6 +1727,7 @@ fn migrate_v0(value: Value) -> Result<ProjectDocument, ProjectError> {
         annotations: ProjectAnnotations::default(),
         artifact_history: Vec::new(),
         analysis_snapshot: None,
+        decompilation_snapshot: None,
     };
     Ok(migrated)
 }

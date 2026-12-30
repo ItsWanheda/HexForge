@@ -10,7 +10,9 @@ pub const API_VERSION: u32 = 1;
 pub mod analysis;
 pub mod architecture;
 pub mod disassembly;
+pub mod decompiler;
 pub mod error;
+pub mod ghidra;
 pub mod loader;
 pub mod patch;
 pub mod project;
@@ -37,14 +39,23 @@ pub use architecture::{
     ArchitectureProfile, ArchitectureProvider, ImageMetadataArchitectureProvider,
 };
 pub use disassembly::{CapstoneDisassembler, Disassembler};
+pub use decompiler::{
+    DecompileHints, DecompilationReport, DecompiledFunction, DECOMPILER_SCHEMA_VERSION,
+    HighLevelFunction, HlilBlock, HlilStatement, IlBlock, IlOperand, IlStage, IlVariable,
+    LlilInstruction, LlilOperation, LowLevelFunction, MediumLevelFunction, MlilBlock,
+    MlilInstruction, MlilOperation, NativeDecompiler, PrototypeHint,
+};
 pub use error::WorkbenchError;
+pub use ghidra::{
+    GhidraDecompiler, GhidraError, MAX_GHIDRA_LOG_BYTES, MAX_GHIDRA_OUTPUT_BYTES,
+};
 pub use loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
 pub use patch::{apply_patch_copy, PatchError, PatchOperation, PatchReport, PatchSet};
 pub use project::{
     ArtifactFingerprint, ArtifactRevision, CodeComment, FunctionLabel, FunctionPrototype,
     PatchHistoryEntry, PatchHistoryOperation, Project, ProjectAnalysisSnapshot, ProjectAnnotations,
     ProjectBookmark, ProjectError, ProjectOptions, ProjectStore, PrototypeParameter,
-    StructureDefinition, StructureField, TargetVerification, UserCrossReference,
+    ProjectDecompilationSnapshot, StructureDefinition, StructureField, TargetVerification, UserCrossReference,
     MAX_ANNOTATION_TEXT_BYTES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_NAME_BYTES,
     PROJECT_SCHEMA_VERSION,
 };
