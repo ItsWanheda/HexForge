@@ -1707,7 +1707,7 @@ fn build_function(
                 }
             }
             result.instructions.insert(address, instruction);
-    }
+        }
 
         if worklist.is_empty() || result.limits_reached {
             break;
