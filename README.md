@@ -51,8 +51,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | Archive inspection | Bounded recursive ZIP inspection for stored/DEFLATE members, CRC checks, traversal detection, and embedded-format identification without extraction |
 | Runtime evidence | Chrome Trace Event JSON/JSONL timelines and offline Windows minidump stream, thread, module, memory, and exception summaries |
 | External analysis adapters | Optional YARA scanning, GDB/LLDB post-mortem core inspection, and plan-first QEMU user-mode ELF emulation with explicit bubblewrap/prlimit sandboxing |
-| Decompilation | Native x86-16/32/64 and AArch64-subset LLIL → MLIL → HLIL lifting, stack/register variable recovery and pseudocode; optional bounded Ghidra headless backend for broader architecture support |
-| Decompilation | Native x86-16/32/64 LLIL → MLIL → HLIL, block-local constant folding, stack/register recovery and conservative `if`/`else`/pre-tested `while` structuring; optional bounded Ghidra headless backend |
+| Decompilation | Native x86-16/32/64 and conservative AArch64-subset LLIL → MLIL → HLIL; block-local constant folding, stack/register recovery, conservative `if`/`else`/pre-tested `while` structuring; optional bounded Ghidra headless backend for broader architecture coverage |
 | Persistent projects | Versioned `.hfp` sessions with target fingerprints, reusable analysis settings/snapshots, labels, comments, bookmarks, prototypes, structures, manual cross-references, patch provenance and optimistic concurrent-save detection |
 
 ### Design principles

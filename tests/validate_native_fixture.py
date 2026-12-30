@@ -551,8 +551,8 @@ def main() -> int:
                     hexforge, object_file, architecture, expected_architecture,
                     "little" if byte_order == "little-endian" else "big"
                 )
-                if architecture == "aarch64":
-                    validate_native_decompilation(hexforge, object_file, "AArch64")
+                # Relocatable ELF .o files have no executable PT_LOAD image;
+                # the independently compiled ARM64 PE executable above exercises native decompilation.
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
