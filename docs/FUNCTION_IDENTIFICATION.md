@@ -15,7 +15,7 @@ The authoritative confidence is the D6 `analysis_confidence.functions[]` finding
 
 A source label alone cannot produce a high D6 score. For example, an entry-point or symbol seed with no valid decoded body remains less certain than a function with consistent decoding and independent call-site corroboration. A prologue-only candidate remains low-confidence unless independent evidence corroborates it.
 
-Scores are deterministic 0-100 evidence-strength indices, not statistical probabilities. See [Analysis Confidence](CALL_GRAPH_INTELLIGENCE.md) only for the adjacent graph details; D6's scoring method is specified in `ANALYSIS_CONFIDENCE.md`.
+Scores are deterministic 0-100 evidence-strength indices, not statistical probabilities. See [Analysis Confidence](ANALYSIS_CONFIDENCE.md) for the full D6 scoring methodology.
 
 ## Heuristic recovery
 
