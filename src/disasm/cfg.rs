@@ -104,7 +104,7 @@ pub fn analyze_image_ref(
                 );
                 if !candidates.is_empty() {
                     diagnostics.push(format!(
-                        "{} additional function candidates came from architecture-specific prologue heuristics; validate these lower-confidence boundaries",
+                        "{} additional function candidates passed architecture-specific entry-pattern and bounded instruction-sequence validation; each remains heuristic and carries low confidence",
                         candidates.len()
                     ));
                 }
@@ -332,6 +332,15 @@ fn discover_prologue_seeds(
                         valid_sequence = false;
                         break;
                     };
+                    if scan_address != address
+                        && (known_function_starts.contains(&scan_address)
+                            || covered_ranges
+                                .iter()
+                                .any(|(start, end)| scan_address >= *start && scan_address < *end))
+                    {
+                        valid_sequence = false;
+                        break;
+                    }
                     if decoded.instruction.flow != FlowKind::Normal {
                         terminated_by_return = decoded.instruction.flow == FlowKind::Return;
                         valid_sequence = terminated_by_return && normal_instructions >= 2;
@@ -5139,4 +5148,43 @@ mod tests {
             .iter()
             .any(|diagnostic| diagnostic.contains("lower-confidence")));
     }
+ 
+    #[test]
+    fn rejects_prologue_candidate_whose_validation_crosses_a_known_function_boundary() {
+        let image = ExecutableImage {
+            path: "overlapping-prologue.raw".to_string(),
+            format: "raw".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            entrypoint_architecture: None,
+            regions: vec![CodeRegion {
+                name: "text".to_string(),
+                file_offset: 0,
+                virtual_address: 0x6000,
+                bytes: vec![
+                    0x55, 0x48, 0x89, 0xE5, // candidate prologue
+                    0x90,                   // one normal instruction
+                    0x55, 0x48, 0x89, 0xE5, // independently known function begins here
+                    0xC3,
+                ],
+            }],
+            symbols: Vec::new(),
+            data_symbols: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let known = HashSet::from([0x6005]);
+        let candidates = discover_prologue_seeds(
+            &image,
+            &known,
+            &[],
+            8,
+        );
+        assert!(
+            !candidates.iter().any(|candidate| candidate.address == 0x6000),
+            "candidate validation must not consume instructions from a known function"
+        );
+    }
+
+
 }

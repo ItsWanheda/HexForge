@@ -390,13 +390,25 @@ pub struct Function {
 }
 
 impl Function {
-    pub fn discovery_confidence(&self) -> &'static str {
+    /// A deterministic, source-based confidence score (0-100), not a probability.
+    /// Scores describe the strength of the boundary evidence available to this analyzer.
+    pub fn discovery_confidence_score(&self) -> u8 {
         match self.source.as_str() {
-            "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => {
-                "high"
-            }
-            "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call" => "medium",
-            "prologue-heuristic" => "low",
+            "entry-point" => 100,
+            "symbol" | "symbol-call" | "symbol-indirect-call" => 96,
+            "user-entry" => 92,
+            "cfg-constant-indirect-call" => 88,
+            "direct-call" | "indirect-register-call" => 82,
+            "prologue-heuristic" => 42,
+            _ => 0,
+        }
+    }
+
+    pub fn discovery_confidence(&self) -> &'static str {
+        match self.discovery_confidence_score() {
+            80..=100 => "high",
+            60..=79 => "medium",
+            1..=59 => "low",
             _ => "unknown",
         }
     }
@@ -418,13 +430,29 @@ impl Function {
                 "all incoming paths agreed on the target register value",
             ],
             "prologue-heuristic" => vec![
-                "architecture-specific prologue signature matched",
-                "bounded sequential instruction decoding validated the candidate",
-                "no symbol or declared function size corroborates this boundary",
-                "low-confidence candidate may still be code or embedded data",
+                "architecture-specific function-entry signature matched",
+                "bounded sequential decoding validated the entry sequence",
+                "candidate is outside already decoded function instruction ranges",
+                "no symbol, call-site, or declared-size evidence corroborates this boundary",
+                "heuristic evidence is not proof; embedded code-like data can still match",
             ],
             _ => vec!["discovery source is not classified"],
         }
+    }
+
+    /// End of the decoded instruction extent. This is an observed extent, not a
+    /// claim that every byte in the interval belongs to the function.
+    pub fn decoded_end_address(&self) -> Option<u64> {
+        self.blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter_map(|instruction| instruction.next_address())
+            .max()
+    }
+
+    pub fn recovered_size(&self) -> Option<u64> {
+        self.decoded_end_address()
+            .and_then(|end| end.checked_sub(self.address))
     }
 
     pub fn instruction_count(&self) -> usize {
@@ -440,6 +468,22 @@ impl Function {
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
             ("confidence", JsonValue::string(self.discovery_confidence())),
+            (
+                "confidence_score",
+                JsonValue::U64(u64::from(self.discovery_confidence_score())),
+            ),
+            (
+                "boundary_end",
+                self.decoded_end_address()
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "recovered_size",
+                self.recovered_size()
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
             (
                 "boundary_evidence",
                 JsonValue::array(self.discovery_evidence().into_iter().map(JsonValue::string)),
@@ -988,4 +1032,47 @@ mod tests {
         assert!(json.contains("\"confidence\":\"medium\""));
         assert!(json.contains("all incoming paths agreed on the target register value"));
     }
+
+    #[test]
+    fn exposes_numeric_discovery_confidence_and_observed_boundary_extent() {
+        use super::{BasicBlock, DisasmArchitecture, FlowKind, Function, Instruction};
+        let instruction = Instruction {
+            file_offset: 0,
+            address: 0x1000,
+            size: 3,
+            instruction_id: 0,
+            bytes: vec![0x55, 0x48, 0x89],
+            mnemonic: "push".to_string(),
+            operands: "rbp".to_string(),
+            operand_details: Vec::new(),
+            registers_read: Vec::new(),
+            registers_written: Vec::new(),
+            groups: Vec::new(),
+            annotations: Vec::new(),
+            flow: FlowKind::Normal,
+            target: None,
+        };
+        let function = Function {
+            address: 0x1000,
+            name: "sub_1000".to_string(),
+            source: "prologue-heuristic".to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            declared_size: None,
+            blocks: vec![BasicBlock {
+                start: 0x1000,
+                end: 0x1003,
+                instructions: vec![instruction],
+                successors: Vec::new(),
+            }],
+        };
+        assert_eq!(function.discovery_confidence_score(), 42);
+        assert_eq!(function.discovery_confidence(), "low");
+        assert_eq!(function.decoded_end_address(), Some(0x1003));
+        assert_eq!(function.recovered_size(), Some(3));
+        let json = function.json().stringify();
+        assert!(json.contains("\"confidence_score\":42"));
+        assert!(json.contains("\"boundary_end\":4099"));
+        assert!(json.contains("\"recovered_size\":3"));
+    }
+
 }
