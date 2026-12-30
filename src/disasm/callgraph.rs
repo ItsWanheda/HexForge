@@ -965,6 +965,7 @@ mod tests {
         assert!(dot.contains("imp5000"));
         assert!(dot.contains("unresolved9000"));
         assert!(dot.contains("peripheries=2"));
+        assert!(dot.contains("D6 confidence "));
 
         let report_json = report.json().to_json();
         assert!(report_json.contains("\\"call_graph\\""));
