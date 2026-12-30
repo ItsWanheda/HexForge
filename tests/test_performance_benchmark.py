@@ -90,6 +90,21 @@ class BenchmarkMathTests(unittest.TestCase):
         self.assertEqual(result["status"], "launch_failed")
         self.assertIsNone(result["peak_rss_bytes"])
 
+    def test_run_once_captures_success_without_pipe_backpressure(self):
+        result = bench.run_once(
+            [__import__("sys").executable, "-c", "print('benchmark-ok')"], 2.0, False
+        )
+        self.assertEqual(result["status"], "passed")
+        self.assertIn("benchmark-ok", result["stdout_tail"])
+
+    def test_run_once_enforces_wall_clock_timeout(self):
+        result = bench.run_once(
+            [__import__("sys").executable, "-c", "import time; time.sleep(2)"],
+            0.1, False,
+        )
+        self.assertEqual(result["status"], "timeout")
+        self.assertGreaterEqual(result["elapsed_seconds"], 0.1)
+
     def test_baseline_comparison_detects_candidate(self):
         key = "a" * 64
         current = {"methodology": bench.METHODOLOGY, "records": [{
