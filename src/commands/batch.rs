@@ -607,14 +607,12 @@ fn resolve_job_target(
     let project_path = job
         .project
         .as_ref()
-        .map(|path| resolve_path(base_directory, path))
-        .map(|path| fs::canonicalize(path.as_path()))
+        .map(|path| canonicalize_with_context(&resolve_path(base_directory, path)))
         .transpose()?;
     let file_argument = job
         .file
         .as_ref()
-        .map(|path| resolve_path(base_directory, path))
-        .map(|path| fs::canonicalize(path))
+        .map(|path| canonicalize_with_context(&resolve_path(base_directory, path)))
         .transpose()?;
     let project = project_path
         .as_deref()
@@ -627,13 +625,16 @@ fn resolve_job_target(
 
     let input = match (file_argument, project.as_ref()) {
         (Some(file), Some(project)) => {
-            let target = fs::canonicalize(&project.artifact().path)?;
+            let target =
+                canonicalize_with_context(Path::new(&project.artifact().path))?;
             if file != target {
                 return Err("job file does not match the binary bound to its project".into());
             }
             target
         }
-        (None, Some(project)) => fs::canonicalize(&project.artifact().path)?,
+        (None, Some(project)) => {
+            canonicalize_with_context(Path::new(&project.artifact().path))?
+        }
         (Some(file), None) => file,
         (None, None) => return Err("batch job requires either file or project".into()),
     };
@@ -775,6 +776,15 @@ fn encode_ndjson(report: &BatchReport) -> Result<Vec<u8>, Box<dyn Error>> {
     )?;
     output.push(b'\n');
     Ok(output)
+}
+
+fn canonicalize_with_context(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    fs::canonicalize(path).map_err(|error| {
+        Box::new(std::io::Error::new(
+            error.kind(),
+            format!("cannot resolve '{}': {error}", path.display()),
+        )) as Box<dyn Error>
+    })
 }
 
 fn resolve_path(base_directory: &Path, path: &Path) -> PathBuf {
