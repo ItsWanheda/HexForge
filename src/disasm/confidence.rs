@@ -710,7 +710,7 @@ fn score_function(
                 4,
                 7,
                 function.blocks.len(),
-                format!("{} basic blocks have consistent starts and decoded end extents", function.blocks.len()),
+                format!("{} basic blocks have consistent starts, contiguous instructions and exact decoded end extents", function.blocks.len()),
             );
         } else {
             score.add(
@@ -720,7 +720,36 @@ fn score_function(
                 -6,
                 10,
                 1,
-                "one or more basic-block starts/ends disagree with their decoded instructions",
+                "one or more basic-block starts, instruction sequences, or end extents disagree with decoded instructions",
+            );
+        }
+
+        let has_decoded_entry_block = function.blocks.iter().any(|block| {
+            block.start == function.address
+                && block
+                    .instructions
+                    .first()
+                    .is_some_and(|instruction| instruction.address == function.address)
+        });
+        if has_decoded_entry_block {
+            score.add(
+                "function_entry_has_decoded_block",
+                "cfg_integrity",
+                EvidencePolarity::Supporting,
+                5,
+                7,
+                1,
+                "a recovered basic block begins with a decoded instruction at the reported function entry address",
+            );
+        } else {
+            score.add(
+                "function_entry_has_no_decoded_block",
+                "cfg_integrity",
+                EvidencePolarity::Contradicting,
+                -8,
+                10,
+                1,
+                "no recovered basic block begins with a decoded instruction at the reported function entry address",
             );
         }
 
@@ -1488,14 +1517,42 @@ mod tests {
         );
         let input = report(vec![heuristic, symbol, entry], Vec::new());
         let output = confidence(&input);
-        assert_eq!(output.function(0x1000).unwrap().score, 54);
-        assert_eq!(output.function(0x2000).unwrap().score, 48);
-        assert_eq!(output.function(0x3000).unwrap().score, 12);
+        assert_eq!(output.function(0x1000).unwrap().score, 57);
+        assert_eq!(output.function(0x2000).unwrap().score, 51);
+        assert_eq!(output.function(0x3000).unwrap().score, 15);
         assert!(output.function(0x1000).unwrap().score > output.function(0x2000).unwrap().score);
         assert!(output.function(0x2000).unwrap().score > output.function(0x3000).unwrap().score);
         assert_eq!(output.function(0x1000).unwrap().level, ConfidenceLevel::Medium);
         assert_eq!(output.function(0x2000).unwrap().level, ConfidenceLevel::Low);
         assert_eq!(output.function(0x3000).unwrap().level, ConfidenceLevel::Low);
+    }
+
+    #[test]
+    fn function_entry_requires_a_decoded_basic_block_at_the_reported_address() {
+        let valid = function(
+            0x5000,
+            "symbol",
+            vec![instruction(0x5000, FlowKind::Return, None)],
+        );
+        let mut misplaced = function(
+            0x6000,
+            "symbol",
+            vec![instruction(0x6000, FlowKind::Return, None)],
+        );
+        misplaced.blocks[0].start = 0x6001;
+
+        let output = confidence(&report(vec![valid, misplaced], Vec::new()));
+        let valid_finding = output.function(0x5000).unwrap();
+        let misplaced_finding = output.function(0x6000).unwrap();
+
+        assert!(valid_finding.score > misplaced_finding.score);
+        assert!(valid_finding.evidence.iter().any(|evidence| {
+            evidence.code == "function_entry_has_decoded_block"
+        }));
+        assert!(misplaced_finding.evidence.iter().any(|evidence| {
+            evidence.code == "function_entry_has_no_decoded_block"
+                && evidence.polarity == EvidencePolarity::Contradicting
+        }));
     }
 
     #[test]
