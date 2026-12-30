@@ -142,7 +142,7 @@ def workload_commands(hexforge: Path, fixture: Path, pattern: str,
         return [
             ("malformed_structure", [binary, "structure", file, "--json"]),
             ("malformed_disasm", [binary, "disasm", file, "--arch", "x86-64",
-                                  "--entry", "0x1000", "--max-instructions",
+                                  "--base-address", "0x1000", "--entry", "0x1000", "--max-instructions",
                                   str(max_instructions), "--json"]),
         ]
     return [
@@ -150,7 +150,7 @@ def workload_commands(hexforge: Path, fixture: Path, pattern: str,
         ("streaming_checksum", [binary, "checksum", file, "--json"]),
         ("strings_scan", [binary, "strings", file, "--max-strings", "64", "--json"]),
         ("raw_disassembly", [binary, "disasm", file, "--arch", "x86-64",
-                             "--entry", "0x1000", "--max-instructions",
+                             "--base-address", "0x1000", "--entry", "0x1000", "--max-instructions",
                              str(max_instructions), "--max-blocks", "8192", "--json"]),
     ]
 
