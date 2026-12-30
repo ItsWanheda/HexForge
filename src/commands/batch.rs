@@ -552,7 +552,8 @@ fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobR
             decompilation: executed.decompilation,
             error: None,
         },
-        Err(error) => BatchJobResult {
+        Err(error) => {
+            BatchJobResult {
             index,
             file: job
                 .file
@@ -573,7 +574,8 @@ fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobR
             project_sha256: None,
             analysis: None,
             decompilation: None,
-            error: Some(error.to_string()),
+                error: Some(error.to_string()),
+            }
         },
     }
 }
