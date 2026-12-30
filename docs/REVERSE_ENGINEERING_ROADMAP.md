@@ -168,3 +168,10 @@ Every feature must include:
 - Does not silently substitute unsupported optimization levels. MSVC size-optimization profiles are reported unsupported; clang-cl uses /Os and /Oz; GNU-style drivers receive the corresponding case-preserving -O flags. LTO is opt-in because it depends on the installed compiler/linker plugin.
 - Count changes are not treated as correctness failures. Legitimate optimization transformations can alter function boundaries and instruction layout; D7 consistency does not establish semantic equivalence to source ground truth.
 - **Evidence boundary:** this harness has not been executed in this implementation pass. No compiler/profile is newly claimed as validated. Independent labels for expected function boundaries, CFG edges, and references are still required to establish semantic resilience.
+
+### D9.4 — function-boundary reliability (implemented; execution evidence pending)
+- Extended static compiler/optimization analysis to extract function discovery origins and observed boundary extents from each function record.
+- Checks that start/end values are valid and that recovered size agrees with the reported decoded extent. Malformed boundary records are reported as validation failures.
+- Reports origin counts and overlapping observed extents. Overlap is review evidence, not an automatic defect; examples are capped to keep output bounded.
+- Compares boundary-record counts with the same compiler's O0 baseline while explicitly avoiding one-to-one source-function assumptions across optimized builds.
+- **Evidence boundary:** no independent compiler-neutral boundary ground-truth mapping is present yet. These checks validate report integrity and characterize observed recovery; they do not establish boundary precision/recall or semantic correctness. The harness has not been executed in this pass.
