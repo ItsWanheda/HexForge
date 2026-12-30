@@ -446,7 +446,9 @@ fn parse_ghidra_output(text: &str) -> Result<Vec<DecompiledFunction>, GhidraErro
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_ghidra_output, wait_bounded, GhidraDecompiler};
+    use super::{parse_ghidra_output, GhidraDecompiler};
+    #[cfg(unix)]
+    use super::wait_bounded;
 
     #[test]
     fn parses_multiple_headless_decompilation_functions() {
