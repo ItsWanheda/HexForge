@@ -1092,19 +1092,32 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         issue("shared-data reference inventory disagrees with data-flow shared memory")
     else:
         def shared_key(item: dict) -> tuple:
+            owners = item.get("functions")
+            if not isinstance(owners, list):
+                issue("shared-memory function list is missing or invalid")
+                owners = []
+            symbol = item.get("symbol")
+            if symbol is not None and not isinstance(symbol, str):
+                issue("shared-memory symbol must be a string or null")
+                symbol = None
             return (
-                item.get("address"),
-                item.get("symbol"),
-                tuple(sorted(
-                    owner for owner in item.get("functions", [])
-                    if valid_address(owner)
-                )),
-                item.get("reference_count"),
+                item.get("address") if valid_address(item.get("address")) else -1,
+                symbol,
+                tuple(sorted(owner for owner in owners if valid_address(owner))),
+                item.get("reference_count") if type(item.get("reference_count")) is int else -1,
             )
-        if sorted(shared_key(item) for item in shared_memory if isinstance(item, dict)) != sorted(
+        dataflow_shared_keys = [
+            shared_key(item) for item in shared_memory if isinstance(item, dict)
+        ]
+        xref_shared_keys = [
             shared_key(item)
             for item in arrays["shared_data_references"]
             if isinstance(item, dict)
+        ]
+        if (
+            len(dataflow_shared_keys) != len(shared_memory)
+            or len(xref_shared_keys) != len(arrays["shared_data_references"])
+            or sorted(dataflow_shared_keys, key=repr) != sorted(xref_shared_keys, key=repr)
         ):
             issue("shared-data relationship content disagrees with data-flow shared memory")
 
