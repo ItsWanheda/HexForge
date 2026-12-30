@@ -212,7 +212,7 @@ Every feature must include:
 ### D9.8 — Regression corpus (implemented; execution evidence pending)
 - Added a SHA-256-pinned, source-labelled C regression fixture and versioned manifest covering exported function symbols, one explicit closed-world direct-call edge, exported data symbols, and a NUL-terminated string.
 - Added a manifest/build/evaluation runner that records compiler provenance and binary hashes, builds only the declared O0/no-LTO profile, analyzes outputs statically, and computes only defensible precision/recall metrics. Function/data precision is withheld for non-closed-world inventories; call precision is restricted to explicitly closed-world source functions; truncated xrefs yield incomplete coverage.
-- Added 24 focused tests for manifest/path/hash integrity, label validation, symbol decoration, positive/negative call-edge cases, data/string labels, truncation, and malformed report handling.
+- Added 25 focused tests for manifest/path/hash integrity, label validation, symbol decoration, positive/negative call-edge cases, data/string labels, truncation, and malformed report handling.
 - **Evidence boundary:** implementation and tests are committed, but the tests and an actual compiler/HexForge run have not been executed in this pass. The current fixture is portable C with source-level labels, not a byte-exact machine-code corpus. No architecture/compiler is newly claimed as validated without a run report.
 
 ### Remaining D9 sequence
