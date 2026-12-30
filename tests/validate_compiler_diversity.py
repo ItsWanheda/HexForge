@@ -93,7 +93,7 @@ def build_command(
             command.append("/Bv")
         command.extend([str(source), f"/Fe{output}"])
         return [item for item in command if item]
-    command = [*compiler, f"-{optimization.lower()}", "-g0", "-fno-ident",
+    command = [*compiler, f"-{optimization}", "-g0", "-fno-ident",
                "-Wall", "-Wextra"]
     if lto:
         command.append("-flto")
