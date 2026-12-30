@@ -1485,8 +1485,13 @@ mod tests {
         );
         let input = report(vec![heuristic, symbol, entry], Vec::new());
         let output = confidence(&input);
+        assert_eq!(output.function(0x1000).unwrap().score, 54);
+        assert_eq!(output.function(0x2000).unwrap().score, 48);
+        assert_eq!(output.function(0x3000).unwrap().score, 12);
         assert!(output.function(0x1000).unwrap().score > output.function(0x2000).unwrap().score);
         assert!(output.function(0x2000).unwrap().score > output.function(0x3000).unwrap().score);
+        assert_eq!(output.function(0x1000).unwrap().level, ConfidenceLevel::Medium);
+        assert_eq!(output.function(0x2000).unwrap().level, ConfidenceLevel::Low);
         assert_eq!(output.function(0x3000).unwrap().level, ConfidenceLevel::Low);
     }
 
