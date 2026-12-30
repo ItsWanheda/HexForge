@@ -1498,14 +1498,24 @@ struct FunctionBuildContext<'a> {
     endianness: Endianness,
 }
 
-fn is_mips_r6_forbidden_slot_cti(instruction: &super::model::Instruction) -> bool {
-    matches!(
+fn is_mips_r6_forbidden_slot_cti(
+    instruction: &super::model::Instruction,
+) -> Option<bool> {
+    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    if matches!(
         instruction.flow,
         FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
     ) || matches!(
-        instruction.mnemonic.to_ascii_lowercase().as_str(),
+        mnemonic.as_str(),
         "nal" | "eret" | "eretnc" | "deret" | "wait" | "pause"
-    )
+    ) {
+        Some(true)
+    } else {
+        match instruction.flow {
+            FlowKind::Normal | FlowKind::Trap => Some(false),
+            FlowKind::Invalid => None,
+        }
+    }
 }
 
 fn mips_r6_compact_forbidden_slot_is_cti(
@@ -1520,7 +1530,7 @@ fn mips_r6_compact_forbidden_slot_is_cti(
     let decoded = decoder
         .decode_one(next_bytes, next_file_offset, next_address)
         .ok()??;
-    Some(is_mips_r6_forbidden_slot_cti(&decoded.instruction))
+    is_mips_r6_forbidden_slot_cti(&decoded.instruction)
 }
 
 struct ArchitectureSchedule<'a> {
