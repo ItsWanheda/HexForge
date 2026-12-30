@@ -187,8 +187,23 @@ Every feature must include:
 - **Evidence boundary:** no independent CFG ground-truth labels are present. Tests and compiler matrices have not been executed in this implementation pass. The current CFG schema counts trap instructions but does not model language exception/landing-pad edges separately; switch classification remains heuristic; unresolved branch/call targets remain unresolved rather than guessed.
 
 
+
+### D9.6 — reference-resolution reliability (implemented; execution evidence pending)
+- Added cross-layer validation of D4 cross-reference nodes/edges, D4 function relationships and unresolved records, data-flow memory accesses/shared-memory relationships, and D6 reference-confidence findings.
+- Validates unique addresses and edges, node degree counts, edge endpoints, target-kind hierarchy, source/target function ownership, function relationship sites, constant-use fields, and shared-data consistency.
+- Verifies that every legacy top-level cross-reference is represented in the enriched edge graph, every resolved data-flow memory access has a data edge, and unresolved memory accesses remain explicitly represented.
+- Requires D6 resolved-reference findings to cover and agree with every enriched edge. D6 unresolved findings must match D4 unresolved control-flow/memory inventories and retain null targets/scores with unknown level. Counts, confidence levels, mean score, and truncation state are reconciled.
+- Records target/node/edge/evidence distributions; import, string, symbol, code/data/unknown target classes; function relationships/sites; constant uses; shared-data links; resolved and unresolved memory accesses; unresolved flow; and D6 confidence.
+- Adds an exported reference-string marker and pointer-based indirect data read to the native fixture, preserving prior data and control-flow cases. Compiler outputs remain static-analysis inputs and are never executed.
+- Adds 12 regression cases covering valid reports, node degrees, duplicate edges, function-site reconciliation, D6 coverage, targetless references, unknown target classification, truncation, missing memory edges, shared-data mismatches, and missing report data.
+- Compares aggregate reference metrics and category distributions with each compiler's O0 profile. Compiler/optimization changes are recorded rather than treated as semantic errors without independent labels.
+- **Evidence boundary:** independent cross-compiler reference ground truth is not yet attached. The targeted tests and compiler matrix have not been executed in this implementation pass; D9.6 adds report integrity and measured observations, not reference precision/recall proof.
+
 ### Remaining D9 sequence (planned)
-- **D9.6 — Reference-resolution reliability:** evaluate direct, indirect, data, string, import, and cross-reference target recovery across compilers and optimization profiles.
+- **D9.7 — Cross-layer consistency:** compare CFG, call graph, references, data flow, confidence, and validation evidence for contradictions and missing links.
+- **D9.8 — Regression corpus:** establish independently labelled cross-architecture/compiler fixtures and preserve reproducible regression cases.
+- **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
+- **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, and execution evidence.
 - **D9.7 — Cross-layer consistency:** compare CFG, call graph, references, data flow, confidence, and validation evidence for contradictions and missing links.
 - **D9.8 — Regression corpus:** establish independently labelled cross-architecture/compiler fixtures and preserve reproducible regression cases.
 - **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
