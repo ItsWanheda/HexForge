@@ -1,0 +1,113 @@
+# D6 — Evidence-Based Analysis Confidence
+
+HexForge D6 assigns transparent evidence-strength scores to recovered function boundaries and resolved cross-references. The report is deterministic and explainable: every nonzero contribution names the observation, its polarity, the points actually applied, and the number of observations represented.
+
+**A score is not a probability.** A score of 80 does not mean an 80% chance of correctness. It is an evidence-strength index under methodology version \`d6-evidence-v1\`. Unknown targets do not receive fabricated numeric scores.
+
+## Output and API
+
+The Rust API is:
+
+- \`AnalysisReport::confidence_analysis()\` — returns the full \`AnalysisConfidenceReport\`.
+- \`AnalysisConfidenceReport::function(address)\` — looks up one recovered function's boundary finding.
+- \`AnalysisConfidenceReport::reference(from, to, kind)\` — looks up a resolved reference finding.
+- \`AnalysisConfidenceReport::json()\` and \`text_summary()\` — structured and concise report representations.
+
+The top-level disassembly JSON adds \`analysis_confidence\`. It includes:
+
+- \`methodology_version\` and \`score_semantics\`.
+- \`summary\`: high/medium/low/unknown counts, mean scores by finding class, unresolved-target counts, instruction coverage counts, and a partial-analysis indicator.
+- \`functions\`: one finding per recovered function, including score, level, observed/invalid instruction counts, incoming call-site count, distinct caller count, declared-size agreement, and evidence.
+- \`references\`: one finding per resolved xref plus explicit unknown records for unresolved control-flow and memory targets.
+
+Call-graph function nodes use the same D6 function-boundary score and level. The old D3 source-only value is now labelled \`discovery_origin_prior\` / \`discovery_origin_prior_score\`; it is provenance metadata, not the authoritative confidence result.
+
+## Confidence levels
+
+| Level | Score | Interpretation |
+| --- | ---: | --- |
+| High | 80–100 | Multiple strong, mutually consistent evidence classes support the finding. |
+| Medium | 50–79 | Useful evidence exists, but an important part of the result remains weak or uncorroborated. |
+| Low | 1–49 | Evidence is sparse, heuristic, inconsistent, or materially limited. |
+| Unknown | No usable evidence | A numeric score is withheld because there is no scored evidence, most importantly for unresolved targets. |
+
+Scores are clamped to 0–100 after contributions and contradictions are combined. A low score does not necessarily mean a finding is false; it means the observed evidence does not justify stronger confidence.
+
+## Function-boundary scoring
+
+Function scores are composed from the following observed evidence. The points shown are requested weights; category caps, corroboration overlap and contradictions can reduce the points actually applied. The exact applied points are emitted in each finding.
+
+| Evidence | Requested points | Category cap | Meaning |
+| --- | ---: | ---: | --- |
+| Format-declared entry point | +38 | 38 | Entry address matches the executable's declared entry point. |
+| Parsed function symbol | +32 | 34 | Seed comes from parsed function-symbol metadata. |
+| Symbol-backed call seed | +28 | 34 | Function-symbol metadata exists and the symbol is call-referenced. |
+| Explicit user entry | +20 | 24 | User supplied the entry address; it is not format verification. |
+| Decoded direct-call seed | +6 | 18 shared call-evidence cap | Candidate originated from a decoded call. |
+| Constant-resolved indirect-call seed | +4 | 18 shared call-evidence cap | Candidate originated from a tracked indirect-call target. |
+| Prologue heuristic | +4 | 8 | Architecture-specific entry pattern and bounded sequential decode are heuristic only. |
+| All decoded instructions structurally valid | +12 | 16 | Nonzero sizes, exact decoded-byte lengths, and no invalid flow state. |
+| At least three decoded instructions | +3 | 5 shared sequence cap | More than a single opcode supports a real sequence. |
+| At least ten decoded instructions | +2 | 5 shared sequence cap | A longer validated instruction sequence adds limited corroboration. |
+| Coherent basic-block extents | +4 | 7 shared CFG cap | Block starts and end extents agree with decoded instruction boundaries. |
+| All CFG successors resolve to block starts | +4 | 6 shared CFG cap | Successor edges point to recovered basic-block starts. |
+| Decoded extent fits declared symbol size | +5 | 8 | Observed code remains within the declared extent. |
+
+Negative or limiting evidence is also scored:
+
+| Evidence | Applied policy | Why it matters |
+| --- | ---: | --- |
+| Empty recovered function | −18 | There is no decoded body to validate. |
+| Invalid/zero-sized/byte-length-inconsistent instruction | −4 each, up to 4 observations | Decoder output or instruction representation is inconsistent. |
+| Duplicate instruction addresses within a function | −12 | The recovered body has ambiguous instruction ownership. |
+| Inconsistent basic-block extents | −6 | CFG block boundaries do not match decoded instructions. |
+| Unresolved CFG successors | −3 | Some CFG edges cannot be tied to a recovered block start. |
+| Declared extent conflicts with decoded extent | −9 | Observed code exceeds or contradicts the supplied size. |
+| Instructions shared by overlapping functions | −3 per site, up to 3 | Function ownership is ambiguous; shared tails and aliases may be legitimate. |
+| Heuristic-only boundary | −8 limiting | A prologue match is not a symbol, entry point or independent call-site guarantee. |
+
+### Independent corroboration and correlation caps
+
+Incoming call evidence is based on unique instruction addresses and distinct recovered caller functions. Direct decoded call sites and constant-propagated call sites share an 18-point cap. The discovery-source contribution for a call-derived seed uses that same group, so the same call cannot be counted at full weight once as a seed and again as a reference. Distinct callers use a separate, smaller capped contribution.
+
+Instruction-count bonuses share a single sequence cap. Basic-block and successor checks share a CFG cap. These caps prevent repeated observations within one evidence family from overwhelming independent signal.
+
+## Reference scoring
+
+Each resolved reference is scored separately from the function containing its source instruction.
+
+| Reference provenance | Requested points | What was actually observed |
+| --- | ---: | --- |
+| Decoded control-flow operand | +34 | Target address decoded from a control-flow instruction. |
+| Constant-propagated target | +27 | Target resolved through tracked register/CFG constants. |
+| Parsed import thunk | +34 | Destination backed by import metadata. |
+| Decoded memory operand | +29 | Data address extracted from a decoded memory operand. |
+| Data-flow symbol resolution | +32 | Memory analysis resolved the address to a named symbol. |
+| Data-flow absolute-address resolution | +23 | Data-flow resolved an effective address without a symbol. |
+
+Target identity contributes separately: exact recovered function entry (+22), parsed import (+20), symbol/string (+16), code address (+8), or data address (+7). The report also accounts for recovered source-function ownership, instruction-flow consistency, symbol names, matching data-flow memory facts, and partial data-flow coverage. Category caps limit each evidence family.
+
+A data operand on an indirect call or jump remains a valid data-reference source; the instruction's control-flow classification does not invalidate its memory operand.
+
+## Unresolved results
+
+An unresolved indirect call/branch or an unresolved memory access is included in \`references\` with:
+
+- \`resolved: false\`
+- \`score: null\`
+- \`level: "unknown"\`
+- A limiting evidence record that explains which target could not be established.
+
+This is deliberate. A guessed destination with a numeric confidence score would misrepresent the evidence.
+
+## Coverage, missing evidence and limitations
+
+The summary's \`truncated\` flag is true when CFG/function discovery, data-flow, or D4 xref analysis reached a recorded resource limit. Scores remain available for the evidence that was observed, but consumers must treat the report as partial.
+
+Confidence depends on the correctness and coverage of lower-level parsing/decoding. Missing symbols, undiscovered functions, unsupported instruction semantics, stripped relocations, hidden indirect targets, overlapping code, and incorrect user-supplied entry points can all affect results. D6 does not claim semantic correctness of a function, complete program behavior, or runtime reachability.
+
+No single whole-binary confidence number is emitted. A global average would conceal the difference between a strongly supported function, an unresolved indirect call, and a low-confidence heuristic candidate. Use the per-finding scores and their evidence arrays instead.
+
+## Regression coverage
+
+The D6 unit suite covers evidence-sensitive function scoring, source-prior versus heuristic behavior, invalid decoding and declared-size contradictions, capped call-site/caller corroboration, direct versus constant-propagated reference scoring, indirect-call memory operands, unresolved targets without invented scores, and machine-readable methodology/coverage output.
