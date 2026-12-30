@@ -703,6 +703,7 @@ mod tests {
                     instruction(0x1000, FlowKind::Normal, None),
                     instruction(0x1001, FlowKind::Call, Some(0x2000)),
                     instruction(0x1002, FlowKind::Call, None),
+                    instruction(0x1003, FlowKind::Call, Some(0x9000)),
                 ],
             ),
             function(
@@ -753,6 +754,12 @@ mod tests {
                     kind: XrefKind::Import,
                     target_name: Some("KERNEL32.dll!CreateFileW".to_string()),
                 },
+                super::super::model::CrossReference {
+                    from: 0x1003,
+                    to: 0x9000,
+                    kind: XrefKind::Call,
+                    target_name: None,
+                },
             ],
             diagnostics: Vec::new(),
             limits_reached: false,
@@ -775,6 +782,9 @@ mod tests {
             node.address == 0x5000
                 && node.kind == CallGraphNodeKind::Import
                 && node.name.as_deref() == Some("KERNEL32.dll!CreateFileW")
+        }));
+        assert!(graph.nodes.iter().any(|node| {
+            node.address == 0x9000 && node.kind == CallGraphNodeKind::UnresolvedTarget
         }));
     }
 
@@ -834,5 +844,9 @@ mod tests {
         assert!(json.contains("\\"recursive\\":true"));
         assert!(json.contains("\\"unreachable_functions\\""));
         assert!(json.contains("\\"call_sites\\""));
+        let dot = report.call_graph_dot();
+        assert!(dot.contains("imp5000"));
+        assert!(dot.contains("unresolved9000"));
+        assert!(dot.contains("peripheries=2"));
     }
 }
