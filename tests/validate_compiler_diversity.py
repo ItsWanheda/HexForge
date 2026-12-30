@@ -288,24 +288,25 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
                     issue(function_index, name, "instructions within block are not contiguous", start)
                 previous_next = next_address
                 flow = instruction.get("flow")
-                if flow not in flow_counts:
+                known_flow = isinstance(flow, str) and flow in flow_counts
+                if not known_flow:
                     issue(function_index, name, f"unknown instruction flow kind {flow!r}", start)
                 else:
                     flow_counts[flow] += 1
                 target = instruction.get("target")
                 if target is not None and (type(target) is not int or target < 0):
                     issue(function_index, name, "instruction target is invalid", start)
-                elif flow in {"jump", "conditional_jump"}:
+                elif known_flow and flow in {"jump", "conditional_jump"}:
                     if target is None:
                         unresolved_branches += 1
                     else:
                         direct_transfers += 1
-                elif flow == "call":
+                elif known_flow and flow == "call":
                     if target is None:
                         unresolved_calls += 1
                     else:
                         direct_transfers += 1
-                if flow == "trap":
+                if known_flow and flow == "trap":
                     traps += 1
 
             instruction_count += len(instructions)
