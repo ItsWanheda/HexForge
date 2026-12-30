@@ -595,7 +595,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             owners = []
         if any(not valid_address(owner) or owner not in function_addresses for owner in owners):
             issue("node contains an invalid or unknown function owner", index)
-        if len(owners) != len(set(owners)):
+        valid_node_owners = [owner for owner in owners if valid_address(owner) and owner in function_addresses]
+        if len(valid_node_owners) != len(set(valid_node_owners)):
             issue("node containing_functions contains duplicates", index)
         for field in ("incoming_count", "outgoing_count"):
             if type(node.get(field)) is not int or node[field] < 0:
@@ -640,7 +641,11 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             for owner in source_functions
         ):
             issue("edge has an invalid or unknown source function", index)
-        if len(source_functions) != len(set(source_functions)):
+        valid_source_functions = [
+            owner for owner in source_functions
+            if valid_address(owner) and owner in function_addresses
+        ]
+        if len(valid_source_functions) != len(set(valid_source_functions)):
             issue("edge source_functions contains duplicates", index)
 
         target_function = edge.get("target_function")
@@ -666,7 +671,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             evidence_counts[evidence] = evidence_counts.get(evidence, 0) + 1
 
         if target_function is not None:
-            for owner in source_functions:
+            for owner in valid_source_functions:
                 relationship_key = (owner, target_function, kind)
                 expected_relationship_sites.setdefault(relationship_key, set()).add(source)
 
@@ -701,12 +706,13 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if not isinstance(sites, list) or any(not valid_address(site) for site in sites):
             issue("function relationship sites are missing or invalid", index)
             sites = []
-        if len(sites) != len(set(sites)):
+        valid_sites = [site for site in sites if valid_address(site)]
+        if len(valid_sites) != len(set(valid_sites)):
             issue("function relationship sites contains duplicates", index)
         if type(count) is not int or count != len(sites):
             issue("function relationship reference_count disagrees with sites", index)
         function_relationship_site_count += len(sites)
-        if set(sites) != expected_relationship_sites.get(key, set()):
+        if set(valid_sites) != expected_relationship_sites.get(key, set()):
             issue("function relationship sites disagree with resolved reference edges", index)
     if relationship_keys != set(expected_relationship_sites):
         issue("function relationship inventory does not cover all resolved function edges")
@@ -744,7 +750,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         ):
             issue("shared-data reference contains invalid function owners", index)
             owners = []
-        if len(owners) < 2 or len(owners) != len(set(owners)):
+        valid_shared_owners = [owner for owner in owners if valid_address(owner) and owner in function_addresses]
+        if len(valid_shared_owners) < 2 or len(valid_shared_owners) != len(set(valid_shared_owners)):
             issue("shared-data reference must identify multiple distinct functions", index)
         if type(count) is not int or count < len(owners):
             issue("shared-data reference count is inconsistent with its owners", index)
@@ -765,11 +772,14 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if not valid_address(address) or not isinstance(flow, str) or flow not in {"call", "jump", "conditional_jump"}:
             issue("unresolved control-flow record has invalid address or flow", index)
             continue
-        if not isinstance(owners, list) or any(
+        if not isinstance(owners, list):
+            issue("unresolved control-flow function_addresses is missing or invalid", index)
+            owners = []
+        if any(
             not valid_address(owner) or owner not in function_addresses for owner in owners
         ):
             issue("unresolved control-flow record contains invalid function owners", index)
-            owners = []
+        owners = [owner for owner in owners if valid_address(owner) and owner in function_addresses]
         if any(not isinstance(unresolved.get(field), str) for field in ("mnemonic", "operands")):
             issue("unresolved control-flow mnemonic/operands are invalid", index)
         unresolved_flow_counts[flow] = unresolved_flow_counts.get(flow, 0) + 1
@@ -938,7 +948,10 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         ):
             issue("reference-confidence finding has invalid source functions", index)
             owners = []
-        if len(owners) != len(set(owners)):
+        valid_confidence_owners = [
+            owner for owner in owners if valid_address(owner) and owner in function_addresses
+        ]
+        if len(valid_confidence_owners) != len(set(valid_confidence_owners)):
             issue("reference-confidence source_functions contains duplicates", index)
 
         if resolved is True:
@@ -964,7 +977,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                     and (edge.get("from"), edge.get("to"), edge.get("kind")) == key
                 )
                 if (
-                    set(owners) != set(matching_edge.get("source_functions", []))
+                    set(valid_confidence_owners) != set(matching_edge.get("source_functions", []))
                     or target_kind != matching_edge.get("target_kind")
                 ):
                     issue("resolved confidence finding disagrees with its reference edge", index)
@@ -975,7 +988,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                 issue("unresolved confidence finding invents target/score evidence", index)
             if kind is not None and (not isinstance(kind, str) or kind not in edge_kinds):
                 issue("unresolved confidence finding has unknown kind", index)
-            key = (source, kind or "", tuple(sorted(owners)))
+            key = (source, kind or "", tuple(sorted(valid_confidence_owners)))
             confidence_unresolved[key] = confidence_unresolved.get(key, 0) + 1
         else:
             issue("reference-confidence resolved flag is not boolean", index)
