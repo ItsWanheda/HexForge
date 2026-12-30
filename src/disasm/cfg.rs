@@ -2249,9 +2249,7 @@ fn build_function(
                             regions,
                             *endianness,
                         ),
-                        FlowKind::ConditionalJump
-                            if is_mips_r6_conditional_link(&instruction) =>
-                        {
+                        FlowKind::ConditionalJump if is_mips_r6_conditional_link(&instruction) => {
                             is_confident_indirect_call_target(
                                 target,
                                 target_architecture,
