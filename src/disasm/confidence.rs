@@ -235,13 +235,11 @@ pub fn analyze(
         reference_findings.push(ReferenceConfidence {
             from: unresolved.instruction_address,
             to: None,
-            kind: Some(match unresolved.flow {
-                FlowKind::Call => XrefKind::Call,
-                FlowKind::Jump | FlowKind::ConditionalJump => XrefKind::Branch,
-                FlowKind::Normal | FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => {
-                    XrefKind::Branch
-                }
-            }),
+            kind: match unresolved.flow {
+                FlowKind::Call => Some(XrefKind::Call),
+                FlowKind::Jump | FlowKind::ConditionalJump => Some(XrefKind::Branch),
+                FlowKind::Normal | FlowKind::Return | FlowKind::Trap | FlowKind::Invalid => None,
+            },
             source_functions: unresolved.function_addresses.clone(),
             target_kind: None,
             score: None,
