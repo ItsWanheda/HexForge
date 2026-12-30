@@ -468,6 +468,34 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
     else:
         issue(-1, "analysis", "call_graph is missing or is not an object")
 
+    resolved_control_flow_kinds = {"call", "tail_call", "branch"}
+    resolved_control_flow_reference_count = sum(
+        count for kind, count in edge_kind_counts.items()
+        if kind in resolved_control_flow_kinds
+    )
+    direct_decoded_control_flow_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("kind") in resolved_control_flow_kinds
+        and edge.get("evidence") == "decoded_control_flow"
+    )
+    constant_propagation_control_flow_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("kind") in resolved_control_flow_kinds
+        and edge.get("evidence") == "constant_propagation"
+    )
+    decoded_memory_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict) and edge.get("evidence") == "decoded_memory_reference"
+    )
+    dataflow_resolved_reference_count = sum(
+        1 for edge in arrays["edges"]
+        if isinstance(edge, dict)
+        and edge.get("evidence") in {
+            "dataflow_symbol_resolution", "dataflow_address_resolution"
+        }
+    )
     return {
         "methodology": "d9-reference-resolution-reliability-v1",
         "function_count": len(functions), **totals,
@@ -1144,6 +1172,11 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         "code_address_target_reference_count": target_kind_counts.get("code_address", 0),
         "unknown_target_reference_count": target_kind_counts.get("unknown", 0),
         "data_reference_count": edge_kind_counts.get("data", 0),
+        "resolved_control_flow_reference_count": resolved_control_flow_reference_count,
+        "direct_decoded_control_flow_reference_count": direct_decoded_control_flow_reference_count,
+        "constant_propagation_control_flow_reference_count": constant_propagation_control_flow_reference_count,
+        "decoded_memory_reference_count": decoded_memory_reference_count,
+        "dataflow_resolved_reference_count": dataflow_resolved_reference_count,
         "edge_kind_counts": dict(sorted(edge_kind_counts.items())),
         "target_kind_counts": dict(sorted(target_kind_counts.items())),
         "node_kind_counts": dict(sorted(node_kind_counts.items())),
@@ -1549,6 +1582,30 @@ def main() -> int:
                 "data_reference_count_delta": (
                     current_references["data_reference_count"]
                     - baseline_references["data_reference_count"]
+                ),
+                "resolved_control_flow_reference_count_delta": (
+                    current_references["resolved_control_flow_reference_count"]
+                    - baseline_references["resolved_control_flow_reference_count"]
+                ),
+                "direct_decoded_control_flow_reference_count_delta": (
+                    current_references["direct_decoded_control_flow_reference_count"]
+                    - baseline_references["direct_decoded_control_flow_reference_count"]
+                ),
+                "constant_propagation_control_flow_reference_count_delta": (
+                    current_references["constant_propagation_control_flow_reference_count"]
+                    - baseline_references["constant_propagation_control_flow_reference_count"]
+                ),
+                "decoded_memory_reference_count_delta": (
+                    current_references["decoded_memory_reference_count"]
+                    - baseline_references["decoded_memory_reference_count"]
+                ),
+                "dataflow_resolved_reference_count_delta": (
+                    current_references["dataflow_resolved_reference_count"]
+                    - baseline_references["dataflow_resolved_reference_count"]
+                ),
+                "resolved_memory_access_missing_edge_count_delta": (
+                    current_references["resolved_memory_access_missing_edge_count"]
+                    - baseline_references["resolved_memory_access_missing_edge_count"]
                 ),
                 "unresolved_control_flow_count_delta": (
                     current_references["unresolved_control_flow_count"]
