@@ -3064,7 +3064,7 @@ mod tests {
             address: 0x5000,
             name: "indirect_recovery_fixture".to_string(),
             source: "test".to_string(),
-            declared_size: None,
+            declared_size: Some(0x44),
             architecture: Some(DisasmArchitecture::Mips32),
         };
 
@@ -3093,6 +3093,50 @@ mod tests {
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
         let indirect_block = blocks.iter().find(|block| block.start == 0x5028).unwrap();
         assert_eq!(indirect_block.successors, vec![0x5038]);
+    }
+
+    #[test]
+    fn mips_branch_likely_annuls_the_slot_on_the_not_taken_path() {
+        use super::propagate_register_constants;
+
+        let mut branch = instruction(0x6000, FlowKind::ConditionalJump, Some(0x6020));
+        branch.size = 4;
+        branch.mnemonic = "beql".to_string();
+        let mut delay_slot = instruction(0x6004, FlowKind::Normal, None);
+        delay_slot.size = 4;
+        delay_slot.mnemonic = "lui".to_string();
+        delay_slot.operands = "$t0, 0x12".to_string();
+        delay_slot.registers_written = vec!["t0".to_string()];
+        let mut annulled_fallthrough = instruction(0x6008, FlowKind::Return, None);
+        annulled_fallthrough.size = 4;
+        let mut taken_target = instruction(0x6020, FlowKind::Return, None);
+        taken_target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x6000, branch),
+            (0x6004, delay_slot),
+            (0x6008, annulled_fallthrough),
+            (0x6020, taken_target),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
+        let branch_block = blocks.iter().find(|block| block.start == 0x6000).unwrap();
+        assert_eq!(branch_block.instructions.len(), 1);
+        assert_eq!(branch_block.successors, vec![0x6004, 0x6008]);
+        assert_eq!(branch_block.edge_kind(0x6004), "conditional_taken_delay_slot");
+        assert_eq!(branch_block.edge_kind(0x6008), "conditional_fallthrough_annulled");
+        let slot_block = blocks.iter().find(|block| block.start == 0x6004).unwrap();
+        assert_eq!(slot_block.instructions.len(), 1);
+        assert_eq!(slot_block.successors, vec![0x6020]);
+        assert_eq!(slot_block.edge_kind(0x6020), "branch_likely_taken");
+
+        let (incoming, limited) =
+            propagate_register_constants(&instructions, 0x6000, DisasmArchitecture::Mips32);
+        assert!(!limited);
+        assert!(
+            !incoming[&0x6008].contains_key("t0"),
+            "the annulled path must not execute the delay-slot write"
+        );
+        assert_eq!(incoming[&0x6020].get("t0"), Some(&0x0012_0000));
     }
 
     #[test]
@@ -3137,6 +3181,90 @@ mod tests {
         assert!(!limited);
         assert_eq!(incoming[&0x2008].get("t0"), Some(&0x0012_0000));
         assert_eq!(incoming[&0x2010].get("t0"), Some(&0x0012_0000));
+    }
+
+    #[test]
+    fn mips_r6_compact_conditional_branch_has_no_delay_slot() {
+        let mut branch = instruction(0x7000, FlowKind::ConditionalJump, Some(0x7010));
+        branch.size = 4;
+        branch.mnemonic = "beqc".to_string();
+        let mut fallthrough = instruction(0x7004, FlowKind::Return, None);
+        fallthrough.size = 4;
+        let mut target = instruction(0x7010, FlowKind::Return, None);
+        target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x7000, branch),
+            (0x7004, fallthrough),
+            (0x7010, target),
+        ]);
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32R6);
+        let entry = blocks.iter().find(|block| block.start == 0x7000).unwrap();
+        assert_eq!(entry.instructions.len(), 1);
+        assert_eq!(entry.successors, vec![0x7004, 0x7010]);
+        assert_eq!(entry.edge_kind(0x7010), "conditional_taken");
+        assert_eq!(entry.edge_kind(0x7004), "conditional_fallthrough");
+    }
+
+    #[test]
+    fn mips_r6_forbidden_slot_cti_does_not_become_a_normal_fallthrough_edge() {
+        let mut branch = instruction(0x7100, FlowKind::ConditionalJump, Some(0x7110));
+        branch.size = 4;
+        branch.mnemonic = "beqc".to_string();
+        let mut forbidden_cti = instruction(0x7104, FlowKind::Jump, Some(0x7120));
+        forbidden_cti.size = 4;
+        forbidden_cti.mnemonic = "jic".to_string();
+        let mut target = instruction(0x7110, FlowKind::Normal, None);
+        target.size = 4;
+        target.mnemonic = "nop".to_string();
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([
+                (0x7100, branch),
+                (0x7104, forbidden_cti),
+                (0x7110, target),
+            ]),
+        };
+        let regions = [CodeRegion {
+            name: "r6-code".to_string(),
+            file_offset: 0,
+            virtual_address: 0x7100,
+            bytes: vec![0; 0x20],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x7100]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Mips32R6,
+        };
+        let seed = FunctionSeed {
+            address: 0x7100,
+            name: "r6_forbidden_slot".to_string(),
+            source: "test".to_string(),
+            declared_size: Some(0x20),
+            architecture: Some(DisasmArchitecture::Mips32R6),
+        };
+        let build = build_function(&context, &seed, 16);
+        assert!(build.instructions.contains_key(&0x7100));
+        assert!(build.instructions.contains_key(&0x7110));
+        assert!(
+            !build.instructions.contains_key(&0x7104),
+            "a CTI in the not-taken forbidden slot must not be followed from this branch"
+        );
+        assert!(build.diagnostics.iter().any(|diagnostic| {
+            diagnostic.contains("forbidden slot")
+                && diagnostic.contains("raises Reserved Instruction")
+        }));
+        let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32R6);
+        let entry = blocks.iter().find(|block| block.start == 0x7100).unwrap();
+        assert_eq!(entry.successors, vec![0x7110]);
+        assert!(entry.instructions[0]
+            .annotations
+            .iter()
+            .any(|annotation| annotation.contains("forbidden-slot")));
     }
 
     #[test]

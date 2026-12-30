@@ -1640,7 +1640,7 @@ mod tests {
 
     #[test]
     fn rejects_inconsistent_executable_machine_and_class_combinations() {
-        use super::{elf_architecture, pe_architecture};
+        use super::{elf_architecture, elf_architecture_with_flags, pe_architecture};
         use crate::disasm::model::DisasmArchitecture;
 
         assert_eq!(
@@ -1705,6 +1705,22 @@ mod tests {
         );
         assert_eq!(elf_architecture(20, true), None);
         assert_eq!(elf_architecture(21, false), None);
+        assert_eq!(
+            elf_architecture_with_flags(8, false, 0x9000_0000),
+            Some(DisasmArchitecture::Mips32R6)
+        );
+        assert_eq!(
+            elf_architecture_with_flags(8, true, 0xA000_0000),
+            Some(DisasmArchitecture::Mips64R6)
+        );
+        assert_eq!(
+            elf_architecture_with_flags(8, false, 0x7000_0000),
+            Some(DisasmArchitecture::Mips32)
+        );
+        assert_eq!(
+            elf_architecture_with_flags(8, true, 0x8000_0000),
+            Some(DisasmArchitecture::Mips64)
+        );
     }
 
     #[test]

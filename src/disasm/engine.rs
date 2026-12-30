@@ -687,6 +687,64 @@ mod tests {
     }
 
     #[test]
+    fn classifies_legacy_and_release_6_mips_control_transfers() {
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32,
+                "beql",
+                "$t0, $t1, 0x1000",
+                &["jump".to_string()]
+            ),
+            FlowKind::ConditionalJump
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32R6,
+                "beql",
+                "$t0, $t1, 0x1000",
+                &["jump".to_string()]
+            ),
+            FlowKind::Invalid
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32R6,
+                "beqc",
+                "$t0, $t1, 0x1000",
+                &["jump".to_string()]
+            ),
+            FlowKind::ConditionalJump
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32R6,
+                "bc",
+                "0x1000",
+                &["jump".to_string()]
+            ),
+            FlowKind::Jump
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32R6,
+                "balc",
+                "0x1000",
+                &["call".to_string()]
+            ),
+            FlowKind::Call
+        );
+        assert_eq!(
+            classify_flow(
+                DisasmArchitecture::Mips32R6,
+                "jic",
+                "$t0, 4",
+                &["jump".to_string()]
+            ),
+            FlowKind::Jump
+        );
+    }
+
+    #[test]
     fn parses_direct_branch_targets_from_common_syntaxes() {
         assert_eq!(parse_direct_target("0x401020"), Some(0x401020));
         assert_eq!(parse_direct_target("#0x800010"), Some(0x800010));
