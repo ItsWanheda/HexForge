@@ -94,3 +94,20 @@ The report records compiler identity/version, target triple when exposed by the 
 The harness never launches the generated fixture. It invokes only the compiler and HexForge's static structure/disassembly commands. It returns a non-zero status if any selected compiler fails to build or its output fails static validation.
 
 **Scope boundary:** this harness validates compiler diversity for the host target selected by each compiler driver. It does not itself configure cross-compilation sysroots, SDKs, ABIs, or target-specific linker environments. Those require explicit compiler/toolchain configuration and are tracked separately from host compiler diversity. A compiler is only counted as validated when its generated binary passes the structural, disassembly, and D7 checks.
+
+
+## D9.3 — optimization resilience harness
+
+The compiler-matrix runner now evaluates each selected compiler at O0, O1, O2, O3, Os, and Oz, plus O2+LTO and Os+LTO when `--include-lto` is requested. Toolchains without a distinct profile are recorded as `unsupported`; they are not silently substituted with a different optimization level. For MSVC, O0/O1/O2/O3 map to the available /Od, /O1, /O2, and /Ox switches; MSVC size-optimization profiles are explicitly unsupported by this harness. clang-cl uses its /Os and /Oz switches. GNU-style drivers receive case-preserving -O* flags and -flto for LTO profiles.
+
+Example:
+
+```bash
+python tests/validate_compiler_diversity.py --compiler gcc --compiler clang --include-lto
+```
+
+Every successful output is statically inspected through structure and disassembly commands and checked against D7's cross-layer invariants. The report records compiler/version/target, exact command, profile, source and binary hashes, format/architecture, function/instruction counts, D7 results, and count deltas against that compiler's O0 baseline. A missing O0 baseline is reported rather than inferred.
+
+**Interpretation boundary:** changes in recovered function or instruction counts are observations, not automatic failures. Inlining, dead-code elimination, tail-call conversion, outlining, identical-code folding, and linker/LTO transformations can legitimately change binary structure. D7 consistency is not semantic equivalence to source ground truth. This harness does not yet label individual expected functions/edges/references or prove optimization-invariant semantic recovery. Unsupported profiles are distinct from build/analysis failures. Generated binaries are never executed.
+
+**Execution evidence:** the harness extension has not been run in this implementation pass. No compiler/profile is claimed as empirically validated here; actual toolchain execution and independent semantic ground truth remain outstanding.
