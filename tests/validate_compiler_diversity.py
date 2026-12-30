@@ -2046,6 +2046,12 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
             f"{binary.name}: malformed reference-resolution report: "
             f"{json.dumps(reference_resolution['structural_issue_examples'], sort_keys=True)}"
         )
+    cross_layer_consistency = cross_layer_consistency_metrics(analysis, binary.name)
+    if cross_layer_consistency["structural_issue_count"]:
+        raise RuntimeError(
+            f"{binary.name}: cross-layer consistency contradictions: "
+            f"{json.dumps(cross_layer_consistency['structural_issue_examples'], sort_keys=True)}"
+        )
     control_flow = control_flow_metrics(analysis, binary.name)
     if control_flow["structural_issue_count"]:
         raise RuntimeError(
@@ -2089,6 +2095,7 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "function_boundaries": boundaries,
         "control_flow": control_flow,
         "reference_resolution": reference_resolution,
+        "cross_layer_consistency": cross_layer_consistency,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
@@ -2310,6 +2317,56 @@ def main() -> int:
                     "function matching or semantic equivalence is inferred from aggregate deltas."
                 ),
             }
+            current_layers = current["cross_layer_consistency"]
+            baseline_layers = reference["cross_layer_consistency"]
+            item["comparison"]["cross_layer_consistency"] = {
+                "baseline_profile": "O0",
+                "call_graph_function_edge_count_delta": (
+                    current_layers["call_graph_function_edge_count"]
+                    - baseline_layers["call_graph_function_edge_count"]
+                ),
+                "call_graph_import_edge_count_delta": (
+                    current_layers["call_graph_import_edge_count"]
+                    - baseline_layers["call_graph_import_edge_count"]
+                ),
+                "call_graph_component_count_delta": (
+                    current_layers["call_graph_component_count"]
+                    - baseline_layers["call_graph_component_count"]
+                ),
+                "call_graph_recursive_function_count_delta": (
+                    current_layers["call_graph_recursive_function_count"]
+                    - baseline_layers["call_graph_recursive_function_count"]
+                ),
+                "call_graph_reachable_function_count_delta": (
+                    current_layers["call_graph_reachable_function_count"]
+                    - baseline_layers["call_graph_reachable_function_count"]
+                ),
+                "call_graph_unresolved_call_count_delta": (
+                    current_layers["call_graph_unresolved_call_count"]
+                    - baseline_layers["call_graph_unresolved_call_count"]
+                ),
+                "call_graph_missing_site_count_delta": (
+                    current_layers["call_graph_missing_site_count"]
+                    - baseline_layers["call_graph_missing_site_count"]
+                ),
+                "d7_finding_count_delta": (
+                    current_layers["d7_finding_count"] - baseline_layers["d7_finding_count"]
+                ),
+                "d7_error_count_delta": (
+                    current_layers["d7_severity_counts"]["error"]
+                    - baseline_layers["d7_severity_counts"]["error"]
+                ),
+                "d7_warning_count_delta": (
+                    current_layers["d7_severity_counts"]["warning"]
+                    - baseline_layers["d7_severity_counts"]["warning"]
+                ),
+                "interpretation": (
+                    "Changes in graph topology, reachability, recursion, or warning counts are "
+                    "observations across compiler/optimization outputs, not automatically defects. "
+                    "Inlining, dead-code elimination, tail-call conversion, symbol/relocation "
+                    "changes, and compiler lowering can legitimately change the recovered graph."
+                ),
+            }
             current_references = current["reference_resolution"]
             baseline_references = reference["reference_resolution"]
             reference_maps = (
@@ -2435,7 +2492,7 @@ def main() -> int:
 
     report = {
         "schema_version": 1,
-        "methodology": "d9-reference-resolution-reliability-v1",
+        "methodology": "d9-cross-layer-consistency-v1",
         "source": str(source.relative_to(repository)),
         "source_sha256": sha256(source),
         "hexforge": str(hexforge),
@@ -2446,10 +2503,10 @@ def main() -> int:
         "failed_profile_count": len(failures),
         "results": records,
         "interpretation": (
-            "Each compiler/optimization profile is analyzed independently. CFG and reference "
-            "report structure are reconciled across xref, data-flow, and D6 confidence layers. "
-            "Unresolved targets, unknown classifications, truncation, and optimization-driven "
-            "changes remain explicit. These checks do not prove source-level semantic completeness."
+            "Each compiler/optimization profile is analyzed independently. CFG, data-flow, xref, "
+            "call graph, D6 confidence, and D7 validation inventories are reconciled. Unresolved "
+            "targets, D7 warnings, unknown classifications, truncation, and optimization-driven "
+            "changes remain explicit. These checks do not prove source-level semantic correctness."
         ),
     }
     report_path = output_dir / "compiler-matrix.json"
