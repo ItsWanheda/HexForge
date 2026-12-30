@@ -1007,9 +1007,13 @@ mod tests {
         for source in [
             "direct-call",
             "indirect-register-call",
-            "cfg-constant-indirect-call",
         ] {
-            assert_eq!(function(source).discovery_confidence(), "medium");
+            assert_eq!(function(source).discovery_confidence(), "high");
+        }
+        assert_eq!(
+            function("cfg-constant-indirect-call").discovery_confidence(),
+            "high"
+        );
         }
         assert_eq!(function("prologue-heuristic").discovery_confidence(), "low");
         assert_eq!(function("unclassified").discovery_confidence(), "unknown");
@@ -1020,16 +1024,17 @@ mod tests {
         let json = function("prologue-heuristic").json().to_json();
         assert!(json.contains("\"confidence\":\"low\""));
         assert!(json.contains("\"discovery\":\"prologue-heuristic\""));
-        assert!(json.contains("architecture-specific prologue signature matched"));
-        assert!(json.contains("no symbol or declared function size corroborates this boundary"));
+        assert!(json.contains("architecture-specific function-entry signature matched"));
+        assert!(json.contains("no symbol, call-site, or declared-size evidence corroborates this boundary"));
     }
 
     #[test]
     fn cfg_resolved_indirect_calls_are_not_mislabeled_unknown() {
         let function = function("cfg-constant-indirect-call");
-        assert_eq!(function.discovery_confidence(), "medium");
+        assert_eq!(function.discovery_confidence_score(), 88);
+        assert_eq!(function.discovery_confidence(), "high");
         let json = function.json().to_json();
-        assert!(json.contains("\"confidence\":\"medium\""));
+        assert!(json.contains("\"confidence\":\"high\""));
         assert!(json.contains("all incoming paths agreed on the target register value"));
     }
 
@@ -1069,7 +1074,7 @@ mod tests {
         assert_eq!(function.discovery_confidence(), "low");
         assert_eq!(function.decoded_end_address(), Some(0x1003));
         assert_eq!(function.recovered_size(), Some(3));
-        let json = function.json().stringify();
+        let json = function.json().to_json();
         assert!(json.contains("\"confidence_score\":42"));
         assert!(json.contains("\"boundary_end\":4099"));
         assert!(json.contains("\"recovered_size\":3"));

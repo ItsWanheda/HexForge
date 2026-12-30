@@ -5146,7 +5146,7 @@ mod tests {
         assert!(report
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.contains("lower-confidence")));
+            .any(|diagnostic| diagnostic.contains("low confidence")));
     }
  
     #[test]
