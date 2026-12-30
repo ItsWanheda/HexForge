@@ -633,9 +633,9 @@ fn resolve_indirect_register_target_from_constants(
             .split(',')
             .map(str::trim)
             .collect::<Vec<_>>();
-        let register = normalize_register_operand(*operands.first()?)?;
+        let register = normalize_register_operand(operands.first()?)?;
         let base = *constants.get(&register)?;
-        let displacement = parse_signed_immediate_cfg(*operands.get(1)?)?;
+        let displacement = parse_signed_immediate_cfg(operands.get(1)?)?;
         return add_signed_cfg(base, displacement)
             .map(|target| normalize_pointer_value(target, architecture));
     }
@@ -1089,7 +1089,6 @@ fn resolve_target_architecture(
         .split(',')
         .map(str::trim)
         .collect::<Vec<_>>();
-    let first = operands.first().copied().unwrap_or_default();
     let last = operands.last().copied().unwrap_or_default();
     let is_register_target = normalize_register_operand(last).is_some();
 
@@ -1527,13 +1526,15 @@ fn build_function(
                     let target_is_current_function = is_recoverable_internal_target(
                         target,
                         address,
-                        seed.address,
-                        declared_end,
-                        known_function_starts,
-                        regions,
                         target_architecture,
                         result.instructions.contains_key(&target),
-                        *endianness,
+                        &InternalTargetPolicy {
+                            function_start: seed.address,
+                            declared_end,
+                            known_function_starts,
+                            regions,
+                            endianness: *endianness,
+                        },
                     );
                     let admissible = match instruction.flow {
                         FlowKind::Call => is_confident_indirect_call_target(
@@ -2004,13 +2005,15 @@ fn build_function(
                     let current_function_target = is_recoverable_internal_target(
                         target,
                         address,
-                        seed.address,
-                        declared_end,
-                        known_function_starts,
-                        regions,
                         target_architecture,
                         result.instructions.contains_key(&target),
-                        *endianness,
+                        &InternalTargetPolicy {
+                            function_start: seed.address,
+                            declared_end,
+                            known_function_starts,
+                            regions,
+                            endianness: *endianness,
+                        },
                     );
                     let admissible = match instruction.flow {
                         FlowKind::Call => is_confident_indirect_call_target(
@@ -2243,35 +2246,48 @@ fn has_prologue_evidence(
         .is_some_and(|bytes| looks_like_prologue(architecture, bytes, endianness))
 }
 
+struct InternalTargetPolicy<'a> {
+    function_start: u64,
+    declared_end: Option<u64>,
+    known_function_starts: &'a HashSet<u64>,
+    regions: &'a [CodeRegion],
+    endianness: Endianness,
+}
+
 fn is_recoverable_internal_target(
     target: u64,
     source: u64,
-    function_start: u64,
-    declared_end: Option<u64>,
-    known_function_starts: &HashSet<u64>,
-    regions: &[CodeRegion],
     architecture: DisasmArchitecture,
     already_decoded: bool,
-    endianness: Endianness,
+    policy: &InternalTargetPolicy<'_>,
 ) -> bool {
-    if target < function_start
-        || declared_end.is_some_and(|end| target >= end)
-        || (target != function_start && known_function_starts.contains(&target))
+    if target < policy.function_start
+        || policy.declared_end.is_some_and(|end| target >= end)
+        || (target != policy.function_start
+            && policy.known_function_starts.contains(&target))
         || !is_aligned_code_target(target, architecture)
     {
         return false;
     }
 
     if !matches!(
-        (find_region(regions, source), find_region(regions, target)),
+        (
+            find_region(policy.regions, source),
+            find_region(policy.regions, target)
+        ),
         (Some(source_region), Some(target_region)) if std::ptr::eq(source_region, target_region)
     ) {
         return false;
     }
 
-    target == function_start
+    target == policy.function_start
         || already_decoded
-        || has_prologue_evidence(target, architecture, regions, endianness)
+        || has_prologue_evidence(
+            target,
+            architecture,
+            policy.regions,
+            policy.endianness,
+        )
 }
 
 fn is_confident_indirect_call_target(
@@ -2359,10 +2375,10 @@ fn form_basic_blocks(
                 }
                 if let Some(next) = instruction.next_address() {
                     if has_mips_delayed_branch(architecture, instruction) {
-                        if is_mips_branch_likely(instruction) {
-                            if instructions.contains_key(&next) {
-                                leaders.insert(next);
-                            }
+                        if is_mips_branch_likely(instruction)
+                            && instructions.contains_key(&next)
+                        {
+                            leaders.insert(next);
                         }
                         if let Some(after_slot) = instructions
                             .get(&next)
