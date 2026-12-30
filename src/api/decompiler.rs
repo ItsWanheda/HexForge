@@ -409,10 +409,13 @@ fn decompile_function(
     let mut diagnostics = Vec::new();
     if !matches!(
         architecture,
-        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
+        DisasmArchitecture::X86_16
+            | DisasmArchitecture::X86_32
+            | DisasmArchitecture::X86_64
+            | DisasmArchitecture::Aarch64
     ) {
         diagnostics.push(format!(
-            "native semantic lifting is currently implemented for x86 only; non-control-flow {} instructions are retained as opaque IL. Use --engine ghidra for architecture-wide decompilation.",
+            "native semantic lifting is currently implemented for x86 and an AArch64 subset; non-control-flow {} instructions are retained as opaque IL. Use --engine ghidra for broader architecture coverage.",
             architecture.label()
         ));
     }
@@ -568,6 +571,7 @@ fn lift_instruction(
         architecture,
         DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
     );
+    let is_aarch64 = architecture == DisasmArchitecture::Aarch64;
     let operation = match instruction.flow {
         FlowKind::Return => LlilOperation::Return,
         FlowKind::ConditionalJump => LlilOperation::ConditionalBranch {
@@ -585,12 +589,20 @@ fn lift_instruction(
                 })
                 .unwrap_or_else(|| operand(0)),
         },
-        _ if !is_x86 => LlilOperation::Opaque {
+        _ if !is_x86 && !is_aarch64 => LlilOperation::Opaque {
             mnemonic,
             operands: raw,
         },
         _ => match mnemonic.as_str() {
-            "mov" | "movabs" | "movzx" | "movsx" | "movsxd" | "lea" => {
+            _ if is_aarch64 && mnemonic.starts_with("ldr") => LlilOperation::Assign {
+                destination: operand(0),
+                source: operand(1),
+            },
+            _ if is_aarch64 && mnemonic.starts_with("str") => LlilOperation::Assign {
+                destination: operand(1),
+                source: operand(0),
+            },
+            "mov" | "movabs" | "movzx" | "movsx" | "movsxd" | "lea" | "adr" | "adrp" => {
                 let source = if mnemonic == "lea" {
                     IlOperand::Symbol {
                         name: format!(
@@ -632,24 +644,40 @@ fn lift_instruction(
                         .unwrap_or(0) as i64,
                 }
             }
-            "add" | "sub" | "imul" | "mul" | "and" | "or" | "xor" | "shl" | "sal" | "shr"
-            | "sar" | "rol" | "ror" => LlilOperation::Binary {
-                destination: destination.clone(),
-                operator: match mnemonic.as_str() {
-                    "add" => "+",
-                    "sub" => "-",
-                    "imul" | "mul" => "*",
-                    "and" => "&",
-                    "or" => "|",
-                    "xor" => "^",
-                    "shl" | "sal" => "<<",
-                    "shr" | "sar" => ">>",
-                    "rol" => "rotate_left",
-                    _ => "rotate_right",
+            "sub" if is_aarch64 && raw.starts_with("sp,") => LlilOperation::StackAdjust {
+                delta: -parse_immediate(parts.get(2).map(String::as_str).unwrap_or("0"))
+                    .unwrap_or(0) as i64,
+            },
+            "add" if is_aarch64 && raw.starts_with("sp,") => LlilOperation::StackAdjust {
+                delta: parse_immediate(parts.get(2).map(String::as_str).unwrap_or("0"))
+                    .unwrap_or(0) as i64,
+            },
+            "add" | "sub" | "imul" | "mul" | "and" | "or" | "orr" | "xor" | "eor"
+            | "shl" | "sal" | "lsl" | "shr" | "lsr" | "sar" | "asr" | "rol" | "ror" => {
+                let (left, right) = if is_aarch64 {
+                    (operand(1), operand(2))
+                } else {
+                    (destination.clone(), source)
+                };
+                LlilOperation::Binary {
+                    destination: destination.clone(),
+                    operator: match mnemonic.as_str() {
+                        "add" => "+",
+                        "sub" => "-",
+                        "imul" | "mul" => "*",
+                        "and" => "&",
+                        "or" | "orr" => "|",
+                        "xor" | "eor" => "^",
+                        "shl" | "sal" | "lsl" => "<<",
+                        "shr" | "lsr" => ">>u",
+                        "sar" | "asr" => ">>",
+                        "rol" => "rotate_left",
+                        _ => "rotate_right",
+                    }
+                    .to_string(),
+                    left,
+                    right,
                 }
-                .to_string(),
-                left: destination,
-                right: source,
             },
             "inc" | "dec" => LlilOperation::Binary {
                 destination: destination.clone(),
@@ -661,7 +689,7 @@ fn lift_instruction(
                 left: destination,
                 right: IlOperand::Immediate { value: 1 },
             },
-            "neg" | "not" => LlilOperation::Unary {
+            "neg" | "not" | "mvn" => LlilOperation::Unary {
                 destination: destination.clone(),
                 operator: if mnemonic == "neg" {
                     "-".to_string()
@@ -670,10 +698,10 @@ fn lift_instruction(
                 },
                 value: destination,
             },
-            "cmp" | "test" => LlilOperation::Compare {
+            "cmp" | "test" | "tst" => LlilOperation::Compare {
                 left: destination,
                 right: source,
-                test: mnemonic == "test",
+                test: mnemonic == "test" || mnemonic == "tst",
             },
             "push" => LlilOperation::Push { value: destination },
             "pop" => LlilOperation::Pop { destination },
@@ -897,6 +925,10 @@ fn fold_binary(operator: &str, left: i128, right: i128) -> Option<i128> {
         ">>" => u32::try_from(right)
             .ok()
             .and_then(|shift| left.checked_shr(shift)),
+        ">>u" if left >= 0 => u32::try_from(right)
+            .ok()
+            .and_then(|shift| left.checked_shr(shift)),
+        ">>u" => None,
         _ => None,
     }
 }
@@ -979,6 +1011,16 @@ fn update_constant_environment(
     }
 }
 
+fn return_register(architecture: DisasmArchitecture) -> &'static str {
+    match architecture {
+        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 => "eax",
+        DisasmArchitecture::X86_64 => "rax",
+        DisasmArchitecture::Aarch64 => "x0",
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb => "r0",
+        _ => "rax",
+    }
+}
+
 fn lower_to_hlil(
     middle: &MediumLevelFunction,
     signature: &str,
@@ -1040,7 +1082,7 @@ fn lower_to_hlil(
                         MlilOperation::Return { expression } => {
                             let return_expression = expression.clone().or_else(|| {
                                 if has_return_value {
-                                    Some(register_variable("rax", architecture))
+                                    Some(register_variable(return_register(architecture), architecture))
                                 } else {
                                     None
                                 }
@@ -1471,6 +1513,7 @@ fn infer_stack_arguments(
 ) -> Vec<(String, u16)> {
     let minimum_offset = match architecture {
         DisasmArchitecture::X86_32 => 8,
+        DisasmArchitecture::Aarch64 => 0x10,
         DisasmArchitecture::X86_64 if format.to_ascii_lowercase().contains("pe") => 0x30,
         DisasmArchitecture::X86_64 => 0x10,
         _ => return Vec::new(),
@@ -1485,7 +1528,7 @@ fn infer_stack_arguments(
                     width_bits,
                 } = operand
                 {
-                    if matches!(base.as_str(), "rbp" | "ebp")
+                    if matches!(base.as_str(), "rbp" | "ebp" | "x29")
                         && *offset >= minimum_offset
                         && *offset <= 0x200
                     {
@@ -1554,9 +1597,8 @@ fn infer_abi_values(
         }
         DisasmArchitecture::X86_64 => vec!["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
         DisasmArchitecture::X86_32 => vec![],
-        DisasmArchitecture::Arm | DisasmArchitecture::Thumb | DisasmArchitecture::Aarch64 => {
-            vec!["r0", "r1", "r2", "r3"]
-        }
+        DisasmArchitecture::Aarch64 => vec!["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"],
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb => vec!["r0", "r1", "r2", "r3"],
         _ => vec![],
     };
     let mut written = BTreeSet::new();
@@ -1573,7 +1615,7 @@ fn infer_abi_values(
             for register in &instruction.registers_written {
                 let canonical = canonical_register(register, architecture);
                 written.insert(canonical.clone());
-                if matches!(canonical.as_str(), "rax" | "eax" | "r0") {
+                if matches!(canonical.as_str(), "rax" | "eax" | "r0" | "x0") {
                     return_value = true;
                 }
             }
@@ -1590,16 +1632,20 @@ fn infer_abi_values(
 fn branch_condition(condition: &str, compare: Option<&(String, String, bool)>) -> String {
     let mnemonic = condition.to_ascii_lowercase();
     let operator = match mnemonic.as_str() {
-        "je" | "jz" => "==",
-        "jne" | "jnz" => "!=",
-        "jg" | "jnle" => ">",
-        "jge" | "jnl" => ">=",
-        "jl" | "jnge" => "<",
-        "jle" | "jng" => "<=",
-        "ja" | "jnbe" => "> (unsigned)",
-        "jae" | "jnb" | "jnc" => ">= (unsigned)",
-        "jb" | "jnae" | "jc" => "< (unsigned)",
-        "jbe" | "jna" => "<= (unsigned)",
+        "je" | "jz" | "b.eq" => "==",
+        "jne" | "jnz" | "b.ne" => "!=",
+        "jg" | "jnle" | "b.gt" => ">",
+        "jge" | "jnl" | "b.ge" => ">=",
+        "jl" | "jnge" | "b.lt" => "<",
+        "jle" | "jng" | "b.le" => "<=",
+        "ja" | "jnbe" | "b.hi" => "> (unsigned)",
+        "jae" | "jnb" | "jnc" | "b.hs" | "b.cs" => ">= (unsigned)",
+        "jb" | "jnae" | "jc" | "b.lo" | "b.cc" => "< (unsigned)",
+        "jbe" | "jna" | "b.ls" => "<= (unsigned)",
+        "b.mi" => "negative",
+        "b.pl" => "nonnegative",
+        "b.vs" => "overflow",
+        "b.vc" => "no_overflow",
         "jo" => "overflow",
         "jno" => "no_overflow",
         "js" => "negative",
@@ -1610,7 +1656,7 @@ fn branch_condition(condition: &str, compare: Option<&(String, String, bool)>) -
     };
     if let Some((left, right, test)) = compare {
         if *test {
-            let op = if matches!(mnemonic.as_str(), "je" | "jz") {
+            let op = if matches!(mnemonic.as_str(), "je" | "jz" | "b.eq") {
                 "=="
             } else {
                 "!="
@@ -1697,19 +1743,21 @@ fn parse_stack_expression(expression: &str) -> Option<(String, i64)> {
         .chars()
         .filter(|character| !character.is_whitespace())
         .collect::<String>();
-    for base in ["rbp", "ebp", "bp", "rsp", "esp", "sp"] {
+    for base in ["rbp", "ebp", "bp", "rsp", "esp", "x29", "sp"] {
         if let Some(rest) = compact.strip_prefix(base) {
             if rest.is_empty() {
                 return Some((base.to_string(), 0));
             }
+            let rest = rest.strip_prefix(',').unwrap_or(rest);
+            let rest = rest.strip_prefix('#').unwrap_or(rest);
             let (sign, number) = if let Some(value) = rest.strip_prefix('+') {
                 (1_i64, value)
             } else if let Some(value) = rest.strip_prefix('-') {
                 (-1_i64, value)
             } else {
-                continue;
+                (1_i64, rest)
             };
-            let value = parse_immediate(number)?;
+            let value = if number.is_empty() { 0 } else { parse_immediate(number)? };
             let value = i64::try_from(value).ok()?.checked_mul(sign)?;
             return Some((base.to_string(), value));
         }
@@ -1718,7 +1766,7 @@ fn parse_stack_expression(expression: &str) -> Option<(String, i64)> {
 }
 
 fn parse_immediate(text: &str) -> Option<i128> {
-    let text = text.trim().trim_end_matches(',');
+    let text = text.trim().trim_end_matches(',').trim_start_matches('#');
     if let Some(value) = text
         .strip_prefix("-0x")
         .or_else(|| text.strip_prefix("-0X"))
@@ -1761,11 +1809,17 @@ fn register_operand(register: &str, fallback_width: u16) -> IlOperand {
 
 fn is_register(register: &str) -> bool {
     let register = register.trim();
+    if let Some(number) = register.strip_prefix('x').or_else(|| register.strip_prefix('w')) {
+        if number.parse::<u8>().is_ok_and(|value| value <= 30) {
+            return true;
+        }
+    }
     let fixed = [
         "rax", "eax", "ax", "al", "ah", "rbx", "ebx", "bx", "bl", "bh", "rcx", "ecx", "cx", "cl",
         "ch", "rdx", "edx", "dx", "dl", "dh", "rsi", "esi", "si", "sil", "rdi", "edi", "di", "dil",
         "rbp", "ebp", "bp", "rsp", "esp", "sp", "spl", "rip", "eip", "ip", "eflags", "rflags",
         "cs", "ss", "ds", "es", "fs", "gs", "xmm0", "xmm1", "xmm2", "xmm3",
+        "sp", "wsp", "xzr", "wzr", "fp", "lr", "nzcv",
     ];
     fixed.contains(&register)
         || (register.len() >= 2
@@ -1778,7 +1832,16 @@ fn is_register(register: &str) -> bool {
 
 fn register_width(register: &str) -> Option<u16> {
     let register = register.trim();
-    if register.ends_with('b')
+    if register.starts_with('w') && register[1..].parse::<u8>().is_ok_and(|value| value <= 30)
+        || matches!(register, "wsp" | "wzr")
+    {
+        Some(32)
+    } else if register.starts_with('x')
+        && register[1..].parse::<u8>().is_ok_and(|value| value <= 30)
+        || matches!(register, "sp" | "xzr" | "fp" | "lr")
+    {
+        Some(64)
+    } else if register.ends_with('b')
         || matches!(
             register,
             "al" | "ah" | "bl" | "bh" | "cl" | "ch" | "dl" | "dh" | "sil" | "dil" | "spl"
@@ -1808,6 +1871,18 @@ fn register_width(register: &str) -> Option<u16> {
 
 fn canonical_register(register: &str, architecture: DisasmArchitecture) -> String {
     let register = register.trim().to_ascii_lowercase();
+    if architecture == DisasmArchitecture::Aarch64 {
+        if register == "wsp" { return "sp".to_string(); }
+        if register == "wzr" { return "xzr".to_string(); }
+        if register == "fp" { return "x29".to_string(); }
+        if register == "lr" { return "x30".to_string(); }
+        if let Some(number) = register.strip_prefix('w') {
+            if number.parse::<u8>().is_ok_and(|value| value <= 30) {
+                return format!("x{number}");
+            }
+        }
+        return register;
+    }
     let is_64 = architecture == DisasmArchitecture::X86_64;
     let base = match register.as_str() {
         "rax" | "eax" | "ax" | "al" | "ah" => "a",
@@ -1855,15 +1930,18 @@ fn register_variable(register: &str, architecture: DisasmArchitecture) -> String
         "rdx" | "edx" => "reg_rdx".to_string(),
         "rsi" | "esi" => "reg_rsi".to_string(),
         "rdi" | "edi" => "reg_rdi".to_string(),
-        "rbp" | "ebp" => "frame_pointer".to_string(),
-        "rsp" | "esp" => "stack_pointer".to_string(),
+        "rbp" | "ebp" | "x29" => "frame_pointer".to_string(),
+        "rsp" | "esp" | "sp" => "stack_pointer".to_string(),
+        "x30" => "link_register".to_string(),
         "rip" | "eip" => "instruction_pointer".to_string(),
         other => format!("reg_{other}"),
     }
 }
 
-fn stack_variable(_base: &str, offset: i64) -> String {
-    if offset >= 0 {
+fn stack_variable(base: &str, offset: i64) -> String {
+    if matches!(base, "rsp" | "esp" | "sp") {
+        format!("stack_{:X}", offset.unsigned_abs())
+    } else if offset >= 0 {
         format!("arg_{:X}", offset as u64)
     } else {
         format!("local_{:X}", offset.unsigned_abs())
@@ -2305,6 +2383,72 @@ mod tests {
     }
 
     #[test]
+    fn aarch64_native_lifter_recovers_register_arithmetic_conditions_and_return() {
+        let mut input = report();
+        input.architecture = DisasmArchitecture::Aarch64;
+        input.functions[0].architecture = DisasmArchitecture::Aarch64;
+        input.functions[0].blocks[0].instructions = vec![
+            instruction(
+                0x1000,
+                "mov",
+                "x0, x1",
+                FlowKind::Normal,
+                None,
+                &["x1"],
+                &["x0"],
+            ),
+            instruction(
+                0x1001,
+                "add",
+                "x0, x0, #1",
+                FlowKind::Normal,
+                None,
+                &["x0"],
+                &["x0"],
+            ),
+            instruction(
+                0x1002,
+                "cmp",
+                "x0, #10",
+                FlowKind::Normal,
+                None,
+                &["x0"],
+                &[],
+            ),
+            instruction(
+                0x1003,
+                "b.lt",
+                "0x1010",
+                FlowKind::ConditionalJump,
+                Some(0x1010),
+                &[],
+                &[],
+            ),
+            instruction(
+                0x1004,
+                "ret",
+                "",
+                FlowKind::Return,
+                None,
+                &["x0"],
+                &[],
+            ),
+        ];
+        let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
+        let function = &result.functions[0];
+        assert!(function.diagnostics.is_empty());
+        assert!(function.signature.contains("uint64_t arg0"));
+        assert!(function.pseudocode.contains("reg_x0 = arg0;"));
+        assert!(function.pseudocode.contains("reg_x0 = reg_x0 + 1;"));
+        assert!(function.pseudocode.contains("if ((reg_x0 < 10))"));
+        assert!(function.pseudocode.contains("return reg_x0;"));
+        assert_eq!(
+            function.llil.as_ref().unwrap().architecture,
+            "aarch64"
+        );
+    }
+
+    #[test]
     fn project_prototype_and_label_override_heuristic_signature() {
         let mut hints = DecompileHints::default();
         hints.labels.insert(0x1000, "validated_entry".to_string());
@@ -2403,6 +2547,15 @@ mod tests {
             IlOperand::Memory { .. }
         ));
         assert_eq!(split_operands("rax, qword ptr [rbp + 0x8], 4").len(), 3);
+        assert!(matches!(
+            parse_operand("qword ptr [x29, #-0x10]", 0),
+            IlOperand::StackSlot { base, offset: -16, width_bits: 64 }
+                if base == "x29"
+        ));
+        assert!(matches!(
+            parse_operand("#0x10", 0),
+            IlOperand::Immediate { value: 16 }
+        ));
     }
 
     #[test]
