@@ -618,7 +618,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if not valid_address(source) or not valid_address(target):
             issue("reference edge has an invalid source or target address", index)
             continue
-        if not isinstance(kind, str) or not isinstance(kind, str) or kind not in edge_kinds:
+        if not isinstance(kind, str) or kind not in edge_kinds:
             issue(f"reference edge has unknown kind {kind!r}", index)
             continue
         key = (source, target, kind)
@@ -695,7 +695,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         if (
             not valid_address(source) or source not in function_addresses
             or not valid_address(target) or target not in function_addresses
-            or kind not in edge_kinds
+            or not isinstance(kind, str) or kind not in edge_kinds
         ):
             issue("function relationship has invalid endpoints or kind", index)
             continue
@@ -977,7 +977,10 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                     and (edge.get("from"), edge.get("to"), edge.get("kind")) == key
                 )
                 if (
-                    set(valid_confidence_owners) != set(matching_edge.get("source_functions", []))
+                    set(valid_confidence_owners) != {
+                        owner for owner in matching_edge.get("source_functions", [])
+                        if valid_address(owner) and owner in function_addresses
+                    }
                     or target_kind != matching_edge.get("target_kind")
                 ):
                     issue("resolved confidence finding disagrees with its reference edge", index)
