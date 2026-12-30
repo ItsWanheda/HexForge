@@ -83,28 +83,29 @@ def json_shape_metrics(output: str) -> dict[str, Any] | None:
     functions = document.get("functions")
     xrefs = document.get("cross_reference_analysis")
     call_graph = document.get("call_graph")
-    blocks = sum(
-        len(function.get("blocks", []))
-        for function in functions
-        if isinstance(function, dict) and isinstance(function.get("blocks"), list)
-    ) if isinstance(functions, list) else None
-    instructions = sum(
-        len(block.get("instructions", []))
-        for function in functions if isinstance(function, dict)
-        for block in function.get("blocks", [])
-        if isinstance(function.get("blocks"), list) and isinstance(block, dict)
-        and isinstance(block.get("instructions"), list)
-    ) if isinstance(functions, list) else None
+    block_count = instruction_count = None
+    if isinstance(functions, list):
+        block_count = 0
+        instruction_count = 0
+        for function in functions:
+            if not isinstance(function, dict):
+                continue
+            blocks = function.get("blocks")
+            if not isinstance(blocks, list):
+                continue
+            block_count += len(blocks)
+            for block in blocks:
+                if isinstance(block, dict) and isinstance(block.get("instructions"), list):
+                    instruction_count += len(block["instructions"])
     return {
         "function_count": document.get("function_count", len(functions) if isinstance(functions, list) else None),
-        "block_count": document.get("block_count", blocks),
-        "instruction_count": document.get("instruction_count", instructions),
+        "block_count": document.get("block_count", block_count),
+        "instruction_count": document.get("instruction_count", instruction_count),
         "xref_node_count": xrefs.get("node_count") if isinstance(xrefs, dict) else None,
         "xref_edge_count": xrefs.get("edge_count") if isinstance(xrefs, dict) else None,
         "call_graph_node_count": call_graph.get("node_count") if isinstance(call_graph, dict) else None,
         "call_graph_edge_count": call_graph.get("edge_count") if isinstance(call_graph, dict) else None,
     }
-
 
 def run_once(command: list[str], timeout: float, sample_memory: bool) -> dict[str, Any]:
     started = time.perf_counter()
