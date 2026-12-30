@@ -889,7 +889,10 @@ impl AnalysisReport {
             };
             let confidence = node
                 .confidence_score
-                .map(|score| format!("\\nconfidence {score}/100"))
+                .map(|score| {
+                    let level = node.confidence_level.as_deref().unwrap_or("unknown");
+                    format!("\\nconfidence {score}/100 ({level})")
+                })
                 .unwrap_or_default();
             let recursive = if node.recursive { ",peripheries=2" } else { "" };
             output.push_str(&format!(
