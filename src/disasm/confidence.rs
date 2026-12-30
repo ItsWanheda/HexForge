@@ -1570,5 +1570,9 @@ mod tests {
         assert!(json.contains("supporting"));
         assert!(json.contains("truncated"));
         assert!(output.text_summary().contains("Evidence confidence:"));
+
+        let report_json = input.json().to_json();
+        assert!(report_json.contains("\\"analysis_confidence\\""));
+        assert!(input.text().contains("Evidence confidence:"));
     }
 }
