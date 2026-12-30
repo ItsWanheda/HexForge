@@ -134,6 +134,7 @@ def make_valid_analysis() -> dict:
             "truncated": False,
         },
         "data_flow": {
+            "schema_version": 1,
             "function_count": 2,
             "memory_access_count": 4,
             "functions": [
@@ -172,6 +173,7 @@ def make_valid_analysis() -> dict:
             "truncated": False,
         },
         "analysis_confidence": {
+            "methodology_version": "d6-evidence-v1",
             "summary": {
                 "reference_count": 7, "resolved_reference_count": 5,
                 "reference_high": 0, "reference_medium": 5,
