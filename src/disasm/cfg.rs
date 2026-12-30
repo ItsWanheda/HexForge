@@ -361,6 +361,14 @@ fn discover_prologue_seeds(
                         valid_sequence = false;
                         break;
                     }
+                    if known_function_starts.contains(&next_address)
+                        || covered_ranges
+                            .iter()
+                            .any(|(start, end)| next_address >= *start && next_address < *end)
+                    {
+                        valid_sequence = false;
+                        break;
+                    }
                     scan_address = next_address;
                     scan_offset = next_offset;
                 }
