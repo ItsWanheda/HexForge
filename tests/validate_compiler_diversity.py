@@ -1221,7 +1221,6 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "function_boundaries": boundaries,
         "control_flow": control_flow,
         "reference_resolution": reference_resolution,
-        "reference_resolution": reference_resolution,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
