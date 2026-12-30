@@ -1079,9 +1079,28 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
 fn is_arm_direct_noninterworking_branch(mnemonic: &str) -> bool {
     matches!(
         mnemonic.to_ascii_lowercase().as_str(),
-        "b" | "bl" | "bal" | "beq" | "bne" | "bcs" | "bhs" | "bcc" | "blo" | "bmi"
-            | "bpl" | "bvs" | "bvc" | "bhi" | "bls" | "bge" | "blt" | "bgt" | "ble"
-            | "cbz" | "cbnz" | "tbb" | "tbh"
+        "b" | "bl"
+            | "bal"
+            | "beq"
+            | "bne"
+            | "bcs"
+            | "bhs"
+            | "bcc"
+            | "blo"
+            | "bmi"
+            | "bpl"
+            | "bvs"
+            | "bvc"
+            | "bhi"
+            | "bls"
+            | "bge"
+            | "blt"
+            | "bgt"
+            | "ble"
+            | "cbz"
+            | "cbnz"
+            | "tbb"
+            | "tbh"
     )
 }
 
@@ -1096,8 +1115,24 @@ fn is_arm_alu_pc_write(instruction: &super::model::Instruction) -> bool {
     destination_is_pc
         && matches!(
             mnemonic.as_str(),
-            "adc" | "add" | "adr" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr"
-                | "mov" | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+            "adc"
+                | "add"
+                | "adr"
+                | "and"
+                | "asr"
+                | "bic"
+                | "eor"
+                | "lsl"
+                | "lsr"
+                | "mov"
+                | "mvn"
+                | "orr"
+                | "ror"
+                | "rrx"
+                | "rsb"
+                | "rsc"
+                | "sbc"
+                | "sub"
         )
 }
 
@@ -1181,7 +1216,9 @@ fn resolve_target_architecture(
     // specify a transfer-state rule. It must not override B/BL, BX/BLX or PC-load
     // semantics.
     symbol_architecture.unwrap_or(current_architecture)
-}fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
+}
+
+fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
     let address = normalize_pointer_value(address, architecture);
     match architecture {
         DisasmArchitecture::Arm => address & !3,
@@ -1584,7 +1621,8 @@ fn build_function(
                         "Thumb table branch at 0x{address:X} has no resolved table entry; target remains unresolved"
                     ));
                     instruction.annotations.push(
-                        "Thumb table-branch target unresolved; table contents were not proven".to_string(),
+                        "Thumb table-branch target unresolved; table contents were not proven"
+                            .to_string(),
                     );
                 } else if instruction.flow == FlowKind::Return
                     && (mnemonic == "bx"
@@ -1870,8 +1908,7 @@ fn build_function(
                             } else {
                                 format!("MIPS Release 6 conditional call target -> 0x{target:X}")
                             });
-                            if find_region(regions, target).is_some()
-                                && call_targets.insert(target)
+                            if find_region(regions, target).is_some() && call_targets.insert(target)
                             {
                                 result.call_seeds.push(FunctionSeed {
                                     address: target,
@@ -1935,8 +1972,7 @@ fn build_function(
                             "MIPS Release 6 compact conditional branch at 0x{address:X} has a control-transfer instruction at 0x{:X} in its forbidden slot; the not-taken path raises Reserved Instruction",
                             next.unwrap_or_default()
                         ));
-                        if is_mips_r6_conditional_link(&instruction)
-                            && instruction.target.is_some()
+                        if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some()
                         {
                             ArchitectureSchedule {
                                 regions,
@@ -2213,7 +2249,9 @@ fn build_function(
                             regions,
                             *endianness,
                         ),
-                        FlowKind::ConditionalJump if is_mips_r6_conditional_link(&instruction) => {
+                        FlowKind::ConditionalJump
+                            if is_mips_r6_conditional_link(&instruction) =>
+                        {
                             is_confident_indirect_call_target(
                                 target,
                                 target_architecture,
@@ -2222,7 +2260,7 @@ fn build_function(
                                 regions,
                                 *endianness,
                             )
-                        },
+                        }
                         FlowKind::ConditionalJump => current_function_target,
                         FlowKind::Jump => {
                             known_function_starts.contains(&target) || current_function_target
@@ -2302,8 +2340,8 @@ fn build_function(
                                     "MIPS Release 6 conditional call target inferred by CFG constant propagation -> 0x{target:X}"
                                 ));
                                 if find_region(regions, target).is_some()
-                                && call_targets.insert(target)
-                            {
+                                    && call_targets.insert(target)
+                                {
                                     result.call_seeds.push(FunctionSeed {
                                         address: target,
                                         name: symbol

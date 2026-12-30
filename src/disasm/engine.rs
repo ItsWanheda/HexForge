@@ -557,8 +557,23 @@ fn classify_flow(
             && name.ends_with('s')
             && matches!(
                 name.trim_end_matches('s'),
-                "adc" | "add" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr" | "mov"
-                    | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+                "adc"
+                    | "add"
+                    | "and"
+                    | "asr"
+                    | "bic"
+                    | "eor"
+                    | "lsl"
+                    | "lsr"
+                    | "mov"
+                    | "mvn"
+                    | "orr"
+                    | "ror"
+                    | "rrx"
+                    | "rsb"
+                    | "rsc"
+                    | "sbc"
+                    | "sub"
             );
         if exception_return {
             return FlowKind::Invalid;
