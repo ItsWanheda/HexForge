@@ -97,7 +97,7 @@ class RegressionCorpusManifestTests(unittest.TestCase):
 
     def test_rejects_absolute_source_path(self) -> None:
         fixture = dict(self.base_fixture, source=str(self.source.resolve()))
-        with self.assertRaisesRegex(corpus.CorpusError, "relative path"):
+        with self.assertRaisesRegex(corpus.CorpusError, "absolute"):
             corpus.load_manifest(self.root, self.write_manifest([fixture]))
 
     def test_rejects_duplicate_symbols_after_decoration_normalization(self) -> None:
@@ -277,6 +277,12 @@ class RegressionCorpusEvaluationTests(unittest.TestCase):
         self.analysis.pop("analysis_validation")
         result = corpus.evaluate_labels(self.analysis, self.fixture, self.binary)
         self.assertEqual(result["status"], "failed")
+
+    def test_wrong_d7_methodology_is_not_accepted(self) -> None:
+        self.analysis["analysis_validation"]["methodology_version"] = "d7-other"
+        result = corpus.evaluate_labels(self.analysis, self.fixture, self.binary)
+        self.assertEqual(result["status"], "failed")
+        self.assertFalse(result["d7"]["is_consistent"])
 
     def test_duplicate_named_recovery_is_reported(self) -> None:
         self.analysis["functions"].append({"name": "f", "address": 0x1100})
