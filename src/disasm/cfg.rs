@@ -981,11 +981,30 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
     }
 }
 
+fn resolve_target_architecture(
+    raw_target: u64,
+    current_architecture: DisasmArchitecture,
+    symbol_architecture: Option<DisasmArchitecture>,
+) -> DisasmArchitecture {
+    symbol_architecture
+        .or_else(|| {
+            (matches!(
+                current_architecture,
+                DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+            ) && raw_target & 1 != 0)
+                .then_some(DisasmArchitecture::Thumb)
+        })
+        .unwrap_or(current_architecture)
+}
+
 fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
     let address = normalize_pointer_value(address, architecture);
     if matches!(
         architecture,
-        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+        DisasmArchitecture::Arm
+            | DisasmArchitecture::Thumb
+            | DisasmArchitecture::RiscV32
+            | DisasmArchitecture::RiscV64
     ) {
         address & !1
     } else {
@@ -1234,16 +1253,11 @@ fn build_function(
                         let target = symbol.map(|symbol| symbol.address).unwrap_or_else(|| {
                             normalize_code_target(raw_target, current_architecture)
                         });
-                        let target_architecture = symbol
-                            .and_then(|symbol| symbol.architecture)
-                            .or_else(|| {
-                                (matches!(
-                                    current_architecture,
-                                    DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-                                ) && raw_target & 1 != 0)
-                                    .then_some(DisasmArchitecture::Thumb)
-                            })
-                            .unwrap_or(current_architecture);
+                        let target_architecture = resolve_target_architecture(
+                            raw_target,
+                            current_architecture,
+                            symbol.and_then(|symbol| symbol.architecture),
+                        );
                         instruction.target = Some(target);
                         result.cross_references.push(CrossReference {
                             from: address,
@@ -1625,9 +1639,11 @@ fn build_function(
                                             "cfg-constant-indirect-call".to_string()
                                         },
                                         declared_size: symbol.and_then(|symbol| symbol.size),
-                                        architecture: symbol
-                                            .and_then(|symbol| symbol.architecture)
-                                            .or(Some(current_architecture)),
+                                        architecture: Some(resolve_target_architecture(
+                                            raw_target,
+                                            current_architecture,
+                                            symbol.and_then(|symbol| symbol.architecture),
+                                        )),
                                     });
                                 }
                             }
@@ -2392,6 +2408,40 @@ mod tests {
                 DisasmArchitecture::Mips32
             ),
             None
+        );
+    }
+
+    #[test]
+    fn normalizes_indirect_targets_for_riscv_and_arm_interworking() {
+        use super::{normalize_code_target, resolve_target_architecture};
+
+        assert_eq!(
+            normalize_code_target(0x1235, DisasmArchitecture::RiscV64),
+            0x1234
+        );
+        assert_eq!(
+            normalize_code_target(0x1_0001, DisasmArchitecture::RiscV32),
+            0
+        );
+        assert_eq!(
+            normalize_code_target(0x1235, DisasmArchitecture::Aarch64),
+            0x1235
+        );
+        assert_eq!(
+            resolve_target_architecture(0x7001, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+        assert_eq!(
+            resolve_target_architecture(
+                0x7001,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Arm
+        );
+        assert_eq!(
+            resolve_target_architecture(0x7000, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Arm
         );
     }
 
