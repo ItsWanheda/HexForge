@@ -217,6 +217,15 @@ Every feature must include:
 
 - **D9.8 follow-on required before milestone closure:** add independently labelled architecture-specific fixtures (including prebuilt/hand-assembled cases where a cross-linker/sysroot is unavailable), bind each fixture to an expected architecture and analysis mode, and run/retain at least one reproducible result per claimed architecture/compiler combination. The current portable source fixture is a foundation, not proof of cross-architecture coverage.
 
+### D9.9 — performance and resource behavior (harness implemented; execution evidence pending)
+- Added `tests/benchmark_performance.py`, a deterministic subprocess benchmark harness for streaming statistics/checksum/string scans, raw x86-64 disassembly/CFG workloads, and malformed-input structure/disassembly handling.
+- Generates SHA-256-identified NOP/RET, mixed-instruction, and malformed raw fixtures at configurable sizes (default 4 KiB through 4 MiB; bounded to 64 MiB per fixture).
+- Records warm-ups and repeated raw timings, median/p95/min/max/standard deviation, streaming throughput, input-size scaling points, exact commands, per-run statuses, platform metadata, and HexForge executable/input hashes.
+- Applies hard per-process wall-clock timeouts and explicit disassembly instruction/block caps. Timeout, launch failure, and command failure remain distinct.
+- Optional sampled child RSS is available with psutil; reports explicitly mark memory unavailable when the optional dependency is absent. Sampling is approximate and does not claim to capture short-lived peaks.
+- Adds baseline comparison by fixture SHA-256 and workload, with configurable latency-regression candidate thresholds. Candidates require controlled-host confirmation; timing variation is not automatically a defect.
+- Adds 17 focused tests for measurement summaries, percentiles, fixture determinism/sizing/hashes, workload selection, launch failures, and baseline comparison.
+- **Evidence boundary:** the harness, tests, and documentation are committed, but tests and benchmarks have not been executed in this implementation pass. No throughput, memory, scaling, or timeout result is claimed as measured. Current analysis workloads use synthetic x86-64 raw input; architecture-stratified executable workloads remain dependent on D9.8 corpus expansion.
+
 ### Remaining D9 sequence
-- **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
-- **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, and execution evidence.
+- **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, performance/resource evidence, and execution status.
