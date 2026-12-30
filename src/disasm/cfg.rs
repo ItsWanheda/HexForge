@@ -1510,6 +1510,9 @@ fn is_mips_r6_forbidden_slot_cti(instruction: &super::model::Instruction) -> Opt
         Some(true)
     } else {
         match instruction.flow {
+            FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return => {
+                Some(true)
+            }
             FlowKind::Normal | FlowKind::Trap => Some(false),
             FlowKind::Invalid => None,
         }
@@ -2890,6 +2893,22 @@ fn form_basic_blocks(
             }
         }
 
+        let shared_branch_likely_slot = branch_likely_targets.contains_key(&leader);
+        let has_independent_predecessor = shared_branch_likely_slot
+            && instructions.values().any(|predecessor| {
+                predecessor.address != leader
+                    && !is_mips_branch_likely(predecessor)
+                    && (predecessor.next_address() == Some(leader)
+                        || predecessor.target == Some(leader))
+            });
+        if has_independent_predecessor {
+            if let Some(slot) = block_instructions.last_mut() {
+                slot.annotations.push(
+                    "MIPS branch-likely delay slot also has independent entry".to_string(),
+                );
+            }
+        }
+
         let last = block_instructions.last().expect("non-empty basic block");
         let delayed_terminator = block_instructions.iter().rev().nth(1).filter(|branch| {
             has_mips_delayed_branch(architecture, branch)
@@ -2919,18 +2938,7 @@ fn form_basic_blocks(
             // instruction immediately after the slot.
             successors.extend(targets.iter().copied());
 
-            let has_independent_predecessor = instructions.values().any(|predecessor| {
-                predecessor.address != leader
-                    && !is_mips_branch_likely(predecessor)
-                    && (predecessor.next_address() == Some(leader)
-                        || predecessor.target == Some(leader))
-            });
             if has_independent_predecessor {
-                if let Some(slot) = block_instructions.last_mut() {
-                    slot.annotations.push(
-                        "MIPS branch-likely delay slot also has independent entry".to_string(),
-                    );
-                }
                 if let Some(next) = last.next_address() {
                     if instructions.contains_key(&next) {
                         successors.push(next);
