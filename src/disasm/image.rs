@@ -49,7 +49,15 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
             index += 1;
         }
         let length = index.saturating_sub(start);
-        if length == 0 || length > MAX_STRING_BYTES {
+        if length == 0 {
+            continue;
+        }
+        if length > MAX_STRING_BYTES {
+            // Reject the whole overlong run rather than recovering an arbitrary
+            // suffix as a separate string candidate.
+            while index < scan.len() && is_utf8_string_byte(scan[index]) {
+                index += 1;
+            }
             continue;
         }
         if let Ok(value) = std::str::from_utf8(&scan[start..index]) {
@@ -94,6 +102,25 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
                 }
                 units.push(unit);
                 cursor += 2;
+            }
+
+            let reached_utf16_limit = units.len() == MAX_STRING_BYTES / 2;
+            if reached_utf16_limit {
+                while cursor.saturating_add(1) < scan.len() {
+                    let pair = [scan[cursor], scan[cursor + 1]];
+                    let unit = if little_endian {
+                        u16::from_le_bytes(pair)
+                    } else {
+                        u16::from_be_bytes(pair)
+                    };
+                    if unit == 0
+                        || char::from_u32(u32::from(unit))
+                            .is_none_or(|character| character.is_control())
+                    {
+                        break;
+                    }
+                    cursor += 2;
+                }
             }
 
             let plausible_utf16 = !units.is_empty()
