@@ -954,6 +954,72 @@ mod tests {
     }
 
     #[test]
+    fn classifies_explicitly_labelled_string_references() {
+        let mut report = fixture();
+        report.cross_references.push(super::super::model::CrossReference {
+            from: 0x100A,
+            to: 0x5000,
+            kind: XrefKind::Data,
+            target_name: Some("string:configuration loaded".to_string()),
+        });
+        let data_flow = report.data_flow();
+        let xrefs = analyze(&report, &data_flow);
+
+        let string = xrefs.nodes.iter().find(|node| node.address == 0x5000).unwrap();
+        assert_eq!(string.kind, ReferenceNodeKind::String);
+        assert_eq!(string.name.as_deref(), Some("string:configuration loaded"));
+    }
+
+    #[test]
+    fn correlates_constant_definitions_with_register_use_sites_and_shared_data() {
+        use crate::disasm::dataflow::{
+            ConstantValueFact, DataFlowReport, FunctionDataFlow, RegisterDependency,
+            SharedMemoryRelationship,
+        };
+
+        let report = fixture();
+        let data_flow = DataFlowReport {
+            functions: vec![FunctionDataFlow {
+                function_address: 0x1000,
+                entry_register_inputs: Vec::new(),
+                abi_argument_register_inputs: Vec::new(),
+                register_dependencies: vec![RegisterDependency {
+                    function_address: 0x1000,
+                    definition: 0x100A,
+                    use_site: 0x1010,
+                    register: "rax".to_string(),
+                }],
+                constant_values: vec![ConstantValueFact {
+                    function_address: 0x1000,
+                    instruction_address: 0x100A,
+                    register: "rax".to_string(),
+                    value: 0x3000,
+                }],
+                memory_accesses: Vec::new(),
+                stack_variables: Vec::new(),
+                return_value_definitions: Vec::new(),
+                call_argument_flows: Vec::new(),
+            }],
+            shared_memory: vec![SharedMemoryRelationship {
+                address: 0x3000,
+                symbol: Some("global_config".to_string()),
+                functions: vec![0x1000, 0x2000],
+                reference_count: 3,
+            }],
+            truncated: false,
+            diagnostics: Vec::new(),
+        };
+
+        let xrefs = analyze(&report, &data_flow);
+        assert_eq!(xrefs.constant_uses.len(), 1);
+        assert_eq!(xrefs.constant_uses[0].definition_site, 0x100A);
+        assert_eq!(xrefs.constant_uses[0].use_site, 0x1010);
+        assert_eq!(xrefs.constant_uses[0].value, 0x3000);
+        assert_eq!(xrefs.shared_data_references.len(), 1);
+        assert_eq!(xrefs.shared_data_references[0].functions, vec![0x1000, 0x2000]);
+    }
+
+    #[test]
     fn reports_unresolved_control_flow_without_fabricating_an_address() {
         let report = fixture();
         let data_flow = report.data_flow();
