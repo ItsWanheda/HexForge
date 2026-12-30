@@ -938,6 +938,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     )?);
     data_symbols.sort_by_key(|symbol| symbol.address);
     data_symbols.dedup_by_key(|symbol| symbol.address);
+    data_symbols.truncate(MAX_STRING_CANDIDATES);
     if regions.is_empty() {
         return Err("ELF contains no file-backed executable PT_LOAD segment".to_string());
     }
