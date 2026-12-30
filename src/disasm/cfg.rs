@@ -1090,8 +1090,10 @@ fn build_function(
     let mut decoded_count = 0_usize;
     let mut call_targets = HashSet::new();
     let mut mips_delay_slot_fallthrough = HashMap::<u64, bool>::new();
+    let mut recovery_rounds = 0_usize;
 
-    while let Some(address) = worklist.pop_front() {
+    loop {
+        while let Some(address) = worklist.pop_front() {
         if decoded_count >= instruction_budget {
             result.diagnostics.push(format!(
                 "instruction budget exhausted while analyzing '{}'",
@@ -1555,8 +1557,14 @@ fn build_function(
                 current_architecture,
             ) {
                 let target = normalize_code_target(raw_target, current_architecture);
-                let current_function_target =
-                    target >= seed.address && result.instructions.contains_key(&target);
+                let current_function_target = is_recoverable_internal_target(
+                    target,
+                    address,
+                    seed.address,
+                    declared_end,
+                    known_function_starts,
+                    regions,
+                );
                 let admissible = find_region(regions, target).is_some()
                     && match instruction.flow {
                         FlowKind::Call => true,
@@ -1637,6 +1645,19 @@ fn build_function(
                         }
                         _ => {}
                     }
+                    if current_function_target
+                        && matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+                    {
+                        schedule(
+                            Some(target),
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
                 }
             }
         }
@@ -1687,7 +1708,42 @@ fn build_function(
         }
         result.instructions.insert(address, instruction);
     }
+
+        if worklist.is_empty() || result.limits_reached {
+            break;
+        }
+        recovery_rounds = recovery_rounds.saturating_add(1);
+        if recovery_rounds > instruction_budget {
+            result.diagnostics.push(format!(
+                "indirect control-flow recovery budget exhausted while analyzing '{}'",
+                seed.name
+            ));
+            result.limits_reached = true;
+            break;
+        }
+    }
     result
+}
+
+fn is_recoverable_internal_target(
+    target: u64,
+    source: u64,
+    function_start: u64,
+    declared_end: Option<u64>,
+    known_function_starts: &HashSet<u64>,
+    regions: &[CodeRegion],
+) -> bool {
+    if target < function_start
+        || declared_end.is_some_and(|end| target >= end)
+        || (target != function_start && known_function_starts.contains(&target))
+    {
+        return false;
+    }
+
+    matches!(
+        (find_region(regions, source), find_region(regions, target)),
+        (Some(source_region), Some(target_region)) if std::ptr::eq(source_region, target_region)
+    )
 }
 
 fn schedule(
@@ -1923,13 +1979,37 @@ fn form_basic_blocks(
 
 #[cfg(test)]
 mod tests {
-    use super::{analyze_image, form_basic_blocks};
+    use super::{
+        analyze_image, build_function, form_basic_blocks, FunctionBuildContext, FunctionSeed,
+    };
+    use crate::disasm::engine::{DecodedInstruction, DisassemblyBackend, DisassemblyError};
     use crate::disasm::model::ExecutableImage;
     use crate::disasm::model::{
         AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, FunctionSymbol,
         Instruction, XrefKind,
     };
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
+
+    struct FixtureDecoder {
+        instructions: BTreeMap<u64, Instruction>,
+    }
+
+    impl DisassemblyBackend for FixtureDecoder {
+        fn decode_one(
+            &self,
+            _bytes: &[u8],
+            file_offset: u64,
+            address: u64,
+        ) -> Result<Option<DecodedInstruction>, DisassemblyError> {
+            Ok(self.instructions.get(&address).cloned().map(|mut instruction| {
+                instruction.file_offset = file_offset;
+                DecodedInstruction {
+                    instruction,
+                    data_references: Vec::new(),
+                }
+            }))
+        }
+    }
 
     fn instruction(address: u64, flow: FlowKind, target: Option<u64>) -> Instruction {
         Instruction {
@@ -2627,6 +2707,132 @@ mod tests {
         let entry = blocks.iter().find(|block| block.start == 0x1000).unwrap();
         assert_eq!(entry.successors, vec![0x1001, 0x1003]);
         assert_eq!(blocks.len(), 3);
+    }
+
+    #[test]
+    fn recovers_and_decodes_indirect_branch_target_after_cfg_constant_merge() {
+        let mut branch = instruction(0x5000, FlowKind::ConditionalJump, Some(0x5018));
+        branch.size = 4;
+        branch.mnemonic = "beq".to_string();
+        let mut branch_slot = instruction(0x5004, FlowKind::Normal, None);
+        branch_slot.size = 4;
+        branch_slot.mnemonic = "nop".to_string();
+
+        let mut left_lui = instruction(0x5008, FlowKind::Normal, None);
+        left_lui.size = 4;
+        left_lui.mnemonic = "lui".to_string();
+        left_lui.operands = "$t9, 0".to_string();
+        left_lui.registers_written = vec!["t9".to_string()];
+        let mut left_ori = instruction(0x500C, FlowKind::Normal, None);
+        left_ori.size = 4;
+        left_ori.mnemonic = "ori".to_string();
+        left_ori.operands = "$t9, $t9, 0x5038".to_string();
+        left_ori.registers_written = vec!["t9".to_string()];
+        let mut left_jump = instruction(0x5010, FlowKind::Jump, Some(0x5028));
+        left_jump.size = 4;
+        left_jump.mnemonic = "j".to_string();
+        let mut left_jump_slot = instruction(0x5014, FlowKind::Normal, None);
+        left_jump_slot.size = 4;
+        left_jump_slot.mnemonic = "nop".to_string();
+
+        let mut right_lui = instruction(0x5018, FlowKind::Normal, None);
+        right_lui.size = 4;
+        right_lui.mnemonic = "lui".to_string();
+        right_lui.operands = "$t9, 0".to_string();
+        right_lui.registers_written = vec!["t9".to_string()];
+        let mut right_ori = instruction(0x501C, FlowKind::Normal, None);
+        right_ori.size = 4;
+        right_ori.mnemonic = "ori".to_string();
+        right_ori.operands = "$t9, $t9, 0x5038".to_string();
+        right_ori.registers_written = vec!["t9".to_string()];
+        let mut right_jump = instruction(0x5020, FlowKind::Jump, Some(0x5028));
+        right_jump.size = 4;
+        right_jump.mnemonic = "j".to_string();
+        let mut right_jump_slot = instruction(0x5024, FlowKind::Normal, None);
+        right_jump_slot.size = 4;
+        right_jump_slot.mnemonic = "nop".to_string();
+
+        let mut indirect_jump = instruction(0x5028, FlowKind::Jump, None);
+        indirect_jump.size = 4;
+        indirect_jump.mnemonic = "jr".to_string();
+        indirect_jump.operands = "$t9".to_string();
+        let mut indirect_slot = instruction(0x502C, FlowKind::Normal, None);
+        indirect_slot.size = 4;
+        indirect_slot.mnemonic = "nop".to_string();
+
+        let mut recovered_entry = instruction(0x5038, FlowKind::Normal, None);
+        recovered_entry.size = 4;
+        recovered_entry.mnemonic = "addiu".to_string();
+        let mut recovered_return = instruction(0x503C, FlowKind::Return, None);
+        recovered_return.size = 4;
+        recovered_return.mnemonic = "jr".to_string();
+        recovered_return.operands = "$ra".to_string();
+        let mut recovered_return_slot = instruction(0x5040, FlowKind::Normal, None);
+        recovered_return_slot.size = 4;
+        recovered_return_slot.mnemonic = "nop".to_string();
+
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([
+                (0x5000, branch),
+                (0x5004, branch_slot),
+                (0x5008, left_lui),
+                (0x500C, left_ori),
+                (0x5010, left_jump),
+                (0x5014, left_jump_slot),
+                (0x5018, right_lui),
+                (0x501C, right_ori),
+                (0x5020, right_jump),
+                (0x5024, right_jump_slot),
+                (0x5028, indirect_jump),
+                (0x502C, indirect_slot),
+                (0x5038, recovered_entry),
+                (0x503C, recovered_return),
+                (0x5040, recovered_return_slot),
+            ]),
+        };
+        let regions = [CodeRegion {
+            name: "synthetic-mips-code".to_string(),
+            file_offset: 0,
+            virtual_address: 0x5000,
+            bytes: vec![0; 0x44],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x5000]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Mips32,
+        };
+        let seed = FunctionSeed {
+            address: 0x5000,
+            name: "indirect_recovery_fixture".to_string(),
+            source: "test".to_string(),
+            declared_size: None,
+            architecture: Some(DisasmArchitecture::Mips32),
+        };
+
+        let build = build_function(&context, &seed, 64);
+        assert!(
+            build.instructions.contains_key(&0x5038),
+            "the CFG-resolved target block must be decoded"
+        );
+        assert_eq!(
+            build.instructions.get(&0x5028).and_then(|item| item.target),
+            Some(0x5038)
+        );
+        assert!(build.cross_references.iter().any(|reference| {
+            reference.from == 0x5028
+                && reference.to == 0x5038
+                && reference.kind == XrefKind::Branch
+        }));
+
+        let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
+        let indirect_block = blocks.iter().find(|block| block.start == 0x5028).unwrap();
+        assert_eq!(indirect_block.successors, vec![0x5038]);
     }
 
     #[test]
