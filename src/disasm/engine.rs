@@ -538,8 +538,11 @@ fn classify_flow(
         architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
     ) {
-        if name == "bxj" {
+        if matches!(name.as_str(), "bxj" | "rfe") {
             return FlowKind::Invalid;
+        }
+        if matches!(name.as_str(), "tbb" | "tbh") {
+            return FlowKind::Jump;
         }
         if name == "bx" && (operand_text.contains("lr") || operand_text.contains("r14")) {
             return FlowKind::Return;
@@ -550,6 +553,16 @@ fn classify_flow(
         let writes_pc = matches!(destination, "pc" | "r15" | "{pc}" | "{r15}");
         let loads_pc =
             (name.starts_with("ldr") || name.starts_with("ldm")) && operand_text.contains("pc");
+        let exception_return = writes_pc
+            && name.ends_with('s')
+            && matches!(
+                name.trim_end_matches('s'),
+                "adc" | "add" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr" | "mov"
+                    | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+            );
+        if exception_return {
+            return FlowKind::Invalid;
+        }
         if writes_pc || loads_pc {
             if name == "mov"
                 && operands
@@ -812,6 +825,28 @@ mod tests {
                 "$t0, 4",
                 &["jump".to_string()]
             ),
+            FlowKind::Jump
+        );
+    }
+
+    #[test]
+    fn classifies_arm_exception_and_table_branches_without_guessing_targets() {
+        let arm = DisasmArchitecture::Arm;
+        let thumb = DisasmArchitecture::Thumb;
+        assert_eq!(
+            classify_flow(arm, "movs", "pc, lr", &["jump".to_string()]),
+            FlowKind::Invalid
+        );
+        assert_eq!(
+            classify_flow(arm, "rfe", "sp!", &["ret".to_string()]),
+            FlowKind::Invalid
+        );
+        assert_eq!(
+            classify_flow(thumb, "tbb", "[r0, r1]", &["jump".to_string()]),
+            FlowKind::Jump
+        );
+        assert_eq!(
+            classify_flow(thumb, "tbh", "[r0, r1, lsl #1]", &["jump".to_string()]),
             FlowKind::Jump
         );
     }

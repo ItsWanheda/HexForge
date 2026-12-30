@@ -1076,20 +1076,42 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
     }
 }
 
+fn is_arm_direct_noninterworking_branch(mnemonic: &str) -> bool {
+    matches!(
+        mnemonic.to_ascii_lowercase().as_str(),
+        "b" | "bl" | "bal" | "beq" | "bne" | "bcs" | "bhs" | "bcc" | "blo" | "bmi"
+            | "bpl" | "bvs" | "bvc" | "bhi" | "bls" | "bge" | "blt" | "bgt" | "ble"
+            | "cbz" | "cbnz" | "tbb" | "tbh"
+    )
+}
+
+fn is_arm_alu_pc_write(instruction: &super::model::Instruction) -> bool {
+    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let destination_is_pc = instruction
+        .operands
+        .split(',')
+        .next()
+        .and_then(normalize_register_operand)
+        .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"));
+    destination_is_pc
+        && matches!(
+            mnemonic.as_str(),
+            "adc" | "add" | "adr" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr"
+                | "mov" | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+        )
+}
+
 fn resolve_target_architecture(
     instruction: &super::model::Instruction,
     raw_target: u64,
     current_architecture: DisasmArchitecture,
     symbol_architecture: Option<DisasmArchitecture>,
 ) -> DisasmArchitecture {
-    if let Some(symbol_architecture) = symbol_architecture {
-        return symbol_architecture;
-    }
     if !matches!(
         current_architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
     ) {
-        return current_architecture;
+        return symbol_architecture.unwrap_or(current_architecture);
     }
 
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
@@ -1101,9 +1123,14 @@ fn resolve_target_architecture(
     let last = operands.last().copied().unwrap_or_default();
     let is_register_target = normalize_register_operand(last).is_some();
 
+    // Jazelle is a distinct execution state and is deliberately not treated as
+    // either ARM or Thumb. The CFG builder reports it as unsupported.
     if mnemonic == "bxj" {
         return current_architecture;
     }
+
+    // BLX immediate always switches state; BLX register and BX select state
+    // using bit 0 of the target address.
     if mnemonic == "blx" && !is_register_target {
         return match current_architecture {
             DisasmArchitecture::Arm => DisasmArchitecture::Thumb,
@@ -1111,27 +1138,50 @@ fn resolve_target_architecture(
             _ => current_architecture,
         };
     }
+    if matches!(mnemonic.as_str(), "bx" | "blx") && is_register_target {
+        return if raw_target & 1 != 0 {
+            DisasmArchitecture::Thumb
+        } else {
+            DisasmArchitecture::Arm
+        };
+    }
 
+    // LoadWritePC interworks on ARMv5T and later: LDR/LDM/POP into PC use
+    // bit 0 of the loaded address to select ARM or Thumb state.
     let pc_in_operand_list = operands.iter().any(|operand| {
         normalize_register_operand(operand)
             .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
     });
-    let exchange_via_register = matches!(mnemonic.as_str(), "bx" | "blx") && is_register_target;
     let load_pc =
         mnemonic.starts_with("ldr") || mnemonic.starts_with("ldm") || mnemonic.starts_with("pop");
-
-    if exchange_via_register || (load_pc && pc_in_operand_list) {
-        if raw_target & 1 != 0 {
+    if load_pc && pc_in_operand_list {
+        return if raw_target & 1 != 0 {
             DisasmArchitecture::Thumb
         } else {
             DisasmArchitecture::Arm
-        }
-    } else {
-        current_architecture
+        };
     }
-}
 
-fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
+    // ARMv7 ALUWritePC uses BX-style state selection for A32 PC writes.
+    // Thumb-state PC writes stay in Thumb state.
+    if current_architecture == DisasmArchitecture::Arm && is_arm_alu_pc_write(instruction) {
+        return if raw_target & 1 != 0 {
+            DisasmArchitecture::Thumb
+        } else {
+            DisasmArchitecture::Arm
+        };
+    }
+
+    // Ordinary B/BL and Thumb CBZ/CBNZ/TBB/TBH never exchange instruction set.
+    if is_arm_direct_noninterworking_branch(&mnemonic) {
+        return current_architecture;
+    }
+
+    // Symbol metadata is useful only when the instruction itself does not
+    // specify a transfer-state rule. It must not override B/BL, BX/BLX or PC-load
+    // semantics.
+    symbol_architecture.unwrap_or(current_architecture)
+}fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
     let address = normalize_pointer_value(address, architecture);
     match architecture {
         DisasmArchitecture::Arm => address & !3,
@@ -1508,13 +1558,45 @@ fn build_function(
             if matches!(
                 instruction_architecture,
                 DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-            ) && instruction.mnemonic.eq_ignore_ascii_case("bxj")
-            {
-                result.diagnostics.push(format!(
-                    "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
-                ));
-                instruction.flow = FlowKind::Invalid;
-                instruction.target = None;
+            ) {
+                let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+                if mnemonic == "bxj" {
+                    result.diagnostics.push(format!(
+                        "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
+                    ));
+                    instruction.flow = FlowKind::Invalid;
+                    instruction.target = None;
+                } else if mnemonic == "rfe"
+                    || (instruction.flow == FlowKind::Invalid
+                        && mnemonic.ends_with('s')
+                        && instruction.operands.to_ascii_lowercase().contains("pc"))
+                {
+                    result.diagnostics.push(format!(
+                        "ARM/Thumb exception return at 0x{address:X} restores execution state from SPSR; target state is not statically available"
+                    ));
+                    instruction.annotations.push(
+                        "exception-return state comes from SPSR and remains unresolved".to_string(),
+                    );
+                    instruction.flow = FlowKind::Invalid;
+                    instruction.target = None;
+                } else if matches!(mnemonic.as_str(), "tbb" | "tbh") {
+                    result.diagnostics.push(format!(
+                        "Thumb table branch at 0x{address:X} has no resolved table entry; target remains unresolved"
+                    ));
+                    instruction.annotations.push(
+                        "Thumb table-branch target unresolved; table contents were not proven".to_string(),
+                    );
+                } else if instruction.flow == FlowKind::Return
+                    && (mnemonic == "bx"
+                        || mnemonic == "mov"
+                        || mnemonic.starts_with("pop")
+                        || mnemonic.starts_with("ldm"))
+                {
+                    instruction.annotations.push(
+                        "ARM/Thumb return target and resumed instruction state are runtime-derived; target was not guessed"
+                            .to_string(),
+                    );
+                }
             }
             let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
             if delay_slot_fallthrough == Some(false) {
@@ -3242,6 +3324,104 @@ mod tests {
             &regions,
             Endianness::Little
         ));
+    }
+
+    #[test]
+    fn applies_arm_thumb_interworking_rules_before_symbol_hints() {
+        use super::{normalize_code_target, resolve_target_architecture};
+
+        let mut bx = instruction(0x7000, FlowKind::Jump, None);
+        bx.mnemonic = "bx".to_string();
+        bx.operands = "r3".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &bx,
+                0x7001,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
+        assert_eq!(
+            resolve_target_architecture(&bx, 0x7000, DisasmArchitecture::Thumb, None),
+            DisasmArchitecture::Arm
+        );
+
+        let mut blx_imm = bx.clone();
+        blx_imm.mnemonic = "blx".to_string();
+        blx_imm.operands = "0x7000".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &blx_imm,
+                0x7000,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
+        assert_eq!(
+            resolve_target_architecture(&blx_imm, 0x7000, DisasmArchitecture::Thumb, None),
+            DisasmArchitecture::Arm
+        );
+
+        let mut blx_reg = bx.clone();
+        blx_reg.mnemonic = "blx".to_string();
+        blx_reg.operands = "r3".to_string();
+        assert_eq!(
+            resolve_target_architecture(&blx_reg, 0x7001, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+
+        let mut load_pc = bx.clone();
+        load_pc.mnemonic = "ldr".to_string();
+        load_pc.operands = "pc, [r0]".to_string();
+        assert_eq!(
+            resolve_target_architecture(&load_pc, 0x7001, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+        let mut pop_pc = bx.clone();
+        pop_pc.mnemonic = "pop".to_string();
+        pop_pc.operands = "{r4, pc}".to_string();
+        assert_eq!(
+            resolve_target_architecture(&pop_pc, 0x7000, DisasmArchitecture::Thumb, None),
+            DisasmArchitecture::Arm
+        );
+
+        let mut b = bx.clone();
+        b.mnemonic = "b".to_string();
+        b.operands = "0x7000".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &b,
+                0x7000,
+                DisasmArchitecture::Thumb,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
+        let mut bl = b.clone();
+        bl.mnemonic = "bl".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &bl,
+                0x7000,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Thumb)
+            ),
+            DisasmArchitecture::Arm
+        );
+
+        let mut mov_pc = bx.clone();
+        mov_pc.mnemonic = "mov".to_string();
+        mov_pc.operands = "pc, r3".to_string();
+        assert_eq!(
+            resolve_target_architecture(&mov_pc, 0x7001, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+        assert_eq!(
+            normalize_code_target(0x7001, DisasmArchitecture::Thumb),
+            0x7000
+        );
     }
 
     #[test]
