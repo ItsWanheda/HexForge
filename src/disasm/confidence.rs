@@ -283,6 +283,27 @@ pub fn analyze(
         .map(|function| (function.address, function))
         .collect::<BTreeMap<_, _>>();
 
+    // Build interprocedural indexes once. Avoid rescanning every xref for every
+    // function, or every source function's blocks for each incoming call site.
+    let mut incoming_calls = BTreeMap::<u64, Vec<&ReferenceEdge>>::new();
+    for edge in &xrefs.edges {
+        if matches!(edge.kind, XrefKind::Call | XrefKind::TailCall) {
+            if let Some(target_function) = edge.target_function {
+                incoming_calls.entry(target_function).or_default().push(edge);
+            }
+        }
+    }
+    let mut memory_fact_counts = BTreeMap::<(u64, u64), usize>::new();
+    for function in &data_flow.functions {
+        for access in &function.memory_accesses {
+            if let Some(target) = access.target {
+                *memory_fact_counts
+                    .entry((access.instruction_address, target))
+                    .or_default() += 1;
+            }
+        }
+    }
+
     let mut function_findings = report
         .functions
         .iter()
@@ -290,9 +311,12 @@ pub fn analyze(
             score_function(
                 report,
                 function,
-                xrefs,
+                &incoming_calls,
+                &instruction_map,
                 &instruction_owners,
                 &function_map,
+                report.entrypoint,
+                xrefs.truncated,
                 data_flow.truncated,
             )
         })
@@ -302,7 +326,16 @@ pub fn analyze(
     let mut reference_findings = xrefs
         .edges
         .iter()
-        .map(|edge| score_reference(edge, &instruction_map, &function_map, report.entrypoint, data_flow))
+        .map(|edge| {
+            score_reference(
+                edge,
+                &instruction_map,
+                &function_map,
+                report.entrypoint,
+                &memory_fact_counts,
+                data_flow.truncated,
+            )
+        })
         .collect::<Vec<_>>();
 
     // A targetless indirect call/branch is not assigned a fabricated target or
@@ -428,20 +461,19 @@ pub fn analyze(
 fn score_function(
     report: &AnalysisReport,
     function: &Function,
-    xrefs: &CrossReferenceReport,
+    incoming_calls: &BTreeMap<u64, Vec<&ReferenceEdge>>,
+    instruction_map: &BTreeMap<u64, &Instruction>,
     instruction_owners: &BTreeMap<u64, BTreeSet<u64>>,
     function_map: &BTreeMap<u64, &Function>,
+    entrypoint: Option<u64>,
+    xrefs_truncated: bool,
     data_flow_truncated: bool,
 ) -> FunctionConfidence {
     let mut score = ScoreAccumulator::default();
-    let incoming = xrefs
-        .edges
-        .iter()
-        .filter(|edge| {
-            edge.target_function == Some(function.address)
-                && matches!(edge.kind, XrefKind::Call | XrefKind::TailCall)
-        })
-        .collect::<Vec<_>>();
+    let incoming = incoming_calls
+        .get(&function.address)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
     let mut decoded_call_sites = BTreeSet::new();
     let mut propagated_call_sites = BTreeSet::new();
     let mut observed_call_sites = BTreeSet::new();
@@ -464,16 +496,15 @@ fn score_function(
             continue;
         };
         let source_is_anchored = match caller.source.as_str() {
-            "entry-point" => report.entrypoint == Some(caller.address),
+            "entry-point" => entrypoint == Some(caller.address),
             "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => true,
             _ => false,
         };
-        let source_instruction = caller
-            .blocks
-            .iter()
-            .flat_map(|block| block.instructions.iter())
-            .find(|instruction| instruction.address == edge.from);
-        let source_site_is_valid = source_instruction.is_some_and(|instruction| {
+        let source_instruction = instruction_map.get(&edge.from).copied();
+        let source_is_owned_by_caller = instruction_owners
+            .get(&edge.from)
+            .is_some_and(|owners| owners.contains(&caller_address));
+        let source_site_is_valid = source_is_owned_by_caller && source_instruction.is_some_and(|instruction| {
             instruction.size > 0
                 && instruction.bytes.len() == usize::from(instruction.size)
                 && match edge.kind {
@@ -951,7 +982,7 @@ fn score_function(
             "function/block/instruction analysis reached a configured resource limit; unobserved evidence may be missing",
         );
     }
-    if xrefs.truncated {
+    if xrefs_truncated {
         score.add(
             "cross_reference_analysis_truncated",
             "analysis_coverage",
@@ -997,7 +1028,8 @@ fn score_reference(
     instruction_map: &BTreeMap<u64, &Instruction>,
     function_map: &BTreeMap<u64, &Function>,
     entrypoint: Option<u64>,
-    data_flow: &DataFlowReport,
+    memory_fact_counts: &BTreeMap<(u64, u64), usize>,
+    data_flow_truncated: bool,
 ) -> ReferenceConfidence {
     let mut score = ScoreAccumulator::default();
     let instruction = instruction_map.get(&edge.from).copied();
@@ -1329,12 +1361,10 @@ fn score_reference(
     }
 
     if edge.kind == XrefKind::Data {
-        let matching_memory_facts = data_flow
-            .functions
-            .iter()
-            .flat_map(|function| function.memory_accesses.iter())
-            .filter(|access| access.instruction_address == edge.from && access.target == Some(edge.to))
-            .count();
+        let matching_memory_facts = memory_fact_counts
+            .get(&(edge.from, edge.to))
+            .copied()
+            .unwrap_or(0);
         if matching_memory_facts > 0 {
             score.add(
                 "dataflow_reconfirms_memory_target",
@@ -1348,7 +1378,7 @@ fn score_reference(
         }
     }
 
-    if data_flow.truncated {
+    if data_flow_truncated {
         score.add(
             "dataflow_coverage_partial",
             "coverage_limit",
