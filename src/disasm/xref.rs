@@ -519,7 +519,7 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
             instruction.flow,
             FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
         ) || instruction.target.is_some()
-            || edge_map_has_source(report, *address)
+            || edge_map_has_control_flow_source(report, *address)
         {
             continue;
         }
@@ -575,11 +575,14 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
     }
 }
 
-fn edge_map_has_source(report: &AnalysisReport, address: u64) -> bool {
-    report
-        .cross_references
-        .iter()
-        .any(|reference| reference.from == address)
+fn edge_map_has_control_flow_source(report: &AnalysisReport, address: u64) -> bool {
+    report.cross_references.iter().any(|reference| {
+        reference.from == address
+            && matches!(
+                reference.kind,
+                XrefKind::Call | XrefKind::TailCall | XrefKind::Import | XrefKind::Branch
+            )
+    })
 }
 
 fn evidence_for_reference(kind: XrefKind, instruction: Option<&Instruction>) -> String {
