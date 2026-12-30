@@ -406,8 +406,7 @@ fn decompile_function(
     for (index, register) in argument_registers.iter().enumerate() {
         let key = register_variable(register, architecture);
         let variable_name = format!("arg{index}");
-        let ty = register_width(register)
-            .map_or_else(|| "uintptr_t".to_string(), integer_type);
+        let ty = register_width(register).map_or_else(|| "uintptr_t".to_string(), integer_type);
         variables.insert(
             key.clone(),
             IlVariable {
@@ -1404,8 +1403,7 @@ fn canonical_register(register: &str, architecture: DisasmArchitecture) -> Strin
             _ => if is_64 { "rip" } else { "eip" }.to_string(),
         }
     } else if register.starts_with('r') && register.len() >= 2 {
-        let digits =
-            register[1..].trim_end_matches(['d', 'w', 'b']);
+        let digits = register[1..].trim_end_matches(['d', 'w', 'b']);
         if digits.parse::<u8>().is_ok() {
             format!("r{digits}")
         } else {
