@@ -551,7 +551,7 @@ fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobR
             analysis: Some(executed.analysis),
             decompilation: executed.decompilation,
             error: None,
-        }
+        },
         Err(error) => BatchJobResult {
             index,
             file: job
