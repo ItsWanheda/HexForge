@@ -841,6 +841,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
     }
 
     let mut regions = Vec::new();
+    let mut data_symbols = Vec::new();
     if phnum > 0 {
         let required = if is_64 { 56 } else { 32 };
         if phentsize < required {
@@ -868,7 +869,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             } else {
                 read_u32(table, at + 24, little).unwrap_or(0)
             };
-            if kind != 1 || flags & 1 == 0 {
+            if kind != 1 {
                 continue;
             }
             let (file_offset, virtual_address, file_bytes) = if is_64 {
@@ -888,23 +889,34 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                 continue;
             }
             let start = usize::try_from(file_offset)
-                .map_err(|_| "ELF executable segment offset does not fit this platform")?;
+                .map_err(|_| "ELF PT_LOAD segment offset does not fit this platform")?;
             let end = file_offset
                 .checked_add(file_bytes)
-                .ok_or("ELF executable segment range overflow")?;
+                .ok_or("ELF PT_LOAD segment range overflow")?;
             let finish = usize::try_from(end)
-                .map_err(|_| "ELF executable segment end does not fit this platform")?;
-            let code = data
+                .map_err(|_| "ELF PT_LOAD segment end does not fit this platform")?;
+            let segment_bytes = data
                 .get(start..finish)
-                .ok_or("ELF executable segment exceeds file bounds")?;
-            regions.push(CodeRegion {
-                name: format!("PT_LOAD-{index}"),
-                file_offset,
-                virtual_address,
-                bytes: code.to_vec(),
-            });
-            if regions.len() >= MAX_REGIONS {
-                break;
+                .ok_or("ELF PT_LOAD segment exceeds file bounds")?;
+            if flags & 1 != 0 {
+                regions.push(CodeRegion {
+                    name: format!("PT_LOAD-{index}"),
+                    file_offset,
+                    virtual_address,
+                    bytes: segment_bytes.to_vec(),
+                });
+                if regions.len() >= MAX_REGIONS {
+                    break;
+                }
+            } else if flags & 4 != 0 && data_symbols.len() < MAX_STRING_CANDIDATES {
+                // PT_LOAD segments without PF_X still have runtime virtual
+                // addresses and remain useful when section headers are stripped.
+                let remaining = MAX_STRING_CANDIDATES.saturating_sub(data_symbols.len());
+                data_symbols.extend(scan_string_symbols(
+                    segment_bytes,
+                    virtual_address,
+                    remaining,
+                ));
             }
         }
     }
