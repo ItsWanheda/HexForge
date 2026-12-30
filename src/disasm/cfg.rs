@@ -4529,6 +4529,116 @@ mod tests {
     }
 
     #[test]
+    fn mips_r6_trap_in_forbidden_slot_is_not_treated_as_a_cti() {
+        let mut branch = instruction(0x7300, FlowKind::ConditionalJump, Some(0x7320));
+        branch.size = 4;
+        branch.mnemonic = "beqc".to_string();
+        let mut trap = instruction(0x7304, FlowKind::Trap, None);
+        trap.size = 4;
+        trap.mnemonic = "teq".to_string();
+        let mut target = instruction(0x7320, FlowKind::Return, None);
+        target.size = 4;
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([(0x7300, branch), (0x7304, trap), (0x7320, target)]),
+        };
+        let regions = [CodeRegion {
+            name: "r6-trap-slot".to_string(),
+            file_offset: 0,
+            virtual_address: 0x7300,
+            bytes: vec![0; 0x30],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x7300]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            alternate_decoder: None,
+            alternate_architecture: None,
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Mips32R6,
+            endianness: Endianness::Little,
+        };
+        let seed = FunctionSeed {
+            address: 0x7300,
+            name: "r6_trap_slot".to_string(),
+            source: "test".to_string(),
+            declared_size: Some(0x30),
+            architecture: Some(DisasmArchitecture::Mips32R6),
+        };
+
+        let build = build_function(&context, &seed, 16);
+        assert!(build.instructions.contains_key(&0x7304));
+        assert!(build.instructions[&0x7300].annotations.iter().all(|annotation| {
+            !annotation.contains("forbidden-slot")
+        }));
+        assert!(!build.diagnostics.iter().any(|diagnostic| {
+            diagnostic.contains("forbidden slot")
+                && diagnostic.contains("Reserved Instruction")
+        }));
+        let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32R6);
+        let entry = blocks.iter().find(|block| block.start == 0x7300).unwrap();
+        assert_eq!(entry.successors, vec![0x7304, 0x7320]);
+    }
+
+    #[test]
+    fn mips_r6_undecodable_forbidden_slot_remains_unresolved() {
+        let mut branch = instruction(0x7400, FlowKind::ConditionalJump, Some(0x7420));
+        branch.size = 4;
+        branch.mnemonic = "beqc".to_string();
+        let mut target = instruction(0x7420, FlowKind::Return, None);
+        target.size = 4;
+        // The instruction at PC+4 is deliberately absent from the decoder.
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([(0x7400, branch), (0x7420, target)]),
+        };
+        let regions = [CodeRegion {
+            name: "r6-unknown-slot".to_string(),
+            file_offset: 0,
+            virtual_address: 0x7400,
+            bytes: vec![0; 0x30],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x7400]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            alternate_decoder: None,
+            alternate_architecture: None,
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Mips32R6,
+            endianness: Endianness::Little,
+        };
+        let seed = FunctionSeed {
+            address: 0x7400,
+            name: "r6_unknown_slot".to_string(),
+            source: "test".to_string(),
+            declared_size: Some(0x30),
+            architecture: Some(DisasmArchitecture::Mips32R6),
+        };
+
+        let build = build_function(&context, &seed, 16);
+        assert!(build.instructions.contains_key(&0x7400));
+        assert!(!build.instructions.contains_key(&0x7404));
+        assert!(build.instructions[&0x7400].annotations.iter().any(|annotation| {
+            annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+        }));
+        assert!(build.diagnostics.iter().any(|diagnostic| {
+            diagnostic.contains("undecodable forbidden slot")
+                && diagnostic.contains("remains unresolved")
+        }));
+        let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32R6);
+        let entry = blocks.iter().find(|block| block.start == 0x7400).unwrap();
+        assert_eq!(entry.successors, vec![0x7420]);
+        assert_eq!(entry.edge_kind(0x7420), "conditional_taken");
+    }
+
+    #[test]
     fn mips_r6_compact_conditional_branch_has_no_delay_slot() {
         let mut branch = instruction(0x7000, FlowKind::ConditionalJump, Some(0x7010));
         branch.size = 4;
