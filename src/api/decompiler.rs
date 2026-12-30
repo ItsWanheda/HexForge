@@ -752,20 +752,18 @@ fn lower_to_mlil(
                                 operand_constant(left, &constants, architecture),
                                 operand_constant(right, &constants, architecture),
                             ) {
-                                (Some(left_value), Some(right_value)) => fold_binary(
-                                    operator,
-                                    left_value,
-                                    right_value,
-                                )
-                                .map(format_immediate)
-                                .unwrap_or_else(|| {
-                                    format!(
-                                        "{} {} {}",
-                                        expression(left),
-                                        operator,
-                                        expression(right)
-                                    )
-                                }),
+                                (Some(left_value), Some(right_value)) => {
+                                    fold_binary(operator, left_value, right_value)
+                                        .map(format_immediate)
+                                        .unwrap_or_else(|| {
+                                            format!(
+                                                "{} {} {}",
+                                                expression(left),
+                                                operator,
+                                                expression(right)
+                                            )
+                                        })
+                                }
                                 _ => format!(
                                     "{} {} {}",
                                     expression(left),
@@ -893,8 +891,12 @@ fn fold_binary(operator: &str, left: i128, right: i128) -> Option<i128> {
         "&" => Some(left & right),
         "|" => Some(left | right),
         "^" => Some(left ^ right),
-        "<<" => u32::try_from(right).ok().and_then(|shift| left.checked_shl(shift)),
-        ">>" => u32::try_from(right).ok().and_then(|shift| left.checked_shr(shift)),
+        "<<" => u32::try_from(right)
+            .ok()
+            .and_then(|shift| left.checked_shl(shift)),
+        ">>" => u32::try_from(right)
+            .ok()
+            .and_then(|shift| left.checked_shr(shift)),
         _ => None,
     }
 }
@@ -905,7 +907,10 @@ fn update_constant_environment(
     architecture: DisasmArchitecture,
 ) {
     match operation {
-        LlilOperation::Assign { destination, source } => {
+        LlilOperation::Assign {
+            destination,
+            source,
+        } => {
             if let Some(key) = destination.variable_key(architecture) {
                 if let Some(value) = operand_constant(source, constants, architecture) {
                     constants.insert(key, value);
@@ -942,13 +947,14 @@ fn update_constant_environment(
             value,
         } => {
             if let Some(key) = destination.variable_key(architecture) {
-                let result = operand_constant(value, constants, architecture).and_then(|value| {
-                    match operator.as_str() {
-                        "-" => value.checked_neg(),
-                        "!" => Some(!value),
-                        _ => None,
-                    }
-                });
+                let result =
+                    operand_constant(value, constants, architecture).and_then(
+                        |value| match operator.as_str() {
+                            "-" => value.checked_neg(),
+                            "!" => Some(!value),
+                            _ => None,
+                        },
+                    );
                 if let Some(result) = result {
                     constants.insert(key, result);
                 } else {
@@ -2020,10 +2026,42 @@ mod tests {
     fn block_local_constants_are_folded_into_mlil_and_branch_conditions() {
         let mut input = report();
         input.functions[0].blocks[0].instructions = vec![
-            instruction(0x1000, "mov", "eax, 2", FlowKind::Normal, None, &[], &["eax"]),
-            instruction(0x1001, "add", "eax, 3", FlowKind::Normal, None, &["eax"], &["eax"]),
-            instruction(0x1002, "cmp", "eax, 5", FlowKind::Normal, None, &["eax"], &[]),
-            instruction(0x1003, "jne", "0x1010", FlowKind::ConditionalJump, Some(0x1010), &[], &[]),
+            instruction(
+                0x1000,
+                "mov",
+                "eax, 2",
+                FlowKind::Normal,
+                None,
+                &[],
+                &["eax"],
+            ),
+            instruction(
+                0x1001,
+                "add",
+                "eax, 3",
+                FlowKind::Normal,
+                None,
+                &["eax"],
+                &["eax"],
+            ),
+            instruction(
+                0x1002,
+                "cmp",
+                "eax, 5",
+                FlowKind::Normal,
+                None,
+                &["eax"],
+                &[],
+            ),
+            instruction(
+                0x1003,
+                "jne",
+                "0x1010",
+                FlowKind::ConditionalJump,
+                Some(0x1010),
+                &[],
+                &[],
+            ),
             instruction(0x1004, "ret", "", FlowKind::Return, None, &["eax"], &[]),
         ];
         let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
@@ -2045,9 +2083,25 @@ mod tests {
     fn opaque_instructions_invalidate_block_local_constant_facts() {
         let mut input = report();
         input.functions[0].blocks[0].instructions = vec![
-            instruction(0x1000, "mov", "eax, 2", FlowKind::Normal, None, &[], &["eax"]),
+            instruction(
+                0x1000,
+                "mov",
+                "eax, 2",
+                FlowKind::Normal,
+                None,
+                &[],
+                &["eax"],
+            ),
             instruction(0x1001, "cpuid", "", FlowKind::Normal, None, &[], &[]),
-            instruction(0x1002, "add", "eax, 1", FlowKind::Normal, None, &["eax"], &["eax"]),
+            instruction(
+                0x1002,
+                "add",
+                "eax, 1",
+                FlowKind::Normal,
+                None,
+                &["eax"],
+                &["eax"],
+            ),
             instruction(0x1003, "ret", "", FlowKind::Return, None, &["eax"], &[]),
         ];
         let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
