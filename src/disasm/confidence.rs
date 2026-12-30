@@ -920,7 +920,9 @@ fn score_reference(
             XrefKind::TailCall | XrefKind::Branch => {
                 matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
             }
-            XrefKind::Data => instruction.flow == FlowKind::Normal,
+            // A memory reference may be an operand of an indirect call/jump;
+            // it is still a valid data-reference source when the instruction decoded.
+            XrefKind::Data => instruction.flow != FlowKind::Invalid,
         };
         if flow_matches {
             score.add(
@@ -1396,6 +1398,32 @@ mod tests {
         let direct = output.reference(0x1000, 0x2000, XrefKind::Call).unwrap();
         let propagated = output.reference(0x1001, 0x2000, XrefKind::Call).unwrap();
         assert!(direct.score.unwrap() > propagated.score.unwrap());
+    }
+
+    #[test]
+    fn data_reference_from_an_indirect_call_is_not_marked_as_flow_conflict() {
+        let caller = function(
+            0x1000,
+            "entry-point",
+            vec![
+                instruction(0x1000, FlowKind::Call, Some(0x6000)),
+                instruction(0x1001, FlowKind::Return, None),
+            ],
+        );
+        let input = report(
+            vec![caller],
+            vec![super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x6000,
+                kind: XrefKind::Data,
+                target_name: None,
+            }],
+        );
+        let output = confidence(&input);
+        let reference = output.reference(0x1000, 0x6000, XrefKind::Data).unwrap();
+        assert!(!reference.evidence.iter().any(|evidence| {
+            evidence.code == "instruction_flow_conflicts_with_reference_kind"
+        }));
     }
 
     #[test]
