@@ -520,6 +520,11 @@ fn score_function(
                         }
                         _ => false,
                     }
+                    && match edge.evidence.as_str() {
+                        "decoded_control_flow" => instruction.target == Some(edge.to),
+                        "constant_propagation" => true,
+                        _ => false,
+                    }
             });
         if source_is_anchored && source_site_is_valid {
             corroborating_call_sites.insert(edge.from);
