@@ -635,9 +635,16 @@ impl AnalysisReport {
         super::xref::analyze(self, &data_flow)
     }
 
+    /// Build an interprocedural call graph from resolved call and import references.
+    pub fn call_graph(&self) -> super::callgraph::CallGraphReport {
+        let cross_references = self.cross_reference_analysis();
+        super::callgraph::analyze(self, &cross_references)
+    }
+
     pub fn json(&self) -> JsonValue {
         let data_flow = self.data_flow();
         let cross_reference_analysis = super::xref::analyze(self, &data_flow);
+        let call_graph = super::callgraph::analyze(self, &cross_reference_analysis);
         JsonValue::object([
             ("schema_version", JsonValue::string("1")),
             ("command", JsonValue::string("disasm")),
@@ -675,6 +682,7 @@ impl AnalysisReport {
                 JsonValue::array(self.cross_references.iter().map(CrossReference::json)),
             ),
             ("cross_reference_analysis", cross_reference_analysis.json()),
+            ("call_graph", call_graph.json()),
             ("data_flow", data_flow.json()),
             (
                 "diagnostics",
@@ -707,10 +715,13 @@ impl AnalysisReport {
         ));
         let data_flow = self.data_flow();
         let cross_reference_analysis = super::xref::analyze(self, &data_flow);
+        let call_graph = super::callgraph::analyze(self, &cross_reference_analysis);
         output.push_str("\nData-flow intelligence\n");
         output.push_str(&data_flow.text_summary());
         output.push_str("\nCross-reference intelligence\n");
         output.push_str(&cross_reference_analysis.text_summary());
+        output.push_str("\nCall-graph intelligence\n");
+        output.push_str(&call_graph.text_summary());
         for function in &self.functions {
             output.push_str(&format!(
                 "\nFunction {} (0x{:X}) [{} | {} confidence, {}/100]\n",
