@@ -1575,7 +1575,7 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         kind = relationship.get("kind")
         sites = relationship.get("sites")
         if (
-            kind not in {"call", "tail_call"}
+            not isinstance(kind, str) or kind not in {"call", "tail_call"}
             or not address(source_function) or source_function not in function_addresses
             or not address(target_function) or target_function not in function_addresses
             or not isinstance(sites, list)
@@ -1620,7 +1620,7 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         if node_address in graph_node_by_address:
             issue("call-graph node inventory contains duplicate addresses", node_address)
         graph_node_by_address[node_address] = node
-        if node.get("kind") not in {"function", "import", "unresolved_target"}:
+        if not isinstance(node.get("kind"), str) or node.get("kind") not in {"function", "import", "unresolved_target"}:
             issue("call-graph node has an unknown kind", node_address)
         if node.get("kind") == "function" and node_address not in function_addresses:
             issue("call-graph function node is absent from the recovered function inventory", node_address)
@@ -1653,8 +1653,8 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         )
         if (
             not address(source) or not address(target)
-            or kind not in {"call", "tail_call", "import"}
-            or target_kind not in {"function", "import", "unresolved_target"}
+            or not isinstance(kind, str) or kind not in {"call", "tail_call", "import"}
+            or not isinstance(target_kind, str) or target_kind not in {"function", "import", "unresolved_target"}
         ):
             issue("call-graph edge has invalid endpoints, kind, or target kind")
             continue
@@ -1767,19 +1767,21 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
     for root in sorted(function_addresses):
         if root in visited:
             continue
-        stack = [(root, False)]
+        visited.add(root)
+        stack = [(root, iter(sorted(graph_function_adjacency.get(root, set()))))]
         while stack:
-            current, expanded = stack.pop()
-            if expanded:
+            current, neighbors = stack[-1]
+            neighbor = next(neighbors, None)
+            if neighbor is None:
                 finish_order.append(current)
+                stack.pop()
                 continue
-            if current in visited:
-                continue
-            visited.add(current)
-            stack.append((current, True))
-            for neighbor in sorted(graph_function_adjacency.get(current, set()), reverse=True):
-                if neighbor not in visited:
-                    stack.append((neighbor, False))
+            if neighbor not in visited:
+                visited.add(neighbor)
+                stack.append((
+                    neighbor,
+                    iter(sorted(graph_function_adjacency.get(neighbor, set()))),
+                ))
     reverse_adjacency = {owner: set() for owner in function_addresses}
     for source, destinations in graph_function_adjacency.items():
         for target in destinations:
@@ -1886,10 +1888,6 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         if not isinstance(values, list) or set(owner for owner in values if address(owner)) != set(expected):
             issue(f"call-graph {field} disagrees with function-edge topology")
 
-    recursive_function_count = sum(
-        1 for _, recursive in expected_components if recursive
-        for _member in ()
-    )
     recursive_function_count = sum(
         len(members) for members, recursive in expected_components if recursive
     )
