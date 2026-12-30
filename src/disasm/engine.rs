@@ -531,10 +531,33 @@ fn classify_flow(
     if matches!(
         architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-    ) && name == "bx"
-        && (operand_text.contains("lr") || operand_text.contains("r14"))
-    {
-        return FlowKind::Return;
+    ) {
+        if name == "bxj" {
+            return FlowKind::Invalid;
+        }
+        if name == "bx" && (operand_text.contains("lr") || operand_text.contains("r14")) {
+            return FlowKind::Return;
+        }
+
+        let operands = operand_text
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let destination = operands.first().copied().unwrap_or_default();
+        let writes_pc = matches!(destination, "pc" | "r15" | "{pc}" | "{r15}");
+        let loads_pc = (name.starts_with("ldr") || name.starts_with("ldm"))
+            && operand_text.contains("pc");
+        if writes_pc || loads_pc {
+            if name == "mov" && operands.get(1).is_some_and(|source| {
+                matches!(*source, "lr" | "r14")
+            }) {
+                return FlowKind::Return;
+            }
+            if name.starts_with("pop") || (name.starts_with("ldm") && operand_text.contains("sp")) {
+                return FlowKind::Return;
+            }
+            return FlowKind::Jump;
+        }
     }
     if architecture.is_mips()
         && matches!(name.as_str(), "jr" | "jrc")
@@ -768,6 +791,19 @@ mod tests {
             ),
             FlowKind::Jump
         );
+    }
+
+    #[test]
+    fn classifies_arm_thumb_interworking_and_pc_write_transfers() {
+        let arm = DisasmArchitecture::Arm;
+        let thumb = DisasmArchitecture::Thumb;
+        assert_eq!(classify_flow(arm, "bx", "r3", &["jump".to_string()]), FlowKind::Jump);
+        assert_eq!(classify_flow(arm, "blx", "r3", &["call".to_string()]), FlowKind::Call);
+        assert_eq!(classify_flow(thumb, "blx", "0x1000", &["call".to_string()]), FlowKind::Call);
+        assert_eq!(classify_flow(arm, "ldr", "pc, [r0]", &["jump".to_string()]), FlowKind::Jump);
+        assert_eq!(classify_flow(thumb, "pop", "{r4, pc}", &["jump".to_string()]), FlowKind::Return);
+        assert_eq!(classify_flow(arm, "bxj", "r3", &["jump".to_string()]), FlowKind::Invalid);
+        assert_eq!(classify_flow(arm, "mov", "pc, r3", &["jump".to_string()]), FlowKind::Jump);
     }
 
     #[test]

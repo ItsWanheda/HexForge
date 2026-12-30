@@ -584,15 +584,49 @@ fn resolve_indirect_register_target_from_constants(
     architecture: DisasmArchitecture,
 ) -> Option<u64> {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
-        && instruction
+    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb) {
+        let operands = instruction
             .operands
             .split(',')
-            .next()
-            .and_then(normalize_register_operand)
-            .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
-    {
-        return constants.get("pc").or_else(|| constants.get("r15")).copied();
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let destination = operands
+            .first()
+            .and_then(|value| normalize_register_operand(value));
+        if destination
+            .as_deref()
+            .is_some_and(|register| matches!(register, "pc" | "r15"))
+        {
+            let source = operands
+                .get(1)
+                .and_then(|value| normalize_register_operand(value));
+            if matches!(mnemonic.as_str(), "mov" | "movs") {
+                return source.and_then(|register| constants.get(&register).copied());
+            }
+            if matches!(mnemonic.as_str(), "add" | "adds" | "sub" | "subs") {
+                let base = source.as_ref().and_then(|register| constants.get(register))?;
+                let immediate = operands.last().and_then(|value| parse_signed_immediate_cfg(value))?;
+                return if matches!(mnemonic.as_str(), "sub" | "subs") {
+                    immediate.checked_neg().and_then(|delta| add_signed_cfg(*base, delta))
+                } else {
+                    add_signed_cfg(*base, immediate)
+                };
+            }
+            return constants.get("pc").or_else(|| constants.get("r15")).copied();
+        }
+    }
+
+    if architecture.is_mips_r6() && matches!(mnemonic.as_str(), "jic" | "jialc") {
+        let operands = instruction
+            .operands
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let register = normalize_register_operand(*operands.first()?)?;
+        let base = *constants.get(&register)?;
+        let displacement = parse_signed_immediate_cfg(*operands.get(1)?)?;
+        return add_signed_cfg(base, displacement)
+            .map(|target| normalize_pointer_value(target, architecture));
     }
 
     let target_register = if matches!(
@@ -1059,22 +1093,15 @@ fn resolve_target_architecture(
         };
     }
 
-    let writes_pc = normalize_register_operand(first)
-        .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"));
+    let pc_in_operand_list = operands.iter().any(|operand| {
+        normalize_register_operand(operand)
+            .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
+    });
     let exchange_via_register = matches!(mnemonic.as_str(), "bx" | "blx") && is_register_target;
-    let loads_or_writes_pc = writes_pc
-        || mnemonic.starts_with("ldr")
-            && operands.iter().any(|operand| {
-                normalize_register_operand(operand)
-                    .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
-            })
-        || (mnemonic.starts_with("pop") || mnemonic.starts_with("ldm"))
-            && operands.iter().any(|operand| {
-                normalize_register_operand(operand)
-                    .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
-            });
+    let load_pc =
+        mnemonic.starts_with("ldr") || mnemonic.starts_with("ldm") || mnemonic.starts_with("pop");
 
-    if exchange_via_register || loads_or_writes_pc {
+    if exchange_via_register || (load_pc && pc_in_operand_list) {
         if raw_target & 1 != 0 {
             DisasmArchitecture::Thumb
         } else {
@@ -1998,6 +2025,7 @@ fn build_function(
                         let flow = instruction.flow;
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
+                                && !annotation.starts_with("indirect target unresolved:")
                                 && match flow {
                                     FlowKind::Call => {
                                         annotation != "indirect call target unresolved"
@@ -2945,6 +2973,74 @@ mod tests {
     }
 
     #[test]
+    fn resolves_arm_pc_register_arithmetic_only_from_known_register_constants() {
+        use super::{resolve_indirect_register_target_from_constants, update_register_constants};
+
+        let mut base = instruction(0x9000, FlowKind::Normal, None);
+        base.size = 4;
+        base.mnemonic = "movw".to_string();
+        base.operands = "r3, #0x7000".to_string();
+        base.registers_written = vec!["r3".to_string()];
+        let mut constants = HashMap::new();
+        update_register_constants(&base, DisasmArchitecture::Arm, &mut constants);
+
+        let mut add_pc = instruction(0x9004, FlowKind::Jump, None);
+        add_pc.size = 4;
+        add_pc.mnemonic = "add".to_string();
+        add_pc.operands = "pc, r3, #0x21".to_string();
+        add_pc.registers_written = vec!["pc".to_string()];
+        update_register_constants(&add_pc, DisasmArchitecture::Arm, &mut constants);
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                &add_pc, &constants, DisasmArchitecture::Arm
+            ),
+            Some(0x7021)
+        );
+
+        let mut load_pc = instruction(0x9008, FlowKind::Jump, None);
+        load_pc.size = 4;
+        load_pc.mnemonic = "ldr".to_string();
+        load_pc.operands = "pc, [r3]".to_string();
+        assert_eq!(
+            resolve_indirect_register_target_from_constants(
+                &load_pc, &constants, DisasmArchitecture::Arm
+            ),
+            None,
+            "a register base does not prove the pointer stored in memory"
+        );
+    }
+
+    #[test]
+    fn refuses_indirect_call_targets_without_symbol_or_prologue_evidence() {
+        use super::is_confident_indirect_call_target;
+
+        let regions = [CodeRegion {
+            name: "untrusted-code".to_string(),
+            file_offset: 0,
+            virtual_address: 0xA000,
+            bytes: vec![0; 0x200],
+        }];
+        let symbols = Vec::new();
+        let known = HashSet::from([0xA000]);
+        assert!(!is_confident_indirect_call_target(
+            0xA100,
+            DisasmArchitecture::X86_64,
+            &symbols,
+            &known,
+            &regions,
+            Endianness::Little
+        ));
+        assert!(is_confident_indirect_call_target(
+            0xA000,
+            DisasmArchitecture::X86_64,
+            &symbols,
+            &known,
+            &regions,
+            Endianness::Little
+        ));
+    }
+
+    #[test]
     fn normalizes_indirect_targets_for_riscv_and_arm_interworking() {
         use super::{normalize_code_target, resolve_target_architecture};
 
@@ -3419,11 +3515,13 @@ mod tests {
                 (0x5040, recovered_return_slot),
             ]),
         };
+        let mut code_bytes = vec![0; 0x44];
+        code_bytes[0x38..0x3C].copy_from_slice(&0x27BD_FFE0_u32.to_le_bytes());
         let regions = [CodeRegion {
             name: "synthetic-mips-code".to_string(),
             file_offset: 0,
             virtual_address: 0x5000,
-            bytes: vec![0; 0x44],
+            bytes: code_bytes,
         }];
         let symbols = Vec::new();
         let data_symbols = Vec::new();
@@ -3470,6 +3568,109 @@ mod tests {
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
         let indirect_block = blocks.iter().find(|block| block.start == 0x5028).unwrap();
         assert_eq!(indirect_block.successors, vec![0x5038]);
+    }
+
+    #[test]
+    fn follows_arm_bx_into_thumb_state_with_an_alternate_decoder() {
+        let mut bx = instruction(0x8000, FlowKind::Jump, Some(0x8005));
+        bx.size = 4;
+        bx.mnemonic = "bx".to_string();
+        bx.operands = "r3".to_string();
+        let mut thumb_return = instruction(0x8004, FlowKind::Return, None);
+        thumb_return.size = 2;
+        thumb_return.mnemonic = "bx".to_string();
+        thumb_return.operands = "lr".to_string();
+
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([(0x8000, bx), (0x8004, thumb_return)]),
+        };
+        let regions = [CodeRegion {
+            name: "mixed-arm-thumb".to_string(),
+            file_offset: 0,
+            virtual_address: 0x8000,
+            bytes: vec![0; 0x10],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x8000]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            alternate_decoder: Some(&decoder),
+            alternate_architecture: Some(DisasmArchitecture::Thumb),
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Arm,
+            endianness: Endianness::Little,
+        };
+        let seed = FunctionSeed {
+            address: 0x8000,
+            name: "arm_thumb_interworking".to_string(),
+            source: "test".to_string(),
+            declared_size: Some(0x10),
+            architecture: Some(DisasmArchitecture::Arm),
+        };
+        let build = build_function(&context, &seed, 8);
+        let target = build.instructions.get(&0x8004).unwrap();
+        assert!(target.annotations.iter().any(|annotation| {
+            annotation == "decoded in Thumb state after an interworking control transfer"
+        }));
+    }
+
+    #[test]
+    fn refuses_to_decode_one_address_in_two_arm_thumb_states() {
+        let mut branch = instruction(0x8100, FlowKind::ConditionalJump, Some(0x8110));
+        branch.size = 4;
+        branch.mnemonic = "bne".to_string();
+        let mut thumb_bx = instruction(0x8104, FlowKind::Jump, Some(0x8121));
+        thumb_bx.size = 4;
+        thumb_bx.mnemonic = "bx".to_string();
+        thumb_bx.operands = "r3".to_string();
+        let mut arm_bx = instruction(0x8110, FlowKind::Jump, Some(0x8120));
+        arm_bx.size = 4;
+        arm_bx.mnemonic = "bx".to_string();
+        arm_bx.operands = "r3".to_string();
+        let thumb_target = instruction(0x8120, FlowKind::Return, None);
+        let decoder = FixtureDecoder {
+            instructions: BTreeMap::from([
+                (0x8100, branch),
+                (0x8104, thumb_bx),
+                (0x8110, arm_bx),
+                (0x8120, thumb_target),
+            ]),
+        };
+        let regions = [CodeRegion {
+            name: "state-conflict".to_string(),
+            file_offset: 0,
+            virtual_address: 0x8100,
+            bytes: vec![0; 0x40],
+        }];
+        let symbols = Vec::new();
+        let data_symbols = Vec::new();
+        let known_function_starts = HashSet::from([0x8100]);
+        let context = FunctionBuildContext {
+            decoder: &decoder,
+            alternate_decoder: Some(&decoder),
+            alternate_architecture: Some(DisasmArchitecture::Thumb),
+            regions: &regions,
+            symbols: &symbols,
+            data_symbols: &data_symbols,
+            known_function_starts: &known_function_starts,
+            image_architecture: DisasmArchitecture::Arm,
+            endianness: Endianness::Little,
+        };
+        let seed = FunctionSeed {
+            address: 0x8100,
+            name: "arm_thumb_state_conflict".to_string(),
+            source: "test".to_string(),
+            declared_size: Some(0x40),
+            architecture: Some(DisasmArchitecture::Arm),
+        };
+        let build = build_function(&context, &seed, 16);
+        assert!(build.diagnostics.iter().any(|diagnostic| {
+            diagnostic.contains("reached in both") && diagnostic.contains("ambiguous mixed-state")
+        }));
     }
 
     #[test]
