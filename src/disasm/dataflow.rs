@@ -895,7 +895,10 @@ fn parse_memory_operand(operands: &str) -> Option<ParsedMemoryOperand> {
                     || matches!(character, '_' | '$' | '%' ))
             })
             .filter(|token| !token.is_empty());
-        let base_register = tokens.next().and_then(normalize_register);
+        let base_register = tokens
+            .next()
+            .filter(|token| parse_signed_integer(token).is_none())
+            .and_then(normalize_register);
         let index_register = tokens
             .find(|token| {
                 parse_signed_integer(token).is_none()
@@ -1871,6 +1874,15 @@ mod tests {
             Some("rcx")
         );
         assert_eq!(flow.functions[0].memory_accesses[0].relative_offset, None);
+    }
+
+
+    #[test]
+    fn absolute_memory_addresses_are_not_reported_as_register_bases() {
+        let parsed = super::parse_memory_operand("rax, qword ptr [0x6000]").unwrap();
+        assert_eq!(parsed.base_register, None);
+        assert_eq!(parsed.index_register, None);
+        assert_eq!(parsed.displacement, Some(0x6000));
     }
 
 }
