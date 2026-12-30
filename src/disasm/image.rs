@@ -2,7 +2,6 @@ use super::model::{CodeRegion, DataSymbol, DisasmArchitecture, ExecutableImage, 
 use crate::formats::model::Endianness;
 use std::fs;
 use std::path::Path;
-use crate::disasm::model::DataSymbol;
 
 const MAX_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_REGIONS: usize = 4096;
@@ -71,8 +70,9 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
         while start.saturating_add(1) < scan.len() && found.len() < limit {
             let mut cursor = start;
             let mut units = Vec::new();
+            let mut quiet_byte_pairs = 0_usize;
             while cursor.saturating_add(1) < scan.len()
-                && units.len() <= MAX_STRING_BYTES / 2
+                && units.len() < MAX_STRING_BYTES / 2
             {
                 let pair = [scan[cursor], scan[cursor + 1]];
                 let unit = if little_endian {
@@ -89,11 +89,16 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
                 if character.is_control() {
                     break;
                 }
+                if pair.iter().any(|byte| *byte < 0x20) {
+                    quiet_byte_pairs += 1;
+                }
                 units.push(unit);
                 cursor += 2;
             }
 
-            if units.len() >= MIN_STRING_CHARS && units.len() * 2 <= MAX_STRING_BYTES {
+            let plausible_utf16 = !units.is_empty()
+                && quiet_byte_pairs.saturating_mul(2) >= units.len();
+            if plausible_utf16 && units.len() >= MIN_STRING_CHARS {
                 if let Ok(value) = String::from_utf16(&units) {
                     if is_recovered_string(&value) {
                         if let Some(address) = virtual_address.checked_add(start as u64) {
@@ -106,7 +111,13 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
                     }
                 }
             }
-            start = start.saturating_add(2);
+            // Consume the whole candidate run (and its delimiter) rather than
+            // rescanning every interior character as a new candidate.
+            start = if cursor > start {
+                cursor.saturating_add(2)
+            } else {
+                start.saturating_add(2)
+            };
         }
     }
 
@@ -2042,5 +2053,71 @@ mod tests {
                 && xref.target_name.as_deref() == Some("KERNEL32.dll!CreateFileW")
         }));
         assert!(report.call_graph_dot().contains("KERNEL32.dll!CreateFileW"));
+    }
+}
+
+
+#[cfg(test)]
+mod string_scanner_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_ascii_and_utf8_strings_with_virtual_addresses() {
+        let bytes = b"\0This is a mapped string\0caf\xc3\xa9 configuration\0".to_vec();
+        let symbols = scan_string_symbols(&bytes, 0x5000, 100);
+
+        assert!(symbols.iter().any(|symbol| {
+            symbol.address == 0x5001
+                && symbol.name == "string:This is a mapped string"
+                && symbol.size == Some(23)
+        }));
+        assert!(symbols
+            .iter()
+            .any(|symbol| symbol.name == "string:caf\u{e9} configuration"));
+    }
+
+    #[test]
+    fn recovers_utf16_little_and_big_endian_strings() {
+        let little = "Wide string value"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .chain([0, 0])
+            .collect::<Vec<_>>();
+        let big = "Another wide value"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .chain([0, 0])
+            .collect::<Vec<_>>();
+        let little_symbols = scan_string_symbols(&little, 0x6000, 100);
+        let big_symbols = scan_string_symbols(&big, 0x7000, 100);
+
+        assert!(little_symbols
+            .iter()
+            .any(|symbol| symbol.address == 0x6000 && symbol.name == "string:Wide string value"));
+        assert!(big_symbols
+            .iter()
+            .any(|symbol| symbol.address == 0x7000 && symbol.name == "string:Another wide value"));
+    }
+
+    #[test]
+    fn rejects_short_control_only_and_unterminated_oversized_runs() {
+        let mut bytes = b"abc\0\0\0\0".to_vec();
+        bytes.extend(std::iter::repeat_n(b'A', MAX_STRING_BYTES + 32));
+        let symbols = scan_string_symbols(&bytes, 0x8000, 100);
+        assert!(symbols.is_empty());
+    }
+
+    #[test]
+    fn raw_image_string_addresses_use_the_selected_base_address() {
+        let bytes = b"\x90\x90\x90\x90\0raw string payload\0\xc3";
+        let options = ImageOptions {
+            architecture: Some(DisasmArchitecture::X86_64),
+            base_address: Some(0x9000),
+            ..ImageOptions::default()
+        };
+        let image = load_image_from_bytes(Path::new("strings.raw"), bytes, &options).unwrap();
+        assert!(image.data_symbols.iter().any(|symbol| {
+            symbol.address == 0x9005 && symbol.name == "string:raw string payload"
+        }));
     }
 }
