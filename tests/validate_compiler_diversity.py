@@ -193,6 +193,270 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
     }
 
 
+
+def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
+    """Measure CFG report integrity and observable control-flow evidence."""
+    functions = analysis.get("functions")
+    if not isinstance(functions, list):
+        raise RuntimeError(f"{binary_name}: disassembly omitted the function inventory")
+
+    flow_names = ("normal", "call", "jump", "conditional_jump", "return", "trap", "invalid")
+    flow_totals = {name: 0 for name in flow_names}
+    edge_totals: dict[str, int] = {}
+    function_results: list[dict] = []
+    issue_examples: list[dict] = []
+    issue_count = 0
+    totals = {
+        "block_count": 0, "edge_count": 0, "instruction_count": 0,
+        "reachable_block_count": 0, "unreachable_block_count": 0,
+        "dangling_successor_count": 0, "unresolved_indirect_branch_count": 0,
+        "unresolved_indirect_call_count": 0, "direct_control_transfer_count": 0,
+        "multi_successor_block_count": 0, "trap_instruction_count": 0,
+        "unknown_edge_count": 0,
+    }
+
+    def issue(index: int, name: str, reason: str, start: int | None = None) -> None:
+        nonlocal issue_count
+        issue_count += 1
+        if len(issue_examples) < 100:
+            item = {"function_index": index, "function": name, "reason": reason}
+            if start is not None:
+                item["block_start"] = start
+            issue_examples.append(item)
+
+    for function_index, function in enumerate(functions):
+        if not isinstance(function, dict):
+            issue(function_index, f"function_{function_index}", "function record is not an object")
+            continue
+        name = str(function.get("name") or f"function_{function_index}")
+        entry = function.get("address")
+        blocks = function.get("blocks")
+        if not isinstance(blocks, list):
+            issue(function_index, name, "blocks is missing or is not an array")
+            continue
+        if type(function.get("block_count")) is not int or function["block_count"] != len(blocks):
+            issue(function_index, name, "block_count does not match serialized blocks")
+
+        starts: set[int] = set()
+        adjacency: dict[int, list[int]] = {}
+        edge_counts: dict[str, int] = {}
+        flow_counts = {key: 0 for key in flow_names}
+        instruction_count = 0
+        edge_count = 0
+        unresolved_branches = unresolved_calls = direct_transfers = 0
+        traps = multi_successor = unknown_edges = 0
+        dangling_examples: list[dict] = []
+
+        for block_index, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                issue(function_index, name, f"block {block_index} is not an object")
+                continue
+            start, end = block.get("start"), block.get("end")
+            if type(start) is not int or start < 0:
+                issue(function_index, name, f"block {block_index} has invalid start")
+                continue
+            if type(end) is not int or end <= start:
+                issue(function_index, name, "block has invalid or empty extent", start)
+            if start in starts:
+                issue(function_index, name, "duplicate basic-block start", start)
+            starts.add(start)
+
+            instructions = block.get("instructions")
+            if not isinstance(instructions, list):
+                issue(function_index, name, "instructions is missing or not an array", start)
+                instructions = []
+            if (type(block.get("instruction_count")) is not int
+                    or block["instruction_count"] != len(instructions)):
+                issue(function_index, name, "block instruction_count mismatch", start)
+
+            previous_next: int | None = None
+            decoded_ranges: list[tuple[int, int]] = []
+            for instruction_index, instruction in enumerate(instructions):
+                if not isinstance(instruction, dict):
+                    issue(function_index, name, f"instruction {instruction_index} is not an object", start)
+                    continue
+                address, size = instruction.get("address"), instruction.get("size")
+                if type(address) is not int or address < 0:
+                    issue(function_index, name, "instruction address is invalid", start)
+                    continue
+                if type(size) is not int or size <= 0:
+                    issue(function_index, name, "instruction size is invalid", start)
+                    continue
+                next_address = address + size
+                decoded_ranges.append((address, next_address))
+                if previous_next is not None and address != previous_next:
+                    issue(function_index, name, "instructions within block are not contiguous", start)
+                previous_next = next_address
+                flow = instruction.get("flow")
+                if flow not in flow_counts:
+                    issue(function_index, name, f"unknown instruction flow kind {flow!r}", start)
+                else:
+                    flow_counts[flow] += 1
+                target = instruction.get("target")
+                if target is not None and (type(target) is not int or target < 0):
+                    issue(function_index, name, "instruction target is invalid", start)
+                elif flow in {"jump", "conditional_jump"}:
+                    if target is None:
+                        unresolved_branches += 1
+                    else:
+                        direct_transfers += 1
+                elif flow == "call":
+                    if target is None:
+                        unresolved_calls += 1
+                    else:
+                        direct_transfers += 1
+                if flow == "trap":
+                    traps += 1
+
+            instruction_count += len(instructions)
+            if decoded_ranges:
+                if decoded_ranges[0][0] != start:
+                    issue(function_index, name, "block start differs from first instruction", start)
+                if type(end) is int and decoded_ranges[-1][1] != end:
+                    issue(function_index, name, "block end differs from last instruction extent", start)
+
+            successors = block.get("successors")
+            if not isinstance(successors, list):
+                issue(function_index, name, "successors is missing or not an array", start)
+                successors = []
+            valid_successors = []
+            for target in successors:
+                if type(target) is not int or target < 0:
+                    issue(function_index, name, "successor target is invalid", start)
+                else:
+                    valid_successors.append(target)
+            if len(valid_successors) != len(set(valid_successors)):
+                issue(function_index, name, "successors contains duplicate targets", start)
+            adjacency[start] = valid_successors
+            edge_count += len(valid_successors)
+            if len(valid_successors) >= 3:
+                multi_successor += 1
+
+            edges = block.get("edges")
+            if not isinstance(edges, list):
+                issue(function_index, name, "typed edges is missing or not an array", start)
+                edges = []
+            edge_targets = []
+            for edge_index, edge in enumerate(edges):
+                if not isinstance(edge, dict):
+                    issue(function_index, name, f"edge {edge_index} is not an object", start)
+                    continue
+                target = edge.get("to")
+                if type(target) is not int or target < 0:
+                    issue(function_index, name, "typed edge target is invalid", start)
+                    continue
+                edge_targets.append(target)
+                kind = edge.get("kind")
+                if not isinstance(kind, str) or not kind:
+                    issue(function_index, name, "typed edge kind is invalid", start)
+                    continue
+                edge_counts[kind] = edge_counts.get(kind, 0) + 1
+                if kind == "unknown":
+                    unknown_edges += 1
+            if edge_targets != valid_successors:
+                issue(function_index, name, "typed edge targets do not match successors", start)
+
+        if (type(function.get("instruction_count")) is not int
+                or function["instruction_count"] != instruction_count):
+            issue(function_index, name, "function instruction_count mismatch")
+        if type(entry) is not int or entry not in starts:
+            issue(function_index, name, "function entry has no matching basic block")
+
+        for source, targets in adjacency.items():
+            for target in targets:
+                if target not in starts and len(dangling_examples) < 100:
+                    dangling_examples.append({"from": source, "to": target})
+
+        reachable: set[int] = set()
+        if type(entry) is int and entry in starts:
+            pending = [entry]
+            while pending:
+                current = pending.pop()
+                if current in reachable:
+                    continue
+                reachable.add(current)
+                pending.extend(
+                    target for target in adjacency.get(current, [])
+                    if target in starts and target not in reachable
+                )
+        unreachable = starts - reachable
+        dangling_count = sum(
+            1 for targets in adjacency.values() for target in targets if target not in starts
+        )
+        result = {
+            "name": name, "address": entry, "block_count": len(blocks),
+            "edge_count": edge_count, "instruction_count": instruction_count,
+            "reachable_block_count": len(reachable),
+            "unreachable_block_count": len(unreachable),
+            "unreachable_block_examples": sorted(unreachable)[:100],
+            "successor_targets_not_in_function_cfg_count": dangling_count,
+            "successor_targets_not_in_function_cfg_examples": dangling_examples,
+            "flow_counts": dict(sorted(flow_counts.items())),
+            "edge_kind_counts": dict(sorted(edge_counts.items())),
+            "unresolved_indirect_branch_count": unresolved_branches,
+            "unresolved_indirect_call_count": unresolved_calls,
+            "direct_control_transfer_count": direct_transfers,
+            "multi_successor_dispatch_candidate_count": multi_successor,
+            "trap_instruction_count": traps, "unknown_edge_count": unknown_edges,
+        }
+        function_results.append(result)
+        totals["block_count"] += len(blocks)
+        totals["edge_count"] += edge_count
+        totals["instruction_count"] += instruction_count
+        totals["reachable_block_count"] += len(reachable)
+        totals["unreachable_block_count"] += len(unreachable)
+        totals["dangling_successor_count"] += dangling_count
+        totals["unresolved_indirect_branch_count"] += unresolved_branches
+        totals["unresolved_indirect_call_count"] += unresolved_calls
+        totals["direct_control_transfer_count"] += direct_transfers
+        totals["multi_successor_block_count"] += multi_successor
+        totals["trap_instruction_count"] += traps
+        totals["unknown_edge_count"] += unknown_edges
+        for key, count in flow_counts.items():
+            flow_totals[key] += count
+        for key, count in edge_counts.items():
+            edge_totals[key] = edge_totals.get(key, 0) + count
+
+    call_graph = analysis.get("call_graph")
+    call_graph_summary = {
+        "tail_call_edge_count": 0, "unresolved_call_site_count": 0, "truncated": None,
+    }
+    if isinstance(call_graph, dict):
+        edges = call_graph.get("edges", [])
+        unresolved = call_graph.get("unresolved_call_sites", [])
+        if isinstance(edges, list):
+            call_graph_summary["tail_call_edge_count"] = sum(
+                isinstance(edge, dict) and edge.get("kind") == "tail_call" for edge in edges
+            )
+        if isinstance(unresolved, list):
+            call_graph_summary["unresolved_call_site_count"] = len(unresolved)
+        if isinstance(call_graph.get("truncated"), bool):
+            call_graph_summary["truncated"] = call_graph["truncated"]
+    else:
+        issue(-1, "analysis", "call_graph is missing or is not an object")
+
+    return {
+        "methodology": "d9-control-flow-reliability-v1",
+        "function_count": len(functions), **totals,
+        "flow_counts": dict(sorted(flow_totals.items())),
+        "edge_kind_counts": dict(sorted(edge_totals.items())),
+        "call_graph": call_graph_summary,
+        "structural_issue_count": issue_count,
+        "structural_issue_examples": issue_examples,
+        "functions": function_results,
+        "interpretation": (
+            "These checks validate report structure and graph reachability, not source-level "
+            "semantics. Unreachable blocks and successor targets outside a function CFG are "
+            "reported but not automatically rejected: truncation, tail transfers, incomplete "
+            "indirect resolution, and optimization can explain them. Three-or-more successors "
+            "identify multiway-dispatch candidates, not proven switch statements. Trap "
+            "instructions are counted; this CFG schema has no separate language-exception or "
+            "landing-pad edge model."
+        ),
+    }
+
+
+
 def validate_binary(hexforge: Path, binary: Path) -> dict:
     structure = json_command(
         hexforge, ["structure", str(binary)], f"structure {binary.name}"
@@ -219,6 +483,12 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         raise RuntimeError(f"{binary.name}: no functions were identified")
 
     boundaries = function_boundary_metrics(analysis, binary.name)
+    control_flow = control_flow_metrics(analysis, binary.name)
+    if control_flow["structural_issue_count"]:
+        raise RuntimeError(
+            f"{binary.name}: malformed CFG report structure: "
+            f"{json.dumps(control_flow['structural_issue_examples'], sort_keys=True)}"
+        )
     if boundaries["function_record_count"] != analysis.get("function_count"):
         raise RuntimeError(f"{binary.name}: function_count does not match the function inventory")
     if boundaries["missing_or_invalid_boundary_count"]:
@@ -254,6 +524,7 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "function_count": analysis["function_count"],
         "instruction_count": analysis["instruction_count"],
         "function_boundaries": boundaries,
+        "control_flow": control_flow,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
@@ -411,6 +682,14 @@ def main() -> int:
             reference = baseline["analysis"]
             current_boundaries = current["function_boundaries"]
             baseline_boundaries = reference["function_boundaries"]
+            current_cfg = current["control_flow"]
+            baseline_cfg = reference["control_flow"]
+            current_flows = current_cfg["flow_counts"]
+            baseline_flows = baseline_cfg["flow_counts"]
+            current_edges = current_cfg["edge_kind_counts"]
+            baseline_edges = baseline_cfg["edge_kind_counts"]
+            flow_names = sorted(set(current_flows) | set(baseline_flows))
+            edge_names = sorted(set(current_edges) | set(baseline_edges))
             item["comparison"] = {
                 "baseline_profile": "O0",
                 "boundary_record_count_delta": (
@@ -424,16 +703,53 @@ def main() -> int:
                 "instruction_count_delta": current["instruction_count"] - reference["instruction_count"],
                 "architecture_unchanged": current["architecture"] == reference["architecture"],
                 "format_unchanged": current["format"] == reference["format"],
+                "control_flow": {
+                    "block_count_delta": current_cfg["block_count"] - baseline_cfg["block_count"],
+                    "edge_count_delta": current_cfg["edge_count"] - baseline_cfg["edge_count"],
+                    "reachable_block_count_delta": (
+                        current_cfg["reachable_block_count"] - baseline_cfg["reachable_block_count"]
+                    ),
+                    "unreachable_block_count_delta": (
+                        current_cfg["unreachable_block_count"] - baseline_cfg["unreachable_block_count"]
+                    ),
+                    "unresolved_indirect_branch_count_delta": (
+                        current_cfg["unresolved_indirect_branch_count"]
+                        - baseline_cfg["unresolved_indirect_branch_count"]
+                    ),
+                    "unresolved_indirect_call_count_delta": (
+                        current_cfg["unresolved_indirect_call_count"]
+                        - baseline_cfg["unresolved_indirect_call_count"]
+                    ),
+                    "multi_successor_block_count_delta": (
+                        current_cfg["multi_successor_block_count"]
+                        - baseline_cfg["multi_successor_block_count"]
+                    ),
+                    "trap_instruction_count_delta": (
+                        current_cfg["trap_instruction_count"] - baseline_cfg["trap_instruction_count"]
+                    ),
+                    "flow_count_deltas": {
+                        key: current_flows.get(key, 0) - baseline_flows.get(key, 0)
+                        for key in flow_names
+                    },
+                    "edge_kind_count_deltas": {
+                        key: current_edges.get(key, 0) - baseline_edges.get(key, 0)
+                        for key in edge_names
+                    },
+                    "tail_call_edge_count_delta": (
+                        current_cfg["call_graph"]["tail_call_edge_count"]
+                        - baseline_cfg["call_graph"]["tail_call_edge_count"]
+                    ),
+                },
                 "interpretation": (
                     "Count changes are observations, not defects: optimization may inline, "
-                    "outline, merge, or eliminate code. Semantic equivalence requires "
-                    "independent ground truth and is not inferred from count deltas."
+                    "outline, merge, eliminate, or restructure control flow. No one-to-one "
+                    "function matching or semantic equivalence is inferred from aggregate deltas."
                 ),
             }
 
     report = {
         "schema_version": 1,
-        "methodology": "d9-function-boundary-reliability-v1",
+        "methodology": "d9-control-flow-reliability-v1",
         "source": str(source.relative_to(repository)),
         "source_sha256": sha256(source),
         "hexforge": str(hexforge),
@@ -444,9 +760,10 @@ def main() -> int:
         "failed_profile_count": len(failures),
         "results": records,
         "interpretation": (
-            "Each compiler/optimization profile is analyzed independently. Optimization-driven "
-            "layout and count changes are not treated as correctness failures. D7 consistency "
-            "checks cross-layer invariants, not semantic equivalence to source ground truth."
+            "Each compiler/optimization profile is analyzed independently. CFG structural "
+            "invariants are checked; reachability gaps, unresolved indirect transfers, and "
+            "optimization-driven graph changes are reported without being treated as semantic "
+            "failures. D7 consistency does not prove source-level control-flow equivalence."
         ),
     }
     report_path = output_dir / "compiler-matrix.json"
