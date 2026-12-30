@@ -937,8 +937,15 @@ impl AnalysisReport {
                 }
                 _ => "solid",
             };
+            let confidence_label = edge
+                .confidence_score
+                .map(|score| {
+                    let level = edge.confidence_level.as_deref().unwrap_or("unknown");
+                    format!(" | D6 confidence {score}/100 ({level})")
+                })
+                .unwrap_or_default();
             output.push_str(&format!(
-                "  {source} -> {target} [label=\"{} ({} sites)\",style={style}];\n",
+                "  {source} -> {target} [label=\"{} ({} sites){confidence_label}\",style={style}];\n",
                 edge.kind.label(),
                 edge.reference_count
             ));
