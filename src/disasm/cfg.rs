@@ -2972,6 +2972,7 @@ fn form_basic_blocks(
                     let forbidden_slot = architecture.is_mips_r6()
                         && last.annotations.iter().any(|annotation| {
                             annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+                                || annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
                         });
                     if !forbidden_slot || last.target.is_some() {
                         if let Some(next) = last.next_address() {
@@ -2991,6 +2992,7 @@ fn form_basic_blocks(
                         && is_mips_compact_conditional_branch(last)
                         && last.annotations.iter().any(|annotation| {
                             annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+                                || annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
                         });
                     if !forbidden_slot {
                         if let Some(next) = last.next_address() {
@@ -4503,6 +4505,27 @@ mod tests {
         let mut constants = HashMap::new();
         update_register_constants(&branch, DisasmArchitecture::Mips32R6, &mut constants);
         assert_eq!(constants.get("ra"), Some(&0x8204));
+    }
+
+    #[test]
+    fn classifies_mips_r6_forbidden_slot_ctis_and_unknowns_conservatively() {
+        use super::is_mips_r6_forbidden_slot_cti;
+
+        let normal = instruction(0x7500, FlowKind::Normal, None);
+        assert_eq!(is_mips_r6_forbidden_slot_cti(&normal), Some(false));
+
+        let trap = instruction(0x7504, FlowKind::Trap, None);
+        assert_eq!(is_mips_r6_forbidden_slot_cti(&trap), Some(false));
+
+        let jump = instruction(0x7508, FlowKind::Jump, Some(0x7520));
+        assert_eq!(is_mips_r6_forbidden_slot_cti(&jump), Some(true));
+
+        let mut nal = instruction(0x750C, FlowKind::Invalid, None);
+        nal.mnemonic = "nal".to_string();
+        assert_eq!(is_mips_r6_forbidden_slot_cti(&nal), Some(true));
+
+        let invalid = instruction(0x7510, FlowKind::Invalid, None);
+        assert_eq!(is_mips_r6_forbidden_slot_cti(&invalid), None);
     }
 
     #[test]

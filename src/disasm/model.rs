@@ -292,6 +292,14 @@ impl BasicBlock {
 
         if last.is_some_and(|instruction| {
             instruction.annotations.iter().any(|annotation| {
+                annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+            })
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_forbidden_slot_unresolved";
+        }
+        if last.is_some_and(|instruction| {
+            instruction.annotations.iter().any(|annotation| {
                 annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
             })
         }) && last.and_then(Instruction::next_address) == Some(successor)
