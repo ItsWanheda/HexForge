@@ -2450,7 +2450,7 @@ mod tests {
         assert!(function.signature.contains("uint64_t arg0"));
         assert!(function.pseudocode.contains("reg_x0 = arg0;"));
         assert!(function.pseudocode.contains("reg_x0 = reg_x0 + 1;"));
-        assert!(function.pseudocode.contains("if ((reg_x0 < 10))"));
+        assert!(function.pseudocode.contains("if ((reg_x0 < 0xA))"));
         assert!(function.pseudocode.contains("return reg_x0;"));
         assert_eq!(function.llil.as_ref().unwrap().architecture, "aarch64");
     }
@@ -2568,13 +2568,13 @@ mod tests {
     #[test]
     fn unimplemented_architectures_remain_explicitly_opaque() {
         let mut input = report();
-        input.architecture = DisasmArchitecture::Aarch64;
-        input.functions[0].architecture = DisasmArchitecture::Aarch64;
+        input.architecture = DisasmArchitecture::Mips32;
+        input.functions[0].architecture = DisasmArchitecture::Mips32;
         let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
         assert!(result.functions[0]
             .diagnostics
             .iter()
-            .any(|message| message.contains("x86 only")));
+            .any(|message| message.contains("x86 and an AArch64 subset")));
         assert!(matches!(
             result.functions[0].llil.as_ref().unwrap().blocks[0].instructions[0].operation,
             LlilOperation::Opaque { .. }
