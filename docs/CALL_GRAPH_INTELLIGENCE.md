@@ -11,7 +11,7 @@ HexForge's D5 call graph is derived from recovered functions and the typed D4 cr
 - **Tail-call edges** remain separate from ordinary calls and preserve their call-site evidence.
 - **Unresolved call sites** with no usable destination are reported independently; no synthetic target node or guessed address is created.
 
-Edges are aggregated by source function, destination, and relationship kind. The listed call_sites are unique instruction addresses; reference_count is the number of these sites, not a probability or confidence score.
+Edges are aggregated by source function, destination, and relationship kind. The listed `call_sites` are unique instruction addresses; `reference_count` is the number of these sites. Each edge exposes a conservative D6 confidence equal to the minimum numeric confidence among its resolved instruction sites; the full site-level evidence remains in `analysis_confidence.references[]`. The score is an evidence-strength index, not a probability.
 
 ## Graph intelligence
 
