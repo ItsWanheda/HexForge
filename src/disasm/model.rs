@@ -1014,7 +1014,6 @@ mod tests {
             function("cfg-constant-indirect-call").discovery_confidence(),
             "high"
         );
-        }
         assert_eq!(function("prologue-heuristic").discovery_confidence(), "low");
         assert_eq!(function("unclassified").discovery_confidence(), "unknown");
     }
