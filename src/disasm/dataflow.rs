@@ -1551,6 +1551,101 @@ mod tests {
         assert!(super::abi_argument_registers(DisasmArchitecture::X86_64, "raw").is_empty());
     }
 
+
+    #[test]
+    fn register_alias_writes_reach_reads_through_the_canonical_register_family() {
+        let write = instruction(
+            0xB000,
+            "mov",
+            "eax, 1",
+            &[],
+            &["eax"],
+            FlowKind::Normal,
+        );
+        let read = instruction(
+            0xB001,
+            "mov",
+            "rcx, rax",
+            &["rax"],
+            &["rcx"],
+            FlowKind::Normal,
+        );
+        let function = function(
+            0xB000,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xB000,
+                end: 0xB002,
+                instructions: vec![write, read],
+                successors: Vec::new(),
+            }],
+        );
+        let flow = analyze(&report(vec![function], Vec::new()));
+        assert!(flow.functions[0].register_dependencies.iter().any(|edge| {
+            edge.definition == 0xB000 && edge.use_site == 0xB001 && edge.register == "rax"
+        }));
+    }
+
+    #[test]
+    fn return_value_provenance_points_to_the_reaching_return_register_definition() {
+        let set_return = instruction(
+            0xC000,
+            "mov",
+            "rax, 7",
+            &[],
+            &["rax"],
+            FlowKind::Normal,
+        );
+        let ret = instruction(0xC001, "ret", "", &[], &[], FlowKind::Return);
+        let function = function(
+            0xC000,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xC000,
+                end: 0xC002,
+                instructions: vec![set_return, ret],
+                successors: Vec::new(),
+            }],
+        );
+        let flow = analyze(&report(vec![function], Vec::new()));
+        assert_eq!(
+            flow.functions[0].return_value_definitions[0].definitions,
+            vec![0xC000]
+        );
+    }
+
+    #[test]
+    fn address_only_stack_expressions_do_not_create_stack_variables() {
+        let address = instruction(
+            0xD000,
+            "lea",
+            "rax, [rbp - 0x8]",
+            &["rbp"],
+            &["rax"],
+            FlowKind::Normal,
+        );
+        let function = function(
+            0xD000,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xD000,
+                end: 0xD001,
+                instructions: vec![address],
+                successors: Vec::new(),
+            }],
+        );
+        let flow = analyze(&report(vec![function], Vec::new()));
+        assert!(flow.functions[0].stack_variables.is_empty());
+        assert_eq!(
+            flow.functions[0].memory_accesses[0].region,
+            "address-computation"
+        );
+        assert_eq!(
+            flow.functions[0].memory_accesses[0].operation,
+            "address-only"
+        );
+    }
+
     #[test]
     fn report_json_exposes_a_versioned_data_flow_section() {
         let function = function(
