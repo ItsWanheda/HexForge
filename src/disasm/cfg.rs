@@ -479,6 +479,30 @@ fn mips_delay_slot_successors(
         existing.dedup();
     }
 
+    let shared_slots = successors_by_slot.keys().copied().collect::<Vec<_>>();
+    for slot_address in shared_slots {
+        let has_independent_predecessor = instructions.values().any(|predecessor| {
+            (predecessor.next_address() == Some(slot_address)
+                && !is_mips_branch_likely(predecessor))
+                || (predecessor.target == Some(slot_address)
+                    && matches!(
+                        predecessor.flow,
+                        FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+                    ))
+        });
+        if has_independent_predecessor {
+            if let Some(fallthrough) = instructions
+                .get(&slot_address)
+                .and_then(super::model::Instruction::next_address)
+            {
+                let successors = successors_by_slot.entry(slot_address).or_default();
+                successors.push(fallthrough);
+                successors.sort_unstable();
+                successors.dedup();
+            }
+        }
+    }
+
     successors_by_slot
 }
 
@@ -1083,7 +1107,7 @@ fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     ];
     CONDITIONS
         .iter()
-        .find_map(|condition| mnemonic.strip_suffix(condition))
+        .find_map(|condition| mnemonic.strip_suffix(*condition))
         .filter(|base| !base.is_empty())
         .unwrap_or(mnemonic)
 }
@@ -1121,7 +1145,8 @@ fn is_arm_direct_noninterworking_branch(mnemonic: &str) -> bool {
 }
 
 fn is_arm_alu_pc_write(instruction: &super::model::Instruction) -> bool {
-    let mnemonic = strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
+    let lowercase_mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let mnemonic = strip_arm_condition_suffix(&lowercase_mnemonic);
     let destination_is_pc = instruction
         .operands
         .split(',')
@@ -1130,7 +1155,7 @@ fn is_arm_alu_pc_write(instruction: &super::model::Instruction) -> bool {
         .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"));
     destination_is_pc
         && matches!(
-            mnemonic.as_str(),
+            mnemonic,
             "adc"
                 | "add"
                 | "adr"
@@ -1165,7 +1190,8 @@ fn resolve_target_architecture(
         return symbol_architecture.unwrap_or(current_architecture);
     }
 
-    let mnemonic = strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
+    let lowercase_mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let mnemonic = strip_arm_condition_suffix(&lowercase_mnemonic);
     let operands = instruction
         .operands
         .split(',')
@@ -1189,7 +1215,7 @@ fn resolve_target_architecture(
             _ => current_architecture,
         };
     }
-    if matches!(mnemonic.as_str(), "bx" | "blx") && is_register_target {
+    if matches!(mnemonic, "bx" | "blx") && is_register_target {
         return if raw_target & 1 != 0 {
             DisasmArchitecture::Thumb
         } else {
@@ -1612,8 +1638,8 @@ fn build_function(
                 instruction_architecture,
                 DisasmArchitecture::Arm | DisasmArchitecture::Thumb
             ) {
-                let mnemonic =
-                    strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
+                let lowercase_mnemonic = instruction.mnemonic.to_ascii_lowercase();
+                let mnemonic = strip_arm_condition_suffix(&lowercase_mnemonic);
                 if mnemonic == "bxj" {
                     result.diagnostics.push(format!(
                         "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
@@ -4170,6 +4196,32 @@ mod tests {
         assert!(build.diagnostics.iter().any(|diagnostic| {
             diagnostic.contains("reached in both") && diagnostic.contains("ambiguous mixed-state")
         }));
+    }
+
+    #[test]
+    fn branch_likely_delay_slot_keeps_fallthrough_for_independent_entries() {
+        use super::mips_delay_slot_successors;
+
+        let mut independent_branch =
+            instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
+        independent_branch.size = 4;
+        independent_branch.mnemonic = "beq".to_string();
+        let mut independent_delay = instruction(0x5FF4, FlowKind::Normal, None);
+        independent_delay.size = 4;
+        let mut branch_likely = instruction(0x6000, FlowKind::ConditionalJump, Some(0x6020));
+        branch_likely.size = 4;
+        branch_likely.mnemonic = "beql".to_string();
+        let mut shared_slot = instruction(0x6004, FlowKind::Normal, None);
+        shared_slot.size = 4;
+        let instructions = BTreeMap::from([
+            (0x5FF0, independent_branch),
+            (0x5FF4, independent_delay),
+            (0x6000, branch_likely),
+            (0x6004, shared_slot),
+        ]);
+
+        let successors = mips_delay_slot_successors(&instructions, DisasmArchitecture::Mips32);
+        assert_eq!(successors.get(&0x6004), Some(&vec![0x6008, 0x6020]));
     }
 
     #[test]

@@ -462,7 +462,7 @@ fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     ];
     CONDITIONS
         .iter()
-        .find_map(|condition| mnemonic.strip_suffix(condition))
+        .find_map(|condition| mnemonic.strip_suffix(*condition))
         .filter(|base| !base.is_empty())
         .unwrap_or(mnemonic)
 }
@@ -567,7 +567,9 @@ fn classify_flow(
         let operands = operand_text.split(',').map(str::trim).collect::<Vec<_>>();
         let destination = operands.first().copied().unwrap_or_default();
         let writes_pc = matches!(destination, "pc" | "r15" | "{pc}" | "{r15}");
-        let loads_pc = (arm_name.starts_with("ldr") || arm_name.starts_with("ldm"))
+        let loads_pc = (arm_name.starts_with("ldr")
+            || arm_name.starts_with("ldm")
+            || arm_name.starts_with("pop"))
             && operand_text.contains("pc");
         let exception_return = writes_pc
             && arm_name.ends_with('s')
