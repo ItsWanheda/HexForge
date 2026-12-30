@@ -1585,14 +1585,19 @@ fn build_function(
                         result
                             .diagnostics
                             .retain(|diagnostic| !diagnostic.contains(&unresolved_suffix));
+                        let flow = instruction.flow;
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
-                                && match instruction.flow {
-                                    FlowKind::Call => annotation != "indirect call target unresolved",
+                                && match flow {
+                                    FlowKind::Call => {
+                                        annotation != "indirect call target unresolved"
+                                    }
                                     FlowKind::ConditionalJump => {
                                         annotation != "conditional branch target unresolved"
                                     }
-                                    FlowKind::Jump => annotation != "indirect jump target unresolved",
+                                    FlowKind::Jump => {
+                                        annotation != "indirect jump target unresolved"
+                                    }
                                     _ => true,
                                 }
                         });
@@ -2851,17 +2856,14 @@ mod tests {
             reference.from == 0x5028 && reference.to == 0x5038 && reference.kind == XrefKind::Branch
         }));
         assert!(
-            !build.diagnostics.iter().any(|diagnostic| diagnostic.contains(
-                "at 0x5028; target unresolved after CFG constant propagation"
-            )),
+            !build.diagnostics.iter().any(|diagnostic| diagnostic
+                .contains("at 0x5028; target unresolved after CFG constant propagation")),
             "resolved indirect branches must not retain stale unresolved diagnostics"
         );
-        assert!(
-            !build.instructions[&0x5028]
-                .annotations
-                .iter()
-                .any(|annotation| annotation == "indirect jump target unresolved")
-        );
+        assert!(!build.instructions[&0x5028]
+            .annotations
+            .iter()
+            .any(|annotation| annotation == "indirect jump target unresolved"));
 
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
         let indirect_block = blocks.iter().find(|block| block.start == 0x5028).unwrap();
