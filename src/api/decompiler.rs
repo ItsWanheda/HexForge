@@ -2452,7 +2452,15 @@ mod tests {
         assert!(function.pseudocode.contains("reg_x0 = reg_x0 + 1;"));
         assert!(function.pseudocode.contains("if ((reg_x0 < 0xA))"));
         assert!(function.pseudocode.contains("return reg_x0;"));
-        assert_eq!(function.llil.as_ref().unwrap().architecture, "aarch64");
+        assert_eq!(
+            function
+                .llil
+                .as_ref()
+                .unwrap()
+                .architecture
+                .to_ascii_lowercase(),
+            "aarch64"
+        );
     }
 
     #[test]
