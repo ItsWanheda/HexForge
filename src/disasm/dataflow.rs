@@ -69,6 +69,16 @@ pub struct ReturnValueDefinition {
 }
 
 #[derive(Clone, Debug)]
+pub struct CallArgumentFlow {
+    pub caller_function: u64,
+    pub callee_function: u64,
+    pub call_site: u64,
+    pub argument_index: usize,
+    pub argument_register: String,
+    pub definition_sites: Vec<u64>,
+}
+
+#[derive(Clone, Debug)]
 pub struct FunctionDataFlow {
     pub function_address: u64,
     pub entry_register_inputs: Vec<String>,
@@ -78,6 +88,7 @@ pub struct FunctionDataFlow {
     pub memory_accesses: Vec<MemoryAccess>,
     pub stack_variables: Vec<StackVariable>,
     pub return_value_definitions: Vec<ReturnValueDefinition>,
+    pub call_argument_flows: Vec<CallArgumentFlow>,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +210,7 @@ pub fn analyze(report: &AnalysisReport) -> DataFlowReport {
     for function in &report.functions {
         functions.push(analyze_function(
             function,
+            &report.format,
             &report.cross_references,
             &mut dependency_budget,
             &mut constant_budget,
@@ -219,6 +231,7 @@ pub fn analyze(report: &AnalysisReport) -> DataFlowReport {
 
 fn analyze_function(
     function: &Function,
+    binary_format: &str,
     cross_references: &[CrossReference],
     dependency_budget: &mut usize,
     constant_budget: &mut usize,
@@ -309,7 +322,9 @@ fn analyze_function(
     for block in &function.blocks {
         let mut state = incoming.get(&block.start).cloned().unwrap_or_default();
         for instruction in &block.instructions {
-            before_instruction.insert(instruction.address, state.clone());
+            if matches!(instruction.flow, FlowKind::Call | FlowKind::Return) {
+                before_instruction.insert(instruction.address, state.clone());
+            }
             for raw_register in &instruction.registers_read {
                 let Some(register) = normalize_register(raw_register) else {
                     continue;
@@ -349,7 +364,7 @@ fn analyze_function(
             register,
         })
         .collect::<Vec<_>>();
-    let abi_arguments = abi_argument_registers(function.architecture);
+    let abi_arguments = abi_argument_registers(function.architecture, binary_format);
     let abi_argument_register_inputs = entry_inputs
         .iter()
         .filter(|register| {
@@ -367,6 +382,36 @@ fn analyze_function(
         .flat_map(|block| block.instructions.iter())
         .map(|instruction| (instruction.address, instruction.clone()))
         .collect::<BTreeMap<_, _>>();
+    let mut call_argument_flows = Vec::new();
+    if !abi_arguments.is_empty() {
+        for instruction in instructions
+            .values()
+            .filter(|instruction| instruction.flow == FlowKind::Call)
+        {
+            let Some(state) = before_instruction.get(&instruction.address) else {
+                continue;
+            };
+            for reference in cross_references.iter().filter(|reference| {
+                reference.from == instruction.address && reference.kind == XrefKind::Call
+            }) {
+                for (argument_index, argument_register) in abi_arguments.iter().enumerate() {
+                    let family = register_family(argument_register, function.architecture);
+                    let Some(definitions) = state.get(&family).filter(|sites| !sites.is_empty()) else {
+                        continue;
+                    };
+                    call_argument_flows.push(CallArgumentFlow {
+                        caller_function: function.address,
+                        callee_function: reference.to,
+                        call_site: instruction.address,
+                        argument_index,
+                        argument_register: argument_register.clone(),
+                        definition_sites: definitions.iter().copied().collect(),
+                    });
+                }
+            }
+        }
+    }
+
     let (constant_states, constants_limited) =
         propagate_register_constants(&instructions, entry, function.architecture);
     if constants_limited {
@@ -553,6 +598,7 @@ fn analyze_function(
         memory_accesses,
         stack_variables,
         return_value_definitions,
+        call_argument_flows,
     }
 }
 
@@ -721,8 +767,19 @@ fn register_family(register: &str, architecture: DisasmArchitecture) -> String {
     register.to_string()
 }
 
-fn abi_argument_registers(architecture: DisasmArchitecture) -> Vec<String> {
+fn abi_argument_registers(architecture: DisasmArchitecture, binary_format: &str) -> Vec<String> {
     match architecture {
+        DisasmArchitecture::X86_64 => {
+            let format = binary_format.to_ascii_lowercase();
+            if format.contains("pe") {
+                ["rcx", "rdx", "r8", "r9"].map(str::to_string).to_vec()
+            } else if format.contains("elf") || format.contains("macho") {
+                ["rdi", "rsi", "rdx", "rcx", "r8", "r9"].map(str::to_string).to_vec()
+            } else {
+                // Raw images do not identify a platform ABI reliably.
+                Vec::new()
+            }
+        }
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb => {
             ["r0", "r1", "r2", "r3"].map(str::to_string).to_vec()
         }
@@ -1098,6 +1155,29 @@ fn function_json(function: &FunctionDataFlow) -> JsonValue {
                         "definitions",
                         JsonValue::array(
                             value.definitions.iter().copied().map(JsonValue::U64),
+                        ),
+                    ),
+                ])
+            })),
+        ),
+        (
+            "call_argument_flows",
+            JsonValue::array(function.call_argument_flows.iter().map(|flow| {
+                JsonValue::object([
+                    ("call_site", JsonValue::U64(flow.call_site)),
+                    ("callee_function", JsonValue::U64(flow.callee_function)),
+                    (
+                        "argument_index",
+                        JsonValue::U64(flow.argument_index as u64),
+                    ),
+                    (
+                        "argument_register",
+                        JsonValue::string(flow.argument_register.clone()),
+                    ),
+                    (
+                        "definition_sites",
+                        JsonValue::array(
+                            flow.definition_sites.iter().copied().map(JsonValue::U64),
                         ),
                     ),
                 ])
