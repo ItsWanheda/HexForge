@@ -493,6 +493,602 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
 
 
 
+
+def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
+    """Validate and summarize resolved and unresolved reference evidence."""
+    function_records = analysis.get("functions")
+    if not isinstance(function_records, list):
+        raise RuntimeError(f"{binary_name}: disassembly omitted the function inventory")
+    function_addresses = {
+        function.get("address")
+        for function in function_records
+        if isinstance(function, dict)
+        and type(function.get("address")) is int
+        and function["address"] >= 0
+    }
+
+    report = analysis.get("cross_reference_analysis")
+    if not isinstance(report, dict):
+        raise RuntimeError(f"{binary_name}: cross_reference_analysis is missing or invalid")
+
+    required_arrays = (
+        "nodes", "edges", "function_relationships", "constant_uses",
+        "shared_data_references", "unresolved_control_flow",
+        "unresolved_memory_references",
+    )
+    arrays: dict[str, list] = {}
+    issue_examples: list[dict] = []
+    issue_count = 0
+
+    def issue(reason: str, index: int | None = None) -> None:
+        nonlocal issue_count
+        issue_count += 1
+        if len(issue_examples) < 100:
+            item = {"reason": reason}
+            if index is not None:
+                item["index"] = index
+            issue_examples.append(item)
+
+    def valid_address(value: object) -> bool:
+        return type(value) is int and value >= 0
+
+    for key in required_arrays:
+        value = report.get(key)
+        if not isinstance(value, list):
+            issue(f"cross_reference_analysis.{key} is missing or is not an array")
+            arrays[key] = []
+        else:
+            arrays[key] = value
+
+    report_count_fields = {
+        "node_count": "nodes",
+        "edge_count": "edges",
+        "function_relationship_count": "function_relationships",
+        "constant_use_count": "constant_uses",
+        "shared_data_reference_count": "shared_data_references",
+        "unresolved_control_flow_count": "unresolved_control_flow",
+        "unresolved_memory_reference_count": "unresolved_memory_references",
+    }
+    for count_field, array_field in report_count_fields.items():
+        value = report.get(count_field)
+        if type(value) is not int or value != len(arrays[array_field]):
+            issue(f"{count_field} does not match {array_field}")
+    if not isinstance(report.get("truncated"), bool):
+        issue("cross_reference_analysis.truncated is missing or is not a boolean")
+
+    node_kinds = {
+        "function", "instruction", "import", "string",
+        "symbol", "code_address", "data_address", "unknown",
+    }
+    edge_kinds = {"call", "tail_call", "import", "branch", "data"}
+    evidence_kinds = {
+        "decoded_control_flow", "decoded_memory_reference",
+        "import_thunk_reference", "constant_propagation",
+        "dataflow_symbol_resolution", "dataflow_address_resolution",
+    }
+
+    node_by_address: dict[int, dict] = {}
+    node_kind_counts: dict[str, int] = {}
+    for index, node in enumerate(arrays["nodes"]):
+        if not isinstance(node, dict):
+            issue("reference node is not an object", index)
+            continue
+        address = node.get("address")
+        if not valid_address(address):
+            issue("reference node has an invalid address", index)
+            continue
+        if address in node_by_address:
+            issue("duplicate reference node address", index)
+        else:
+            node_by_address[address] = node
+        kind = node.get("kind")
+        if kind not in node_kinds:
+            issue(f"reference node has unknown kind {kind!r}", index)
+        else:
+            node_kind_counts[kind] = node_kind_counts.get(kind, 0) + 1
+        name = node.get("name")
+        if name is not None and not isinstance(name, str):
+            issue("reference node name must be a string or null", index)
+        owners = node.get("containing_functions")
+        if not isinstance(owners, list):
+            issue("node containing_functions is missing or not an array", index)
+            owners = []
+        if any(not valid_address(owner) or owner not in function_addresses for owner in owners):
+            issue("node contains an invalid or unknown function owner", index)
+        if len(owners) != len(set(owners)):
+            issue("node containing_functions contains duplicates", index)
+        for field in ("incoming_count", "outgoing_count"):
+            if type(node.get(field)) is not int or node[field] < 0:
+                issue(f"node {field} is invalid", index)
+
+    incoming_counts: dict[int, int] = {}
+    outgoing_counts: dict[int, int] = {}
+    edge_keys: set[tuple[int, int, str]] = set()
+    edge_kind_counts: dict[str, int] = {}
+    target_kind_counts: dict[str, int] = {}
+    evidence_counts: dict[str, int] = {}
+    expected_relationship_sites: dict[tuple[int, int, str], set[int]] = {}
+    legacy_reference_keys: set[tuple[int, int, str]] = set()
+    for index, edge in enumerate(arrays["edges"]):
+        if not isinstance(edge, dict):
+            issue("reference edge is not an object", index)
+            continue
+        source, target, kind = edge.get("from"), edge.get("to"), edge.get("kind")
+        if not valid_address(source) or not valid_address(target):
+            issue("reference edge has an invalid source or target address", index)
+            continue
+        if kind not in edge_kinds:
+            issue(f"reference edge has unknown kind {kind!r}", index)
+            continue
+        key = (source, target, kind)
+        if key in edge_keys:
+            issue("duplicate reference edge", index)
+        edge_keys.add(key)
+        edge_kind_counts[kind] = edge_kind_counts.get(kind, 0) + 1
+        incoming_counts[target] = incoming_counts.get(target, 0) + 1
+        outgoing_counts[source] = outgoing_counts.get(source, 0) + 1
+
+        if source not in node_by_address or target not in node_by_address:
+            issue("reference edge endpoint is absent from the node inventory", index)
+
+        source_functions = edge.get("source_functions")
+        if not isinstance(source_functions, list):
+            issue("edge source_functions is missing or not an array", index)
+            source_functions = []
+        if any(
+            not valid_address(owner) or owner not in function_addresses
+            for owner in source_functions
+        ):
+            issue("edge has an invalid or unknown source function", index)
+        if len(source_functions) != len(set(source_functions)):
+            issue("edge source_functions contains duplicates", index)
+
+        target_function = edge.get("target_function")
+        target_kind = edge.get("target_kind")
+        if target_function is not None:
+            if (
+                not valid_address(target_function)
+                or target_function not in function_addresses
+                or target_function != target
+                or target_kind != "function"
+            ):
+                issue("resolved target_function contradicts destination or target kind", index)
+        elif target_kind == "function":
+            issue("function target kind has no resolved target_function", index)
+        if target_kind not in node_kinds:
+            issue(f"reference edge has unknown target kind {target_kind!r}", index)
+        else:
+            target_kind_counts[target_kind] = target_kind_counts.get(target_kind, 0) + 1
+        evidence = edge.get("evidence")
+        if evidence not in evidence_kinds:
+            issue(f"reference edge has unknown evidence provenance {evidence!r}", index)
+        else:
+            evidence_counts[evidence] = evidence_counts.get(evidence, 0) + 1
+
+        if target_function is not None:
+            for owner in source_functions:
+                relationship_key = (owner, target_function, kind)
+                expected_relationship_sites.setdefault(relationship_key, set()).add(source)
+
+    for address, node in node_by_address.items():
+        if node.get("incoming_count") != incoming_counts.get(address, 0):
+            issue(f"node 0x{address:X} incoming_count disagrees with reference edges")
+        if node.get("outgoing_count") != outgoing_counts.get(address, 0):
+            issue(f"node 0x{address:X} outgoing_count disagrees with reference edges")
+
+    relationship_keys: set[tuple[int, int, str]] = set()
+    function_relationship_site_count = 0
+    for index, relationship in enumerate(arrays["function_relationships"]):
+        if not isinstance(relationship, dict):
+            issue("function relationship is not an object", index)
+            continue
+        source = relationship.get("from_function")
+        target = relationship.get("to_function")
+        kind = relationship.get("kind")
+        sites = relationship.get("sites")
+        count = relationship.get("reference_count")
+        if (
+            not valid_address(source) or source not in function_addresses
+            or not valid_address(target) or target not in function_addresses
+            or kind not in edge_kinds
+        ):
+            issue("function relationship has invalid endpoints or kind", index)
+            continue
+        key = (source, target, kind)
+        if key in relationship_keys:
+            issue("duplicate function relationship", index)
+        relationship_keys.add(key)
+        if not isinstance(sites, list) or any(not valid_address(site) for site in sites):
+            issue("function relationship sites are missing or invalid", index)
+            sites = []
+        if len(sites) != len(set(sites)):
+            issue("function relationship sites contains duplicates", index)
+        if type(count) is not int or count != len(sites):
+            issue("function relationship reference_count disagrees with sites", index)
+        function_relationship_site_count += len(sites)
+        if set(sites) != expected_relationship_sites.get(key, set()):
+            issue("function relationship sites disagree with resolved reference edges", index)
+    if relationship_keys != set(expected_relationship_sites):
+        issue("function relationship inventory does not cover all resolved function edges")
+
+    constant_register_counts: dict[str, int] = {}
+    for index, fact in enumerate(arrays["constant_uses"]):
+        if not isinstance(fact, dict):
+            issue("constant-use record is not an object", index)
+            continue
+        if (
+            not valid_address(fact.get("function_address"))
+            or fact.get("function_address") not in function_addresses
+            or not valid_address(fact.get("definition_site"))
+            or not valid_address(fact.get("use_site"))
+            or not isinstance(fact.get("register"), str)
+            or not fact.get("register")
+            or not valid_address(fact.get("value"))
+        ):
+            issue("constant-use record contains invalid function, site, register, or value", index)
+            continue
+        register = fact["register"]
+        constant_register_counts[register] = constant_register_counts.get(register, 0) + 1
+
+    shared_data_reference_count = 0
+    for index, reference in enumerate(arrays["shared_data_references"]):
+        if not isinstance(reference, dict):
+            issue("shared-data reference is not an object", index)
+            continue
+        owners = reference.get("functions")
+        count = reference.get("reference_count")
+        if not valid_address(reference.get("address")):
+            issue("shared-data reference has an invalid address", index)
+        if not isinstance(owners, list) or any(
+            not valid_address(owner) or owner not in function_addresses for owner in owners
+        ):
+            issue("shared-data reference contains invalid function owners", index)
+            owners = []
+        if len(owners) < 2 or len(owners) != len(set(owners)):
+            issue("shared-data reference must identify multiple distinct functions", index)
+        if type(count) is not int or count < len(owners):
+            issue("shared-data reference count is inconsistent with its owners", index)
+        else:
+            shared_data_reference_count += count
+        if reference.get("symbol") is not None and not isinstance(reference.get("symbol"), str):
+            issue("shared-data symbol must be a string or null", index)
+
+    unresolved_flow_counts: dict[str, int] = {}
+    expected_unresolved_confidence: dict[tuple[int, str, tuple[int, ...]], int] = {}
+    for index, unresolved in enumerate(arrays["unresolved_control_flow"]):
+        if not isinstance(unresolved, dict):
+            issue("unresolved control-flow record is not an object", index)
+            continue
+        address = unresolved.get("instruction_address")
+        flow = unresolved.get("flow")
+        owners = unresolved.get("function_addresses")
+        if not valid_address(address) or flow not in {"call", "jump", "conditional_jump"}:
+            issue("unresolved control-flow record has invalid address or flow", index)
+            continue
+        if not isinstance(owners, list) or any(
+            not valid_address(owner) or owner not in function_addresses for owner in owners
+        ):
+            issue("unresolved control-flow record contains invalid function owners", index)
+            owners = []
+        if any(not isinstance(unresolved.get(field), str) for field in ("mnemonic", "operands")):
+            issue("unresolved control-flow mnemonic/operands are invalid", index)
+        unresolved_flow_counts[flow] = unresolved_flow_counts.get(flow, 0) + 1
+        kind = "call" if flow == "call" else "branch"
+        key = (address, kind, tuple(sorted(owners)))
+        expected_unresolved_confidence[key] = expected_unresolved_confidence.get(key, 0) + 1
+
+    unresolved_memory_operation_counts: dict[str, int] = {}
+    unresolved_memory_evidence_counts: dict[str, int] = {}
+    for index, unresolved in enumerate(arrays["unresolved_memory_references"]):
+        if not isinstance(unresolved, dict):
+            issue("unresolved memory-reference record is not an object", index)
+            continue
+        function_address = unresolved.get("function_address")
+        instruction_address = unresolved.get("instruction_address")
+        if (
+            not valid_address(function_address)
+            or function_address not in function_addresses
+            or not valid_address(instruction_address)
+        ):
+            issue("unresolved memory-reference record has invalid function or instruction address", index)
+            continue
+        for field in ("operation", "region", "evidence"):
+            if not isinstance(unresolved.get(field), str):
+                issue(f"unresolved memory-reference {field} is invalid", index)
+        if unresolved.get("base_register") is not None and not isinstance(
+            unresolved.get("base_register"), str
+        ):
+            issue("unresolved memory base register must be a string or null", index)
+        if unresolved.get("index_register") is not None and not isinstance(
+            unresolved.get("index_register"), str
+        ):
+            issue("unresolved memory index register must be a string or null", index)
+        offset = unresolved.get("relative_offset")
+        if offset is not None and type(offset) is not int:
+            issue("unresolved memory relative_offset must be an integer or null", index)
+        operation = unresolved.get("operation")
+        evidence = unresolved.get("evidence")
+        if isinstance(operation, str):
+            unresolved_memory_operation_counts[operation] = (
+                unresolved_memory_operation_counts.get(operation, 0) + 1
+            )
+        if isinstance(evidence, str):
+            unresolved_memory_evidence_counts[evidence] = (
+                unresolved_memory_evidence_counts.get(evidence, 0) + 1
+            )
+        key = (instruction_address, "data", (function_address,))
+        expected_unresolved_confidence[key] = expected_unresolved_confidence.get(key, 0) + 1
+
+    raw_references = analysis.get("cross_references")
+    raw_reference_count = 0
+    if not isinstance(raw_references, list):
+        issue("top-level cross_references is missing or is not an array")
+        raw_references = []
+    for index, raw in enumerate(raw_references):
+        if not isinstance(raw, dict):
+            issue("top-level cross-reference is not an object", index)
+            continue
+        source, target, kind = raw.get("from"), raw.get("to"), raw.get("kind")
+        if not valid_address(source) or not valid_address(target) or kind not in edge_kinds:
+            issue("top-level cross-reference has invalid endpoints or kind", index)
+            continue
+        raw_reference_count += 1
+        legacy_reference_keys.add((source, target, kind))
+    if not legacy_reference_keys.issubset(edge_keys):
+        issue("cross_reference_analysis edges omit one or more legacy cross_references")
+
+    data_flow = analysis.get("data_flow")
+    if not isinstance(data_flow, dict):
+        issue("data_flow report is missing or invalid")
+        data_flow = {}
+    dataflow_functions = data_flow.get("functions")
+    if not isinstance(dataflow_functions, list):
+        issue("data_flow.functions is missing or is not an array")
+        dataflow_functions = []
+    if type(data_flow.get("function_count")) is not int or data_flow["function_count"] != len(dataflow_functions):
+        issue("data_flow function_count does not match its function inventory")
+    dataflow_memory_count = 0
+    resolved_memory_count = 0
+    unresolved_memory_count = 0
+    symbol_resolved_memory_count = 0
+    memory_operation_counts: dict[str, int] = {}
+    for index, function_data in enumerate(dataflow_functions):
+        if not isinstance(function_data, dict):
+            issue("data-flow function record is not an object", index)
+            continue
+        owner = function_data.get("function")
+        if not valid_address(owner) or owner not in function_addresses:
+            issue("data-flow function has an invalid function address", index)
+        accesses = function_data.get("memory_accesses")
+        if not isinstance(accesses, list):
+            issue("data-flow memory_accesses is missing or is not an array", index)
+            accesses = []
+        for access_index, access in enumerate(accesses):
+            if not isinstance(access, dict):
+                issue("memory access is not an object", access_index)
+                continue
+            dataflow_memory_count += 1
+            if not valid_address(access.get("instruction")):
+                issue("memory access has an invalid instruction address", access_index)
+            if not isinstance(access.get("operation"), str) or not isinstance(
+                access.get("region"), str
+            ):
+                issue("memory access operation or region is invalid", access_index)
+            if not isinstance(access.get("evidence"), str):
+                issue("memory access evidence is invalid", access_index)
+            target = access.get("target")
+            if target is None:
+                unresolved_memory_count += 1
+            elif valid_address(target):
+                resolved_memory_count += 1
+                if access.get("symbol") is not None:
+                    symbol_resolved_memory_count += 1
+            else:
+                issue("memory access target must be an address or null", access_index)
+            operation = access.get("operation")
+            if isinstance(operation, str):
+                memory_operation_counts[operation] = memory_operation_counts.get(operation, 0) + 1
+
+    if type(data_flow.get("memory_access_count")) is not int or data_flow["memory_access_count"] != dataflow_memory_count:
+        issue("data_flow memory_access_count does not match function memory accesses")
+    if type(data_flow.get("truncated")) is not bool:
+        issue("data_flow truncated state is missing or is not a boolean")
+    if unresolved_memory_count != len(arrays["unresolved_memory_references"]):
+        issue("unresolved memory-reference inventory disagrees with data-flow targetless accesses")
+
+    confidence = analysis.get("analysis_confidence")
+    if not isinstance(confidence, dict):
+        issue("analysis_confidence is missing or invalid")
+        confidence = {}
+    confidence_references = confidence.get("references")
+    confidence_summary = confidence.get("summary")
+    if not isinstance(confidence_references, list):
+        issue("analysis_confidence.references is missing or is not an array")
+        confidence_references = []
+    if not isinstance(confidence_summary, dict):
+        issue("analysis_confidence.summary is missing or invalid")
+        confidence_summary = {}
+
+    confidence_level_counts = {"high": 0, "medium": 0, "low": 0, "unknown": 0}
+    confidence_resolved_keys: set[tuple[int, int, str]] = set()
+    confidence_unresolved: dict[tuple[int, str, tuple[int, ...]], int] = {}
+    confidence_score_total = 0
+    confidence_scored_count = 0
+    for index, finding in enumerate(confidence_references):
+        if not isinstance(finding, dict):
+            issue("reference-confidence finding is not an object", index)
+            continue
+        source = finding.get("from")
+        target = finding.get("to")
+        kind = finding.get("kind")
+        level = finding.get("level")
+        resolved = finding.get("resolved")
+        score = finding.get("score")
+        target_kind = finding.get("target_kind")
+        owners = finding.get("source_functions")
+        if not valid_address(source):
+            issue("reference-confidence finding has an invalid source address", index)
+            continue
+        if level not in confidence_level_counts:
+            issue(f"reference-confidence finding has unknown level {level!r}", index)
+        else:
+            confidence_level_counts[level] += 1
+        if not isinstance(owners, list) or any(
+            not valid_address(owner) or owner not in function_addresses for owner in owners
+        ):
+            issue("reference-confidence finding has invalid source functions", index)
+            owners = []
+        if len(owners) != len(set(owners)):
+            issue("reference-confidence source_functions contains duplicates", index)
+
+        if resolved is True:
+            if (
+                not valid_address(target)
+                or kind not in edge_kinds
+                or target_kind not in node_kinds
+                or type(score) is not int
+                or not 0 <= score <= 100
+            ):
+                issue("resolved reference-confidence finding has incomplete target evidence", index)
+                continue
+            key = (source, target, kind)
+            if key in confidence_resolved_keys:
+                issue("duplicate resolved reference-confidence finding", index)
+            confidence_resolved_keys.add(key)
+            if key not in edge_keys:
+                issue("resolved confidence finding has no matching reference edge", index)
+            else:
+                matching_edge = next(
+                    edge for edge in arrays["edges"]
+                    if isinstance(edge, dict)
+                    and (edge.get("from"), edge.get("to"), edge.get("kind")) == key
+                )
+                if (
+                    set(owners) != set(matching_edge.get("source_functions", []))
+                    or target_kind != matching_edge.get("target_kind")
+                ):
+                    issue("resolved confidence finding disagrees with its reference edge", index)
+            confidence_score_total += score
+            confidence_scored_count += 1
+        elif resolved is False:
+            if target is not None or score is not None or target_kind is not None or level != "unknown":
+                issue("unresolved confidence finding invents target/score evidence", index)
+            if kind is not None and kind not in edge_kinds:
+                issue("unresolved confidence finding has unknown kind", index)
+            key = (source, kind or "", tuple(sorted(owners)))
+            confidence_unresolved[key] = confidence_unresolved.get(key, 0) + 1
+        else:
+            issue("reference-confidence resolved flag is not boolean", index)
+
+    if confidence_resolved_keys != edge_keys:
+        issue("D6 resolved reference findings do not cover the cross-reference edge inventory")
+    if confidence_unresolved != expected_unresolved_confidence:
+        issue("D6 unresolved reference findings disagree with unresolved xref inventories")
+
+    if (
+        type(confidence_summary.get("reference_count")) is not int
+        or confidence_summary["reference_count"] != len(confidence_references)
+    ):
+        issue("D6 reference_count does not match reference findings")
+    if (
+        type(confidence_summary.get("resolved_reference_count")) is not int
+        or confidence_summary["resolved_reference_count"] != len(confidence_resolved_keys)
+    ):
+        issue("D6 resolved_reference_count does not match resolved findings")
+    if (
+        type(confidence_summary.get("unresolved_control_flow_count")) is not int
+        or confidence_summary["unresolved_control_flow_count"] != len(arrays["unresolved_control_flow"])
+    ):
+        issue("D6 unresolved_control_flow_count disagrees with xref unresolved flow")
+    if (
+        type(confidence_summary.get("unresolved_memory_reference_count")) is not int
+        or confidence_summary["unresolved_memory_reference_count"] != len(arrays["unresolved_memory_references"])
+    ):
+        issue("D6 unresolved_memory_reference_count disagrees with xref unresolved memory")
+    for level, count in confidence_level_counts.items():
+        field = f"reference_{level}"
+        if type(confidence_summary.get(field)) is not int or confidence_summary[field] != count:
+            issue(f"D6 {field} does not match reference-confidence findings")
+    if type(confidence_summary.get("truncated")) is not bool:
+        issue("D6 confidence truncated state is missing or invalid")
+    if type(data_flow.get("truncated")) is bool and type(report.get("truncated")) is bool:
+        expected_truncated = (
+            analysis.get("limits_reached") is True
+            or data_flow["truncated"]
+            or report["truncated"]
+        )
+        if confidence_summary.get("truncated") is not expected_truncated:
+            issue("D6 confidence truncation state disagrees with upstream analysis")
+
+    shared_memory = data_flow.get("shared_memory_relationships")
+    if not isinstance(shared_memory, list):
+        issue("data_flow shared_memory_relationships is missing or not an array")
+        shared_memory = []
+    if len(shared_memory) != len(arrays["shared_data_references"]):
+        issue("shared-data reference inventory disagrees with data-flow shared memory")
+
+    return {
+        "methodology": "d9-reference-resolution-reliability-v1",
+        "node_count": len(arrays["nodes"]),
+        "resolved_reference_count": len(arrays["edges"]),
+        "raw_reference_count": raw_reference_count,
+        "function_relationship_count": len(arrays["function_relationships"]),
+        "function_relationship_site_count": function_relationship_site_count,
+        "constant_use_count": len(arrays["constant_uses"]),
+        "shared_data_reference_count": len(arrays["shared_data_references"]),
+        "import_reference_count": target_kind_counts.get("import", 0),
+        "string_target_reference_count": target_kind_counts.get("string", 0),
+        "symbol_target_reference_count": target_kind_counts.get("symbol", 0),
+        "data_address_target_reference_count": target_kind_counts.get("data_address", 0),
+        "code_address_target_reference_count": target_kind_counts.get("code_address", 0),
+        "unknown_target_reference_count": target_kind_counts.get("unknown", 0),
+        "data_reference_count": edge_kind_counts.get("data", 0),
+        "edge_kind_counts": dict(sorted(edge_kind_counts.items())),
+        "target_kind_counts": dict(sorted(target_kind_counts.items())),
+        "node_kind_counts": dict(sorted(node_kind_counts.items())),
+        "evidence_counts": dict(sorted(evidence_counts.items())),
+        "unresolved_control_flow_count": len(arrays["unresolved_control_flow"]),
+        "unresolved_control_flow_kind_counts": dict(sorted(unresolved_flow_counts.items())),
+        "unresolved_memory_reference_count": len(arrays["unresolved_memory_references"]),
+        "unresolved_memory_operation_counts": dict(sorted(unresolved_memory_operation_counts.items())),
+        "unresolved_memory_evidence_counts": dict(sorted(unresolved_memory_evidence_counts.items())),
+        "dataflow_memory_access_count": dataflow_memory_count,
+        "resolved_memory_access_count": resolved_memory_count,
+        "unresolved_memory_access_count": unresolved_memory_count,
+        "symbol_resolved_memory_access_count": symbol_resolved_memory_count,
+        "memory_operation_counts": dict(sorted(memory_operation_counts.items())),
+        "confidence": {
+            "reference_count": len(confidence_references),
+            "resolved_reference_count": len(confidence_resolved_keys),
+            "level_counts": dict(sorted(confidence_level_counts.items())),
+            "mean_resolved_reference_score": (
+                confidence_score_total // confidence_scored_count
+                if confidence_scored_count else None
+            ),
+            "reported_mean_reference_score": confidence_summary.get("mean_reference_score"),
+            "truncated": confidence_summary.get("truncated"),
+        },
+        "truncation": {
+            "cross_reference_analysis": report.get("truncated"),
+            "data_flow": data_flow.get("truncated"),
+            "analysis_limits_reached": analysis.get("limits_reached"),
+        },
+        "structural_issue_count": issue_count,
+        "structural_issue_examples": issue_examples,
+        "interpretation": (
+            "A resolved edge means HexForge produced a destination address and classified its "
+            "target using the available instruction, symbol, import, string, and data-flow evidence. "
+            "It does not establish that every reference in the binary was found or that every "
+            "target classification is semantically correct. Unknown targets and unresolved memory "
+            "or control-flow expressions remain explicit; target names/evidence describe provenance, "
+            "not proof. Missing references are especially ambiguous in stripped, optimized, or "
+            "partially analyzed binaries. Confidence scores are evidence-strength indices, not "
+            "probabilities. Truncation flags qualify all coverage counts."
+        ),
+    }
+
+
+
 def validate_binary(hexforge: Path, binary: Path) -> dict:
     structure = json_command(
         hexforge, ["structure", str(binary)], f"structure {binary.name}"
@@ -519,6 +1115,12 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         raise RuntimeError(f"{binary.name}: no functions were identified")
 
     boundaries = function_boundary_metrics(analysis, binary.name)
+    reference_resolution = reference_resolution_metrics(analysis, binary.name)
+    if reference_resolution["structural_issue_count"]:
+        raise RuntimeError(
+            f"{binary.name}: malformed reference-resolution report: "
+            f"{json.dumps(reference_resolution['structural_issue_examples'], sort_keys=True)}"
+        )
     control_flow = control_flow_metrics(analysis, binary.name)
     if control_flow["structural_issue_count"]:
         raise RuntimeError(
@@ -561,6 +1163,7 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "instruction_count": analysis["instruction_count"],
         "function_boundaries": boundaries,
         "control_flow": control_flow,
+        "reference_resolution": reference_resolution,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
