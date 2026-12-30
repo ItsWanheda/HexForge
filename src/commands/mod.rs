@@ -1,5 +1,6 @@
 pub(crate) mod analysis;
 mod archive;
+mod batch;
 mod checksum;
 mod compare;
 mod debug;
@@ -22,6 +23,7 @@ mod strings;
 mod structure;
 mod surface;
 mod trace;
+mod workbench;
 mod yara;
 
 use crate::cli::{Commands, ExportFormat};
@@ -65,6 +67,23 @@ pub fn run(command: Commands, json: bool) -> Result<(), Box<dyn Error>> {
             format,
         } => inspect::run(&file, offset, length, width, format, json),
         Commands::Project { action } => project::run(action, json),
+        Commands::Workbench { project: path } => workbench::run(&path, json),
+        Commands::Batch {
+            manifest,
+            workers,
+            output,
+            ndjson,
+            fail_fast,
+            checkpoint,
+        } => batch::run(
+            &manifest,
+            workers,
+            output.as_deref(),
+            ndjson,
+            fail_fast,
+            checkpoint.as_deref(),
+            json,
+        ),
         Commands::Decompile {
             file,
             project,

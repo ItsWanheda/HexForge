@@ -10,7 +10,7 @@ This document describes the HexForge v0.2.0 development architecture and impleme
 - src/io_utils.rs: read-only file opening, interrupted-read retry, and short-read filling.
 - src/cli.rs: Clap command definitions, enums, and numeric argument parsing.
 - src/binary.rs: reusable pattern parsing and bounded-memory byte search.
-- src/commands/: focused command implementations for inspection, searching, statistics, strings, null regions, repeated patterns, histograms, offset maps, checksums, structure inspection, comparison, and export.
+- src/commands/: focused command implementations for inspection, searching, statistics, strings, null regions, repeated patterns, histograms, offset maps, checksums, structure inspection, comparison, export, the project-backed terminal workbench, and bounded batch execution.
 - src/formats/: bounded format readers for ELF, PE, Mach-O, PNG, and ZIP, plus PDF header recognition. executable.rs performs detailed read-only executable table analysis; model.rs contains shared address, range, architecture, endianness, diagnostic, and resource-limit types.
 - src/output.rs: versioned JSON serialization and text rendering for aggregate file-level reports.
 - tests/: command integration tests and binary-analysis regression tests.

@@ -324,6 +324,57 @@ Native semantic lifting currently covers x86-16/32/64 and a conservative AArch64
 
 The report's complete field is always false: pseudocode is not the original source code. Heuristic function boundaries carry their original discovery-confidence label. With --project, both analysis and decompilation snapshots are saved and tied to the artifact SHA-256; an accepted changed target invalidates both snapshots.
 
+
+## workbench
+
+Open a verified .hfp project in the line-oriented interactive terminal workbench:
+
+    hexforge workbench firmware.hfp
+
+The session verifies the stored target fingerprint, runs the project's saved analysis settings, and refreshes the native decompilation snapshot before accepting commands. Available commands include:
+
+- functions [filter], select <address>, search <query>
+- disasm, decompile, llil, mlil, hlil, xrefs
+- label, prototype, comment, bookmark, structure, plus comments, bookmarks, and structures to review saved annotations
+- patch <file-offset> <expected-hex> <replacement-hex> <new-output-path> for a guarded, same-size copy-only edit; the output is hash-verified and patch provenance is saved to the project
+- verify, status, save, help, and quit
+
+The shell is intentionally line-oriented rather than a full-screen terminal UI. It has a 4 KiB input-line limit and caps instruction/search output. Structure JSON inputs are limited to 1 MiB. Paths containing spaces can be surrounded by double quotes in the structure and patch commands.
+
+## batch
+
+Run a versioned JSON manifest of independent analysis/decompilation jobs. Example manifest:
+
+    {
+      "schema_version": 1,
+      "jobs": [
+        {
+          "file": "firmware.elf",
+          "analysis": {
+            "entry_points": [4198400],
+            "max_functions": 512
+          },
+          "decompile": true
+        },
+        {
+          "project": "sessions/bootloader.hfp"
+        }
+      ]
+    }
+
+Commands:
+
+    hexforge batch batch-manifest.json --workers 4 --output batch-report.json
+    hexforge --json batch batch-manifest.json --workers 4
+    hexforge batch batch-manifest.json --ndjson --checkpoint batch-checkpoint.ndjson
+    hexforge batch batch-manifest.json --fail-fast --workers 2
+
+The manifest is capped at 4 MiB and 128 jobs; worker count is capped at 16. Relative paths resolve from the manifest's directory. File jobs may supply architecture, endianness, base address, file offset/length, universal slice index, entry points, and analysis resource limits. Project jobs use their saved options and reject per-job overrides. Each project file may appear only once in a manifest to prevent concurrent writers.
+
+Results are emitted in manifest order regardless of worker completion order. Individual job failures are isolated and included in the report; a batch with failures returns exit code 3. Fail-fast stops dispatching pending work after the first failure and labels undispatched jobs cancelled; already-running analysis is allowed to finish cleanly.
+
+The checkpoint option creates or appends to a bounded NDJSON journal tied to the manifest SHA-256. Successful results are reused on a later invocation only when the target's current canonical path and SHA-256 still match the recorded result; failed or cancelled jobs are retried. The checkpoint is capped at 64 MiB. The ndjson option emits a start record, one record per job in manifest order, and a summary record. The output option writes a report to a new path and never overwrites an existing file.
+
 ## project
 
 Manage persistent local analysis sessions stored as versioned JSON `.hfp` project files.

@@ -53,6 +53,8 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 | External analysis adapters | Optional YARA scanning, GDB/LLDB post-mortem core inspection, and plan-first QEMU user-mode ELF emulation with explicit bubblewrap/prlimit sandboxing |
 | Decompilation | Native x86-16/32/64 and conservative AArch64-subset LLIL → MLIL → HLIL; block-local constant folding, stack/register recovery, conservative `if`/`else`/pre-tested `while` structuring; optional bounded Ghidra headless backend for broader architecture coverage |
 | Persistent projects | Versioned `.hfp` sessions with target fingerprints, reusable analysis settings/snapshots, labels, comments, bookmarks, prototypes, structures, manual cross-references, patch provenance and optimistic concurrent-save detection |
+| Interactive workbench | Cross-platform project-backed terminal session with function selection, disassembly, pseudocode/IL, xrefs, search, annotations, structures, target verification, and guarded copy-only patching |
+| Batch analysis | Manifest-driven analysis/decompilation with up to 16 workers, deterministic result ordering, JSON/NDJSON reports, fail-fast cancellation of pending jobs, and SHA-256-bound resumable checkpoints |
 
 ### Design principles
 
@@ -60,7 +62,7 @@ See the [Reverse-Engineering Platform Roadmap](docs/REVERSE_ENGINEERING_ROADMAP.
 - **Bounded memory:** large files are streamed; retained matches, patterns, strings, and displayed rows have explicit limits.
 - **Honest format detection:** signature and header matches are indicators, not full format validation or security verdicts.
 - **Scriptable output:** `--json` emits versioned JSON on standard output for supported commands.
-- **Portable terminal output:** plain text, no ANSI color dependency, no interactive terminal requirement.
+- **Portable terminal output:** core commands remain plain text and non-interactive; the optional line-oriented project workbench runs without ANSI dependencies in PowerShell and Unix terminals.
 - **External-tool boundaries:** YARA and GDB/LLDB are explicit optional subprocess adapters with argument arrays, time/output limits, and no shell invocation. Debugging is post-mortem only; it does not start a target or attach to a live process. QEMU execution is plan-only by default and, when explicitly requested, requires Linux bubblewrap/prlimit isolation, disabled networking, read-only host/sysroot mounts, bounded temporary storage, and resource limits.
 
 ## Quick start
@@ -157,6 +159,8 @@ For raw code, store the architecture and base address with the project:
 ```bash
 hexforge project create --name "Raw x64 sample" raw.bin --architecture x86-64 --base-address 0x401000 --entry 0x401000 --output raw.hfp
 hexforge project analyze raw.hfp
+hexforge workbench raw.hfp
+hexforge batch batch-manifest.json --workers 4 --checkpoint batch-checkpoint.ndjson --ndjson
 ```
 
 Projects support labels, comments, bookmarks, function prototypes, user structures, and manual cross-references. A moved target can be relinked only if its size and SHA-256 still match; a changed binary requires explicit acceptance, which invalidates the old analysis snapshot and retains the prior artifact fingerprint.

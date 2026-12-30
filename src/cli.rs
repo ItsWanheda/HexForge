@@ -65,6 +65,33 @@ pub enum Commands {
         action: ProjectCommands,
     },
 
+    /// Open an interactive terminal workbench for a verified .hfp project.
+    Workbench {
+        /// Project file created with `hexforge project create`.
+        project: PathBuf,
+    },
+
+    /// Run a bounded, deterministic batch of native analysis/decompilation jobs.
+    Batch {
+        /// JSON batch manifest.
+        manifest: PathBuf,
+        /// Maximum concurrent workers (1-16).
+        #[arg(long, default_value_t = 4)]
+        workers: usize,
+        /// Write the complete JSON or NDJSON report to a new file (never overwrites).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Emit newline-delimited JSON records instead of one JSON document.
+        #[arg(long)]
+        ndjson: bool,
+        /// Stop dispatching pending jobs after the first failed job.
+        #[arg(long)]
+        fail_fast: bool,
+        /// Append hash-bound results to a checkpoint journal; successful jobs are reused on rerun.
+        #[arg(long)]
+        checkpoint: Option<PathBuf>,
+    },
+
     /// Decompile discovered functions into pseudocode and inspectable IL stages.
     ///
     /// The native engine lifts common x86 instructions. Use --engine ghidra with a
