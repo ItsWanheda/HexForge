@@ -78,8 +78,22 @@ impl DisasmArchitecture {
 fn is_mips_branch_likely_mnemonic(mnemonic: &str) -> bool {
     matches!(
         mnemonic.to_ascii_lowercase().as_str(),
-        "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall" | "bgezall"
-            | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl" | "bc2tl" | "bc3fl" | "bc3tl"
+        "beql"
+            | "bnel"
+            | "blezl"
+            | "bgtzl"
+            | "bltzl"
+            | "bgezl"
+            | "bltzall"
+            | "bgezall"
+            | "bc0fl"
+            | "bc0tl"
+            | "bc1fl"
+            | "bc1tl"
+            | "bc2fl"
+            | "bc2tl"
+            | "bc3fl"
+            | "bc3tl"
     )
 }
 
@@ -242,10 +256,7 @@ impl BasicBlock {
             if branch.next_address() == Some(successor) {
                 return "conditional_taken_delay_slot";
             }
-            if branch
-                .next_address()
-                .and_then(|slot| slot.checked_add(4))
-                == Some(successor)
+            if branch.next_address().and_then(|slot| slot.checked_add(4)) == Some(successor)
             {
                 return "conditional_fallthrough_annulled";
             }
@@ -262,10 +273,9 @@ impl BasicBlock {
         }
 
         if last.is_some_and(|instruction| {
-            instruction
-                .annotations
-                .iter()
-                .any(|annotation| annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough")
+            instruction.annotations.iter().any(|annotation| {
+                annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+            })
         }) && last.and_then(Instruction::next_address) == Some(successor)
         {
             return "conditional_forbidden_slot";

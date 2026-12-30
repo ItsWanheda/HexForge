@@ -242,9 +242,7 @@ impl Decoder {
             DisasmArchitecture::Mips32
             | DisasmArchitecture::Mips64
             | DisasmArchitecture::Mips32R6
-            | DisasmArchitecture::Mips64R6 => {
-                self.mips_data_references(detail)
-            }
+            | DisasmArchitecture::Mips64R6 => self.mips_data_references(detail),
             DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
                 self.powerpc_data_references(detail)
             }
@@ -479,9 +477,22 @@ fn classify_flow(
         if architecture.is_mips_r6()
             && matches!(
                 name.as_str(),
-                "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall"
-                    | "bgezall" | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl"
-                    | "bc2tl" | "bc3fl" | "bc3tl"
+                "beql"
+                    | "bnel"
+                    | "blezl"
+                    | "bgtzl"
+                    | "bltzl"
+                    | "bgezl"
+                    | "bltzall"
+                    | "bgezall"
+                    | "bc0fl"
+                    | "bc0tl"
+                    | "bc1fl"
+                    | "bc1tl"
+                    | "bc2fl"
+                    | "bc2tl"
+                    | "bc3fl"
+                    | "bc3tl"
             )
         {
             return FlowKind::Invalid;
@@ -491,9 +502,24 @@ fn classify_flow(
         }
         if matches!(
             name.as_str(),
-            "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc" | "bovc" | "bnvc"
-                | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc" | "blezc"
-                | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez"
+            "beqc"
+                | "bnec"
+                | "bgec"
+                | "bltc"
+                | "bgeuc"
+                | "bltuc"
+                | "bovc"
+                | "bnvc"
+                | "beqzc"
+                | "bnezc"
+                | "bgezc"
+                | "bltzc"
+                | "bgtzc"
+                | "blezc"
+                | "bc1eqz"
+                | "bc1nez"
+                | "bc2eqz"
+                | "bc2nez"
         ) {
             return FlowKind::ConditionalJump;
         }

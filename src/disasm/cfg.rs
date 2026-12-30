@@ -167,6 +167,7 @@ pub fn analyze_image_ref(
             data_symbols: &image.data_symbols,
             known_function_starts: &known_function_starts,
             image_architecture: image.architecture,
+            endianness: image.endianness,
         };
         let build = build_function(&context, &seed, remaining_instructions);
         instruction_total = instruction_total.saturating_add(build.instructions.len());
@@ -583,6 +584,17 @@ fn resolve_indirect_register_target_from_constants(
     architecture: DisasmArchitecture,
 ) -> Option<u64> {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb)
+        && instruction
+            .operands
+            .split(',')
+            .next()
+            .and_then(normalize_register_operand)
+            .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
+    {
+        return constants.get("pc").or_else(|| constants.get("r15")).copied();
+    }
+
     let target_register = if matches!(
         architecture,
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64
@@ -1011,33 +1023,76 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
 }
 
 fn resolve_target_architecture(
+    instruction: &super::model::Instruction,
     raw_target: u64,
     current_architecture: DisasmArchitecture,
     symbol_architecture: Option<DisasmArchitecture>,
 ) -> DisasmArchitecture {
-    symbol_architecture
-        .or_else(|| {
-            (matches!(
-                current_architecture,
-                DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-            ) && raw_target & 1 != 0)
-                .then_some(DisasmArchitecture::Thumb)
-        })
-        .unwrap_or(current_architecture)
+    if let Some(symbol_architecture) = symbol_architecture {
+        return symbol_architecture;
+    }
+    if !matches!(
+        current_architecture,
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+    ) {
+        return current_architecture;
+    }
+
+    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let operands = instruction
+        .operands
+        .split(',')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    let first = operands.first().copied().unwrap_or_default();
+    let last = operands.last().copied().unwrap_or_default();
+    let is_register_target = normalize_register_operand(last).is_some();
+
+    if mnemonic == "bxj" {
+        return current_architecture;
+    }
+    if mnemonic == "blx" && !is_register_target {
+        return match current_architecture {
+            DisasmArchitecture::Arm => DisasmArchitecture::Thumb,
+            DisasmArchitecture::Thumb => DisasmArchitecture::Arm,
+            _ => current_architecture,
+        };
+    }
+
+    let writes_pc = normalize_register_operand(first)
+        .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"));
+    let exchange_via_register = matches!(mnemonic.as_str(), "bx" | "blx") && is_register_target;
+    let loads_or_writes_pc = writes_pc
+        || mnemonic.starts_with("ldr")
+            && operands.iter().any(|operand| {
+                normalize_register_operand(operand)
+                    .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
+            })
+        || (mnemonic.starts_with("pop") || mnemonic.starts_with("ldm"))
+            && operands.iter().any(|operand| {
+                normalize_register_operand(operand)
+                    .is_some_and(|register| matches!(register.as_str(), "pc" | "r15"))
+            });
+
+    if exchange_via_register || loads_or_writes_pc {
+        if raw_target & 1 != 0 {
+            DisasmArchitecture::Thumb
+        } else {
+            DisasmArchitecture::Arm
+        }
+    } else {
+        current_architecture
+    }
 }
 
 fn normalize_code_target(address: u64, architecture: DisasmArchitecture) -> u64 {
     let address = normalize_pointer_value(address, architecture);
-    if matches!(
-        architecture,
-        DisasmArchitecture::Arm
-            | DisasmArchitecture::Thumb
-            | DisasmArchitecture::RiscV32
-            | DisasmArchitecture::RiscV64
-    ) {
-        address & !1
-    } else {
-        address
+    match architecture {
+        DisasmArchitecture::Arm => address & !3,
+        DisasmArchitecture::Thumb | DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => {
+            address & !1
+        }
+        _ => address,
     }
 }
 
@@ -1050,27 +1105,75 @@ const MAX_INDIRECT_RECOVERY_ROUNDS: usize = 64;
 fn is_mips_branch_likely(instruction: &super::model::Instruction) -> bool {
     matches!(
         instruction.mnemonic.to_ascii_lowercase().as_str(),
-        "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall" | "bgezall"
-            | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl" | "bc2tl" | "bc3fl" | "bc3tl"
+        "beql"
+            | "bnel"
+            | "blezl"
+            | "bgtzl"
+            | "bltzl"
+            | "bgezl"
+            | "bltzall"
+            | "bgezall"
+            | "bc0fl"
+            | "bc0tl"
+            | "bc1fl"
+            | "bc1tl"
+            | "bc2fl"
+            | "bc2tl"
+            | "bc3fl"
+            | "bc3tl"
     )
 }
 
 fn is_mips_compact_control_transfer(instruction: &super::model::Instruction) -> bool {
     matches!(
         instruction.mnemonic.to_ascii_lowercase().as_str(),
-        "bc" | "balc" | "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc"
-            | "bovc" | "bnvc" | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc"
-            | "blezc" | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez" | "jic" | "jialc"
-            | "jrc" | "jalrc"
+        "bc" | "balc"
+            | "beqc"
+            | "bnec"
+            | "bgec"
+            | "bltc"
+            | "bgeuc"
+            | "bltuc"
+            | "bovc"
+            | "bnvc"
+            | "beqzc"
+            | "bnezc"
+            | "bgezc"
+            | "bltzc"
+            | "bgtzc"
+            | "blezc"
+            | "bc1eqz"
+            | "bc1nez"
+            | "bc2eqz"
+            | "bc2nez"
+            | "jic"
+            | "jialc"
+            | "jrc"
+            | "jalrc"
     )
 }
 
 fn is_mips_compact_conditional_branch(instruction: &super::model::Instruction) -> bool {
     matches!(
         instruction.mnemonic.to_ascii_lowercase().as_str(),
-        "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc" | "bovc" | "bnvc"
-            | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc" | "blezc"
-            | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez"
+        "beqc"
+            | "bnec"
+            | "bgec"
+            | "bltc"
+            | "bgeuc"
+            | "bltuc"
+            | "bovc"
+            | "bnvc"
+            | "beqzc"
+            | "bnezc"
+            | "bgezc"
+            | "bltzc"
+            | "bgtzc"
+            | "blezc"
+            | "bc1eqz"
+            | "bc1nez"
+            | "bc2eqz"
+            | "bc2nez"
     )
 }
 
@@ -1148,6 +1251,7 @@ struct FunctionBuildContext<'a> {
     data_symbols: &'a [DataSymbol],
     known_function_starts: &'a HashSet<u64>,
     image_architecture: DisasmArchitecture,
+    endianness: Endianness,
 }
 
 fn mips_r6_compact_forbidden_slot_is_cti(
@@ -1219,6 +1323,7 @@ fn build_function(
         data_symbols,
         known_function_starts,
         image_architecture,
+        endianness,
     } = context;
     let current_architecture = seed.architecture.unwrap_or(*image_architecture);
     let mut result = FunctionBuild::default();
@@ -1312,8 +1417,10 @@ fn build_function(
                     instruction_architecture.label()
                 ));
             }
-            if instruction_architecture.is_mips_r6()
-                && instruction.mnemonic.eq_ignore_ascii_case("bxj")
+            if matches!(
+                instruction_architecture,
+                DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+            ) && instruction.mnemonic.eq_ignore_ascii_case("bxj")
             {
                 result.diagnostics.push(format!(
                     "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
@@ -1323,9 +1430,9 @@ fn build_function(
             }
             let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
             if delay_slot_fallthrough == Some(false) {
-                instruction.annotations.push(
-                    "MIPS branch-likely taken-only delay slot".to_string(),
-                );
+                instruction
+                    .annotations
+                    .push("MIPS branch-likely taken-only delay slot".to_string());
             }
             if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
                 if current_architecture.is_mips_r6() {
@@ -1388,6 +1495,7 @@ fn build_function(
                         regions,
                         target_architecture,
                         result.instructions.contains_key(&target),
+                        *endianness,
                     );
                     let admissible = match instruction.flow {
                         FlowKind::Call => is_confident_indirect_call_target(
@@ -1396,6 +1504,7 @@ fn build_function(
                             symbols,
                             known_function_starts,
                             regions,
+                            *endianness,
                         ),
                         FlowKind::ConditionalJump => target_is_current_function,
                         FlowKind::Jump => {
@@ -1758,11 +1867,15 @@ fn build_function(
                 .get(&address)
                 .cloned()
                 .unwrap_or_default();
+            let instruction_architecture = architecture_by_address
+                .get(&address)
+                .copied()
+                .unwrap_or(current_architecture);
 
             if let Some(target) = resolve_indirect_memory_data_reference_from_constants(
                 &instruction,
                 &constants,
-                current_architecture,
+                instruction_architecture,
             ) {
                 if !result.cross_references.iter().any(|reference| {
                     reference.from == address
@@ -1794,9 +1907,15 @@ fn build_function(
                 if let Some(raw_target) = resolve_indirect_register_target_from_constants(
                     &instruction,
                     &constants,
-                    current_architecture,
+                    instruction_architecture,
                 ) {
-                    let target = normalize_code_target(raw_target, current_architecture);
+                    let target_architecture = resolve_target_architecture(
+                        &instruction,
+                        raw_target,
+                        instruction_architecture,
+                        None,
+                    );
+                    let target = normalize_code_target(raw_target, target_architecture);
                     let current_function_target = is_recoverable_internal_target(
                         target,
                         address,
@@ -1804,10 +1923,19 @@ fn build_function(
                         declared_end,
                         known_function_starts,
                         regions,
+                        target_architecture,
+                        result.instructions.contains_key(&target),
+                        *endianness,
                     );
-                    let admissible = find_region(regions, target).is_some()
-                        && match instruction.flow {
-                            FlowKind::Call => true,
+                    let admissible = match instruction.flow {
+                        FlowKind::Call => is_confident_indirect_call_target(
+                            target,
+                            target_architecture,
+                            symbols,
+                            known_function_starts,
+                            regions,
+                            *endianness,
+                        ),
                             FlowKind::ConditionalJump => current_function_target,
                             FlowKind::Jump => {
                                 known_function_starts.contains(&target) || current_function_target
@@ -1864,8 +1992,9 @@ fn build_function(
                                         },
                                         declared_size: symbol.and_then(|symbol| symbol.size),
                                         architecture: Some(resolve_target_architecture(
+                                            &instruction,
                                             raw_target,
-                                            current_architecture,
+                                            instruction_architecture,
                                             symbol.and_then(|symbol| symbol.architecture),
                                         )),
                                     });
@@ -1912,15 +2041,17 @@ fn build_function(
                                 FlowKind::Jump | FlowKind::ConditionalJump
                             )
                         {
-                            schedule(
-                                Some(target),
+                            ArchitectureSchedule {
                                 regions,
                                 declared_end,
                                 known_function_starts,
-                                seed.address,
-                                &mut worklist,
-                                &mut scheduled,
-                            );
+                                current_function: seed.address,
+                                worklist: &mut worklist,
+                                scheduled: &mut scheduled,
+                                architecture_by_address: &mut architecture_by_address,
+                                diagnostics: &mut result.diagnostics,
+                            }
+                            .schedule(Some(target), target_architecture);
                         }
                     }
                 }
@@ -1989,6 +2120,43 @@ fn build_function(
     result
 }
 
+fn is_aligned_code_target(address: u64, architecture: DisasmArchitecture) -> bool {
+    match architecture {
+        DisasmArchitecture::X86_16
+        | DisasmArchitecture::X86_32
+        | DisasmArchitecture::X86_64 => true,
+        DisasmArchitecture::Thumb
+        | DisasmArchitecture::RiscV32
+        | DisasmArchitecture::RiscV64 => address & 1 == 0,
+        DisasmArchitecture::Arm
+        | DisasmArchitecture::Aarch64
+        | DisasmArchitecture::Mips32
+        | DisasmArchitecture::Mips64
+        | DisasmArchitecture::Mips32R6
+        | DisasmArchitecture::Mips64R6
+        | DisasmArchitecture::PowerPc32
+        | DisasmArchitecture::PowerPc64 => address & 3 == 0,
+    }
+}
+
+fn has_prologue_evidence(
+    target: u64,
+    architecture: DisasmArchitecture,
+    regions: &[CodeRegion],
+    endianness: Endianness,
+) -> bool {
+    let Some(region) = find_region(regions, target) else {
+        return false;
+    };
+    let Some(offset) = usize::try_from(target.saturating_sub(region.virtual_address)).ok() else {
+        return false;
+    };
+    region
+        .bytes
+        .get(offset..)
+        .is_some_and(|bytes| looks_like_prologue(architecture, bytes, endianness))
+}
+
 fn is_recoverable_internal_target(
     target: u64,
     source: u64,
@@ -1996,21 +2164,46 @@ fn is_recoverable_internal_target(
     declared_end: Option<u64>,
     known_function_starts: &HashSet<u64>,
     regions: &[CodeRegion],
+    architecture: DisasmArchitecture,
+    already_decoded: bool,
+    endianness: Endianness,
 ) -> bool {
     if target < function_start
         || declared_end.is_some_and(|end| target >= end)
         || (target != function_start && known_function_starts.contains(&target))
+        || !is_aligned_code_target(target, architecture)
     {
         return false;
     }
 
-    matches!(
+    if !matches!(
         (find_region(regions, source), find_region(regions, target)),
         (Some(source_region), Some(target_region)) if std::ptr::eq(source_region, target_region)
-    )
+    ) {
+        return false;
+    }
+
+    target == function_start
+        || already_decoded
+        || has_prologue_evidence(target, architecture, regions, endianness)
 }
 
-fn schedule(
+fn is_confident_indirect_call_target(
+    target: u64,
+    architecture: DisasmArchitecture,
+    symbols: &[FunctionSymbol],
+    known_function_starts: &HashSet<u64>,
+    regions: &[CodeRegion],
+    endianness: Endianness,
+) -> bool {
+    is_aligned_code_target(target, architecture)
+        && find_region(regions, target).is_some()
+        && (symbols.iter().any(|symbol| symbol.address == target)
+            || known_function_starts.contains(&target)
+            || has_prologue_evidence(target, architecture, regions, endianness))
+}
+
+fn schedule(fn schedule(
     address: Option<u64>,
     regions: &[CodeRegion],
     declared_end: Option<u64>,
@@ -2053,7 +2246,9 @@ fn form_basic_blocks(
         let Some(slot) = instruction.next_address() else {
             continue;
         };
-        let Some(target) = instruction.target.filter(|target| instructions.contains_key(target))
+        let Some(target) = instruction
+            .target
+            .filter(|target| instructions.contains_key(target))
         else {
             continue;
         };
@@ -2185,7 +2380,9 @@ fn form_basic_blocks(
         let mut successors = Vec::new();
 
         if is_mips_branch_likely(last) && last.flow == FlowKind::ConditionalJump {
-            if let Some(slot) = last.next_address().filter(|slot| instructions.contains_key(slot))
+            if let Some(slot) = last
+                .next_address()
+                .filter(|slot| instructions.contains_key(slot))
             {
                 successors.push(slot);
             }
@@ -2255,8 +2452,7 @@ fn form_basic_blocks(
                     let forbidden_slot = architecture.is_mips_r6()
                         && is_mips_compact_conditional_branch(last)
                         && last.annotations.iter().any(|annotation| {
-                            annotation
-                                == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+                            annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
                         });
                     if !forbidden_slot {
                         if let Some(next) = last.next_address() {
@@ -3177,6 +3373,7 @@ mod tests {
             data_symbols: &data_symbols,
             known_function_starts: &known_function_starts,
             image_architecture: DisasmArchitecture::Mips32,
+            endianness: Endianness::Little,
         };
         let seed = FunctionSeed {
             address: 0x5000,
@@ -3240,8 +3437,14 @@ mod tests {
         let branch_block = blocks.iter().find(|block| block.start == 0x6000).unwrap();
         assert_eq!(branch_block.instructions.len(), 1);
         assert_eq!(branch_block.successors, vec![0x6004, 0x6008]);
-        assert_eq!(branch_block.edge_kind(0x6004), "conditional_taken_delay_slot");
-        assert_eq!(branch_block.edge_kind(0x6008), "conditional_fallthrough_annulled");
+        assert_eq!(
+            branch_block.edge_kind(0x6004),
+            "conditional_taken_delay_slot"
+        );
+        assert_eq!(
+            branch_block.edge_kind(0x6008),
+            "conditional_fallthrough_annulled"
+        );
         let slot_block = blocks.iter().find(|block| block.start == 0x6004).unwrap();
         assert_eq!(slot_block.instructions.len(), 1);
         assert_eq!(slot_block.successors, vec![0x6020]);
@@ -3310,11 +3513,8 @@ mod tests {
         fallthrough.size = 4;
         let mut target = instruction(0x7010, FlowKind::Return, None);
         target.size = 4;
-        let instructions = BTreeMap::from([
-            (0x7000, branch),
-            (0x7004, fallthrough),
-            (0x7010, target),
-        ]);
+        let instructions =
+            BTreeMap::from([(0x7000, branch), (0x7004, fallthrough), (0x7010, target)]);
         let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32R6);
         let entry = blocks.iter().find(|block| block.start == 0x7000).unwrap();
         assert_eq!(entry.instructions.len(), 1);
@@ -3357,6 +3557,7 @@ mod tests {
             data_symbols: &data_symbols,
             known_function_starts: &known_function_starts,
             image_architecture: DisasmArchitecture::Mips32R6,
+            endianness: Endianness::Little,
         };
         let seed = FunctionSeed {
             address: 0x7100,
