@@ -75,18 +75,18 @@ def memory_sampler(process: subprocess.Popen[Any]) -> tuple[Any, str]:
 
 def run_once(command: list[str], timeout: float, sample_memory: bool) -> dict[str, Any]:
     started = time.perf_counter()
-    try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True)
-    except OSError as error:
-        return {"status": "launch_failed", "error": str(error),
-                "elapsed_seconds": time.perf_counter() - started,
-                "peak_rss_bytes": None, "memory_measurement": "unavailable"}
-    sampler, memory_method = memory_sampler(process) if sample_memory else (
-        None, "not_requested"
-    )
-    peak_rss = None
-    try:
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        try:
+            process = subprocess.Popen(command, stdout=stdout_file, stderr=stderr_file)
+        except OSError as error:
+            return {"status": "launch_failed", "error": str(error),
+                    "elapsed_seconds": time.perf_counter() - started,
+                    "peak_rss_bytes": None, "memory_measurement": "unavailable"}
+        sampler, memory_method = memory_sampler(process) if sample_memory else (
+            None, "not_requested"
+        )
+        peak_rss = None
+        timed_out = False
         while process.poll() is None:
             if sampler is not None:
                 try:
@@ -94,33 +94,28 @@ def run_once(command: list[str], timeout: float, sample_memory: bool) -> dict[st
                 except Exception:
                     pass
             if time.perf_counter() - started > timeout:
+                timed_out = True
                 process.kill()
-                stdout, stderr = process.communicate()
-                return {
-                    "status": "timeout", "return_code": process.returncode,
-                    "elapsed_seconds": time.perf_counter() - started,
-                    "stdout_tail": stdout[-2000:], "stderr_tail": stderr[-2000:],
-                    "peak_rss_bytes": peak_rss, "memory_measurement": memory_method,
-                }
+                break
             time.sleep(0.01)
-        stdout, stderr = process.communicate()
-    finally:
-        if sampler is not None:
-            try:
-                sampler = None
-            except Exception:
-                pass
-    elapsed = time.perf_counter() - started
-    return {
-        "status": "passed" if process.returncode == 0 else "command_failed",
-        "return_code": process.returncode,
-        "elapsed_seconds": elapsed,
-        "stdout_tail": stdout[-2000:],
-        "stderr_tail": stderr[-2000:],
-        "peak_rss_bytes": peak_rss,
-        "memory_measurement": memory_method,
-    }
-
+        process.wait()
+        elapsed = time.perf_counter() - started
+        stdout_file.seek(0)
+        stderr_file.seek(0)
+        stdout = stdout_file.read().decode("utf-8", errors="replace")
+        stderr = stderr_file.read().decode("utf-8", errors="replace")
+        status = "timeout" if timed_out else (
+            "passed" if process.returncode == 0 else "command_failed"
+        )
+        return {
+            "status": status,
+            "return_code": process.returncode,
+            "elapsed_seconds": elapsed,
+            "stdout_tail": stdout[-2000:],
+            "stderr_tail": stderr[-2000:],
+            "peak_rss_bytes": peak_rss,
+            "memory_measurement": memory_method,
+        }
 
 def make_raw_fixture(path: Path, size: int, pattern: str) -> None:
     if size < 1:
