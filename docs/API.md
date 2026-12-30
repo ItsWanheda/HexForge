@@ -218,3 +218,19 @@ The API does not execute loaded samples, open remote connections, upload artifac
 ## E1 and E2 completion boundary
 
 E1 establishes the public loader, architecture, disassembly, analysis-pass, model, report, and patching contracts. E2 adds persistent projects, annotations, snapshots, artifact identity and patch provenance as described above. Neither phase includes decompiler IR and pseudocode (E3), interactive TUI (E4), or the advanced analysis and integration suite (E5).
+
+## Ground-truth confidence evaluation (D8)
+
+The lower-level `hexforge::disasm::calibration` module evaluates D6 function-boundary and reference scores against independently supplied labels. It does not change D6 scoring or interpret a score as a probability.
+
+```rust
+use hexforge::disasm::calibration::CalibrationDataset;
+
+fn evaluate_labels(json: &str) -> Result<String, String> {
+    let dataset = CalibrationDataset::from_json(json)?;
+    let report = dataset.evaluate();
+    Ok(report.json().to_json())
+}
+```
+
+The version-1 dataset parser is bounded and rejects unknown fields, duplicate identifiers, unsupported schema versions, and scores above 100. Reports include ROC-AUC, average precision, empirical score-band correctness with Wilson intervals, threshold metrics, and separate function/reference ranking summaries. A report marked `reviewable_not_calibrated` has only met a minimum sample-count gate; it is not evidence that scores are probabilities or that the methodology is fully calibrated. See [Confidence Calibration](CONFIDENCE_CALIBRATION.md) for the dataset contract and independent-label protocol.
