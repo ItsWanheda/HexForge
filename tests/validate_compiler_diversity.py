@@ -1256,7 +1256,6 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
     function_instructions: dict[int, set[int]] = {}
     instruction_owners: dict[int, set[int]] = {}
     instruction_records: dict[int, dict] = {}
-    function_names: dict[int, str] = {}
     block_count = 0
     instruction_count = 0
 
@@ -1272,9 +1271,6 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
             issue("function inventory contains a duplicate entry address", function_address)
         function_addresses.add(function_address)
         function_instructions[function_address] = set()
-        function_names[function_address] = (
-            function["name"] if isinstance(function.get("name"), str) else ""
-        )
         blocks = function.get("blocks")
         if not isinstance(blocks, list):
             issue("function blocks is missing or is not an array", function_address)
@@ -1510,7 +1506,6 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
                 issue("xref node containing_functions disagrees with CFG instruction ownership", node_address)
 
     xref_keys: set[tuple[int, int, str]] = set()
-    xref_edge_by_key: dict[tuple[int, int, str], dict] = {}
     expected_call_graph_edges: dict[tuple[int, int, str, str], set[int]] = {}
     for edge in xref_edges:
         if not isinstance(edge, dict):
@@ -1524,7 +1519,6 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         if key in xref_keys:
             issue("xref edge inventory contains duplicates", source)
         xref_keys.add(key)
-        xref_edge_by_key[key] = edge
         instruction = instruction_records.get(source)
         owners = edge.get("source_functions")
         expected_owners = instruction_owners.get(source, set())
@@ -1746,14 +1740,22 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         if node.get("fan_out") != graph_outgoing.get(address_value, 0):
             issue("call-graph node fan_out disagrees with its edge inventory", address_value)
 
-    unresolved_xref_calls = {
-        (
+    unresolved_xref_calls = set()
+    unresolved_xref_records = xrefs.get("unresolved_control_flow")
+    if not isinstance(unresolved_xref_records, list):
+        issue("xref unresolved_control_flow is missing or invalid")
+        unresolved_xref_records = []
+    for item in unresolved_xref_records:
+        if not isinstance(item, dict) or item.get("flow") != "call":
+            continue
+        owners = item.get("function_addresses")
+        if not isinstance(owners, list):
+            issue("xref unresolved call owners are missing")
+            owners = []
+        unresolved_xref_calls.add((
             item.get("instruction_address"),
-            tuple(sorted(owner for owner in item.get("function_addresses", []) if address(owner)))
-        )
-        for item in xrefs.get("unresolved_control_flow", [])
-        if isinstance(item, dict) and item.get("flow") == "call"
-    }
+            tuple(sorted(owner for owner in owners if address(owner)))
+        ))
     unresolved_graph_calls = set()
     for item in graph_unresolved_calls:
         if not isinstance(item, dict) or not address(item.get("instruction_address")):
