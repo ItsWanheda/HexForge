@@ -17,7 +17,7 @@ const MIN_PER_CLASS_FOR_REVIEW: usize = 10;
 pub enum FindingKind { FunctionBoundary, Reference }
 
 impl FindingKind {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self { Self::FunctionBoundary => "function_boundary", Self::Reference => "reference" }
     }
 }
@@ -63,6 +63,16 @@ pub struct ThresholdMetrics {
 }
 
 #[derive(Clone, Debug)]
+pub struct FindingKindReport {
+    pub kind: FindingKind,
+    pub total_count: usize,
+    pub scored_count: usize,
+    pub correct_count: usize,
+    pub roc_auc: Option<f64>,
+    pub average_precision: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
 pub struct CalibrationReport {
     pub methodology_version: &'static str,
     pub dataset_id: String,
@@ -71,6 +81,7 @@ pub struct CalibrationReport {
     pub roc_auc: Option<f64>, pub average_precision: Option<f64>,
     pub mean_score_correct: Option<f64>, pub mean_score_incorrect: Option<f64>,
     pub score_bands: Vec<ScoreBand>, pub thresholds: Vec<ThresholdMetrics>,
+    pub by_kind: Vec<FindingKindReport>,
     pub monotonicity_violations: usize,
     pub evaluation_status: &'static str,
     pub limitations: Vec<String>,
@@ -120,6 +131,21 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
     let negatives = scored.len().saturating_sub(positives);
     let correct_scores = scored.iter().filter(|(_, correct)| *correct).collect::<Vec<_>>();
     let incorrect_scores = scored.iter().filter(|(_, correct)| !*correct).collect::<Vec<_>>();
+    let by_kind = [FindingKind::FunctionBoundary, FindingKind::Reference].into_iter()
+        .map(|kind| {
+            let selected = observations.iter().filter(|item| item.kind == kind).collect::<Vec<_>>();
+            let kind_scored = selected.iter()
+                .filter_map(|item| item.score.map(|score| (score, item.ground_truth.is_correct())))
+                .collect::<Vec<_>>();
+            FindingKindReport {
+                kind,
+                total_count: selected.len(),
+                scored_count: kind_scored.len(),
+                correct_count: selected.iter().filter(|item| item.ground_truth.is_correct()).count(),
+                roc_auc: roc_auc(&kind_scored),
+                average_precision: average_precision(&kind_scored),
+            }
+        }).collect::<Vec<_>>();
     let bands = [(0,19),(20,39),(40,59),(60,79),(80,100)].into_iter()
         .map(|(lo,hi)| score_band(&scored,lo,hi)).collect::<Vec<_>>();
     let violations = bands.iter().filter(|b| b.count > 0)
@@ -145,7 +171,7 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
         unscored_count:observations.len().saturating_sub(scored.len()),
         correct_count, incorrect_count, roc_auc:roc_auc(&scored), average_precision:average_precision(&scored),
         mean_score_correct:mean_score(&correct_scores), mean_score_incorrect:mean_score(&incorrect_scores),
-        score_bands:bands, thresholds:[50,80].into_iter().map(|t|threshold_metrics(&scored,t)).collect(),
+        score_bands:bands, thresholds:[50,80].into_iter().map(|t|threshold_metrics(&scored,t)).collect(), by_kind,
         monotonicity_violations:violations,
         evaluation_status:if adequate {"reviewable_not_calibrated"} else {"insufficient_ground_truth"},
         limitations,
@@ -167,6 +193,13 @@ impl CalibrationReport {
                 ("roc_auc",opt(self.roc_auc)),("average_precision",opt(self.average_precision)),
                 ("mean_score_correct",opt(self.mean_score_correct)),("mean_score_incorrect",opt(self.mean_score_incorrect)),
                 ("monotonicity_violations",JsonValue::U64(self.monotonicity_violations as u64))])),
+            ("by_kind",JsonValue::array(self.by_kind.iter().map(|k|JsonValue::object([
+                ("kind",JsonValue::string(k.kind.label())),
+                ("total",JsonValue::U64(k.total_count as u64)),
+                ("scored",JsonValue::U64(k.scored_count as u64)),
+                ("correct",JsonValue::U64(k.correct_count as u64)),
+                ("roc_auc",opt(k.roc_auc)),
+                ("average_precision",opt(k.average_precision))])))),
             ("score_bands",JsonValue::array(self.score_bands.iter().map(|b|JsonValue::object([
                 ("lower",JsonValue::U64(u64::from(b.lower))),("upper",JsonValue::U64(u64::from(b.upper))),
                 ("count",JsonValue::U64(b.count as u64)),("correct",JsonValue::U64(b.correct as u64)),
