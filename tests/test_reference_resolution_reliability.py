@@ -306,6 +306,47 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
         self.assertTrue(result["truncation"]["analysis_limits_reached"])
         self.assertTrue(result["confidence"]["truncated"])
 
+
+    def test_resolved_dataflow_memory_access_must_have_a_data_edge(self) -> None:
+        analysis = make_valid_analysis()
+        report = analysis["cross_reference_analysis"]
+        removed_key = (0x1011, 0x5000, "data")
+        report["edges"] = [
+            edge for edge in report["edges"]
+            if (edge["from"], edge["to"], edge["kind"]) != removed_key
+        ]
+        report["edge_count"] -= 1
+        next(node for node in report["nodes"] if node["address"] == 0x1011)[
+            "outgoing_count"
+        ] = 0
+        next(node for node in report["nodes"] if node["address"] == 0x5000)[
+            "incoming_count"
+        ] = 1
+        confidence = analysis["analysis_confidence"]
+        confidence["references"] = [
+            finding for finding in confidence["references"]
+            if (finding["from"], finding["to"], finding["kind"]) != removed_key
+        ]
+        confidence["summary"]["reference_count"] -= 1
+        confidence["summary"]["resolved_reference_count"] -= 1
+        confidence["summary"]["reference_medium"] -= 1
+        result = reference_resolution_metrics(analysis, "missing-memory-edge")
+        self.assertTrue(
+            any("resolved data-flow memory accesses" in item["reason"]
+                for item in result["structural_issue_examples"])
+        )
+
+    def test_shared_data_relationships_must_match_dataflow(self) -> None:
+        analysis = make_valid_analysis()
+        analysis["cross_reference_analysis"]["shared_data_references"][0][
+            "reference_count"
+        ] = 3
+        result = reference_resolution_metrics(analysis, "mismatched-shared-data")
+        self.assertTrue(
+            any("shared-data relationship content" in item["reason"]
+                for item in result["structural_issue_examples"])
+        )
+
     def test_missing_reference_report_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "cross_reference_analysis"):
             reference_resolution_metrics({}, "missing-xref-analysis")
