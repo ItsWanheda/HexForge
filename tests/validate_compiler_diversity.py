@@ -511,6 +511,9 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     if not isinstance(report, dict):
         raise RuntimeError(f"{binary_name}: cross_reference_analysis is missing or invalid")
 
+    if report.get("schema_version") != 1:
+        issue("cross_reference_analysis schema_version is not 1")
+
     required_arrays = (
         "nodes", "edges", "function_relationships", "constant_uses",
         "shared_data_references", "unresolved_control_flow",
@@ -865,6 +868,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     if not isinstance(data_flow, dict):
         issue("data_flow report is missing or invalid")
         data_flow = {}
+    if data_flow.get("schema_version") != 1:
+        issue("data_flow schema_version is not 1")
     dataflow_functions = data_flow.get("functions")
     if not isinstance(dataflow_functions, list):
         issue("data_flow.functions is missing or is not an array")
@@ -941,6 +946,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     if not isinstance(confidence, dict):
         issue("analysis_confidence is missing or invalid")
         confidence = {}
+    if confidence.get("methodology_version") != "d6-evidence-v1":
+        issue("analysis_confidence methodology_version is not d6-evidence-v1")
     confidence_references = confidence.get("references")
     confidence_summary = confidence.get("summary")
     if not isinstance(confidence_references, list):
@@ -1083,6 +1090,23 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         shared_memory = []
     if len(shared_memory) != len(arrays["shared_data_references"]):
         issue("shared-data reference inventory disagrees with data-flow shared memory")
+    else:
+        def shared_key(item: dict) -> tuple:
+            return (
+                item.get("address"),
+                item.get("symbol"),
+                tuple(sorted(
+                    owner for owner in item.get("functions", [])
+                    if valid_address(owner)
+                )),
+                item.get("reference_count"),
+            )
+        if sorted(shared_key(item) for item in shared_memory if isinstance(item, dict)) != sorted(
+            shared_key(item)
+            for item in arrays["shared_data_references"]
+            if isinstance(item, dict)
+        ):
+            issue("shared-data relationship content disagrees with data-flow shared memory")
 
     return {
         "methodology": "d9-reference-resolution-reliability-v1",
@@ -1543,7 +1567,7 @@ def main() -> int:
 
     report = {
         "schema_version": 1,
-        "methodology": "d9-control-flow-reliability-v1",
+        "methodology": "d9-reference-resolution-reliability-v1",
         "source": str(source.relative_to(repository)),
         "source_sha256": sha256(source),
         "hexforge": str(hexforge),
