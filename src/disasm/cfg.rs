@@ -584,7 +584,10 @@ fn resolve_indirect_register_target_from_constants(
     architecture: DisasmArchitecture,
 ) -> Option<u64> {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    if matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb) {
+    if matches!(
+        architecture,
+        DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+    ) {
         let operands = instruction
             .operands
             .split(',')
@@ -604,15 +607,24 @@ fn resolve_indirect_register_target_from_constants(
                 return source.and_then(|register| constants.get(&register).copied());
             }
             if matches!(mnemonic.as_str(), "add" | "adds" | "sub" | "subs") {
-                let base = source.as_ref().and_then(|register| constants.get(register))?;
-                let immediate = operands.last().and_then(|value| parse_signed_immediate_cfg(value))?;
+                let base = source
+                    .as_ref()
+                    .and_then(|register| constants.get(register))?;
+                let immediate = operands
+                    .last()
+                    .and_then(|value| parse_signed_immediate_cfg(value))?;
                 return if matches!(mnemonic.as_str(), "sub" | "subs") {
-                    immediate.checked_neg().and_then(|delta| add_signed_cfg(*base, delta))
+                    immediate
+                        .checked_neg()
+                        .and_then(|delta| add_signed_cfg(*base, delta))
                 } else {
                     add_signed_cfg(*base, immediate)
                 };
             }
-            return constants.get("pc").or_else(|| constants.get("r15")).copied();
+            return constants
+                .get("pc")
+                .or_else(|| constants.get("r15"))
+                .copied();
         }
     }
 
@@ -1593,14 +1605,15 @@ fn build_function(
                                         },
                                     ))
                         });
-                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
-                            resolve_target_architecture(
-                                &instruction,
-                                raw_target,
-                                instruction_architecture,
-                                possible_symbol.and_then(|symbol| symbol.architecture),
-                            )
-                        });
+                        let target_architecture =
+                            inferred_target_architecture.unwrap_or_else(|| {
+                                resolve_target_architecture(
+                                    &instruction,
+                                    raw_target,
+                                    instruction_architecture,
+                                    possible_symbol.and_then(|symbol| symbol.architecture),
+                                )
+                            });
                         let symbol = possible_symbol;
                         let target = symbol.map(|symbol| symbol.address).unwrap_or_else(|| {
                             normalize_code_target(raw_target, target_architecture)
@@ -1690,14 +1703,15 @@ fn build_function(
                 }
                 FlowKind::ConditionalJump => {
                     if let Some(raw_target) = instruction.target {
-                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
-                            resolve_target_architecture(
-                                &instruction,
-                                raw_target,
-                                instruction_architecture,
-                                None,
-                            )
-                        });
+                        let target_architecture =
+                            inferred_target_architecture.unwrap_or_else(|| {
+                                resolve_target_architecture(
+                                    &instruction,
+                                    raw_target,
+                                    instruction_architecture,
+                                    None,
+                                )
+                            });
                         let target = normalize_code_target(raw_target, target_architecture);
                         instruction.target = Some(target);
                         result.cross_references.push(CrossReference {
@@ -1791,14 +1805,15 @@ fn build_function(
                 }
                 FlowKind::Jump => {
                     if let Some(raw_target) = instruction.target {
-                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
-                            resolve_target_architecture(
-                                &instruction,
-                                raw_target,
-                                instruction_architecture,
-                                None,
-                            )
-                        });
+                        let target_architecture =
+                            inferred_target_architecture.unwrap_or_else(|| {
+                                resolve_target_architecture(
+                                    &instruction,
+                                    raw_target,
+                                    instruction_architecture,
+                                    None,
+                                )
+                            });
                         let target = normalize_code_target(raw_target, target_architecture);
                         instruction.target = Some(target);
                         let is_tail_call =
@@ -2007,12 +2022,12 @@ fn build_function(
                             regions,
                             *endianness,
                         ),
-                            FlowKind::ConditionalJump => current_function_target,
-                            FlowKind::Jump => {
-                                known_function_starts.contains(&target) || current_function_target
-                            }
-                            _ => false,
-                        };
+                        FlowKind::ConditionalJump => current_function_target,
+                        FlowKind::Jump => {
+                            known_function_starts.contains(&target) || current_function_target
+                        }
+                        _ => false,
+                    };
 
                     if admissible {
                         instruction.target = Some(target);
@@ -2194,12 +2209,12 @@ fn build_function(
 
 fn is_aligned_code_target(address: u64, architecture: DisasmArchitecture) -> bool {
     match architecture {
-        DisasmArchitecture::X86_16
-        | DisasmArchitecture::X86_32
-        | DisasmArchitecture::X86_64 => true,
-        DisasmArchitecture::Thumb
-        | DisasmArchitecture::RiscV32
-        | DisasmArchitecture::RiscV64 => address & 1 == 0,
+        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64 => {
+            true
+        }
+        DisasmArchitecture::Thumb | DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => {
+            address & 1 == 0
+        }
         DisasmArchitecture::Arm
         | DisasmArchitecture::Aarch64
         | DisasmArchitecture::Mips32
@@ -2992,7 +3007,9 @@ mod tests {
         update_register_constants(&add_pc, DisasmArchitecture::Arm, &mut constants);
         assert_eq!(
             resolve_indirect_register_target_from_constants(
-                &add_pc, &constants, DisasmArchitecture::Arm
+                &add_pc,
+                &constants,
+                DisasmArchitecture::Arm
             ),
             Some(0x7021)
         );
@@ -3003,7 +3020,9 @@ mod tests {
         load_pc.operands = "pc, [r3]".to_string();
         assert_eq!(
             resolve_indirect_register_target_from_constants(
-                &load_pc, &constants, DisasmArchitecture::Arm
+                &load_pc,
+                &constants,
+                DisasmArchitecture::Arm
             ),
             None,
             "a register base does not prove the pointer stored in memory"

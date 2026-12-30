@@ -256,8 +256,7 @@ impl BasicBlock {
             if branch.next_address() == Some(successor) {
                 return "conditional_taken_delay_slot";
             }
-            if branch.next_address().and_then(|slot| slot.checked_add(4)) == Some(successor)
-            {
+            if branch.next_address().and_then(|slot| slot.checked_add(4)) == Some(successor) {
                 return "conditional_fallthrough_annulled";
             }
         }
