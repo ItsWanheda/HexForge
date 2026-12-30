@@ -152,13 +152,14 @@ impl AnalysisConfidenceReport {
 
     pub fn text_summary(&self) -> String {
         format!(
-            "Evidence confidence: {} functions ({} high / {} medium / {} low / {} unknown), {} resolved references ({} high / {} medium / {} low / {} unknown), {} unresolved control-flow targets, {} unresolved memory references{}.\n",
+            "Evidence confidence: {} functions ({} high / {} medium / {} low / {} unknown), {} reference findings ({} resolved; {} high / {} medium / {} low / {} unknown), {} unresolved control-flow targets, {} unresolved memory references{}.\n",
             self.summary.function_count,
             self.summary.function_high,
             self.summary.function_medium,
             self.summary.function_low,
             self.summary.function_unknown,
             self.summary.reference_count,
+            self.summary.resolved_reference_count,
             self.summary.reference_high,
             self.summary.reference_medium,
             self.summary.reference_low,
