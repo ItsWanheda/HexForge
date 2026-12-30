@@ -108,7 +108,9 @@ pub struct ConfidenceSummary {
     pub function_medium: usize,
     pub function_low: usize,
     pub function_unknown: usize,
+    /// Total reference findings, including unresolved/unknown targets.
     pub reference_count: usize,
+    pub resolved_reference_count: usize,
     pub reference_high: usize,
     pub reference_medium: usize,
     pub reference_low: usize,
@@ -284,7 +286,8 @@ pub fn analyze(
 
     let mut summary = ConfidenceSummary {
         function_count: function_findings.len(),
-        reference_count: reference_findings.iter().filter(|finding| finding.resolved).count(),
+        reference_count: reference_findings.len(),
+        resolved_reference_count: reference_findings.iter().filter(|finding| finding.resolved).count(),
         unresolved_control_flow_count: xrefs.unresolved_control_flow.len(),
         unresolved_memory_reference_count: xrefs.unresolved_memory_references.len(),
         observed_instruction_count: report.instruction_count(),
@@ -316,10 +319,12 @@ pub fn analyze(
 
     let mut reference_score_total = 0_u64;
     let mut scored_reference_count = 0_usize;
-    for finding in reference_findings.iter().filter(|finding| finding.resolved) {
-        if let Some(score) = finding.score {
-            reference_score_total += u64::from(score);
-            scored_reference_count += 1;
+    for finding in &reference_findings {
+        if finding.resolved {
+            if let Some(score) = finding.score {
+                reference_score_total += u64::from(score);
+                scored_reference_count += 1;
+            }
         }
         match finding.level {
             ConfidenceLevel::High => summary.reference_high += 1,
@@ -1239,6 +1244,7 @@ fn summary_json(summary: &ConfidenceSummary) -> JsonValue {
         ("function_low", JsonValue::U64(summary.function_low as u64)),
         ("function_unknown", JsonValue::U64(summary.function_unknown as u64)),
         ("reference_count", JsonValue::U64(summary.reference_count as u64)),
+        ("resolved_reference_count", JsonValue::U64(summary.resolved_reference_count as u64)),
         ("reference_high", JsonValue::U64(summary.reference_high as u64)),
         ("reference_medium", JsonValue::U64(summary.reference_medium as u64)),
         ("reference_low", JsonValue::U64(summary.reference_low as u64)),
