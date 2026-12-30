@@ -240,6 +240,33 @@ def validate_disassembly(
             f"{fixture.name}: compiler output yielded no functions/instructions\n"
             f"{json.dumps(report, indent=2)}"
         )
+    validation = report.get("analysis_validation")
+    if not isinstance(validation, dict):
+        raise RuntimeError(
+            f"{fixture.name}: disassembly JSON is missing D7 analysis_validation output"
+        )
+    if validation.get("methodology_version") != "d7-cross-layer-v1":
+        raise RuntimeError(
+            f"{fixture.name}: unexpected D7 validation methodology "
+            f"{validation.get('methodology_version')!r}"
+        )
+    if validation.get("is_consistent") is not True:
+        summary = validation.get("summary", {})
+        findings = validation.get("findings", [])
+        raise RuntimeError(
+            f"{fixture.name}: D7 cross-layer validation failed: "
+            f"{summary.get('errors', 'unknown')} errors; "
+            f"{json.dumps(findings[:20], indent=2)}"
+        )
+    summary = validation.get("summary", {})
+    if summary.get("checked_functions", 0) != report.get("function_count", 0):
+        raise RuntimeError(
+            f"{fixture.name}: D7 checked-function count does not match disassembly output"
+        )
+    if summary.get("checked_instructions", 0) != report.get("instruction_count", 0):
+        raise RuntimeError(
+            f"{fixture.name}: D7 checked-instruction count does not match disassembly output"
+        )
     architecture = report.get("architecture", "unknown")
     if slice_index is None:
         print(
