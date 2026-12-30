@@ -539,9 +539,6 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     if not isinstance(report, dict):
         raise RuntimeError(f"{binary_name}: cross_reference_analysis is missing or invalid")
 
-    if report.get("schema_version") != 1:
-        issue("cross_reference_analysis schema_version is not 1")
-
     required_arrays = (
         "nodes", "edges", "function_relationships", "constant_uses",
         "shared_data_references", "unresolved_control_flow",
@@ -562,6 +559,9 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
 
     def valid_address(value: object) -> bool:
         return type(value) is int and value >= 0
+
+    if type(report.get("schema_version")) is not int or report["schema_version"] != 1:
+        issue("cross_reference_analysis schema_version is not 1")
 
     for key in required_arrays:
         value = report.get(key)
