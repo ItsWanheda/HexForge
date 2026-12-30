@@ -513,11 +513,11 @@ pub fn analyze_with_confidence(
             .min();
         if let Some(score) = minimum_site_score {
             edge.confidence_score = Some(score);
-            edge.confidence_level = Some(match score {
-                80..=100 => "high",
-                50..=79 => "medium",
-                _ => "low",
-            }.to_string());
+            edge.confidence_level = Some(
+                super::confidence::ConfidenceLevel::from_score(score, true)
+                    .label()
+                    .to_string(),
+            );
         }
     }
     for node in &mut graph.nodes {
