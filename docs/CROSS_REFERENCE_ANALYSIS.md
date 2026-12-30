@@ -47,3 +47,12 @@ String recovery is deliberately bounded: at least four printable characters, at 
 The cross-reference edge budget is capped at 500,000 edges. Any upstream analysis limit or this cap marks the report as partial. An absent edge is not proof that no reference exists: stripped symbols, undiscovered functions, unsupported instruction semantics, and unresolved indirect expressions can all leave gaps.
 
 Shared-data relationships are based on the data-flow analyzer's resolved memory addresses. Stack-relative or otherwise unresolved memory operations remain in the unresolved-memory list and are not represented as global data references.
+
+
+## D9.6 — Reference-resolution reliability
+
+The D9 compiler/optimization harness now validates the serialized cross-reference graph against its associated data-flow and D6 confidence reports. It reconciles node degrees, edge endpoints and target classifications, source/target function ownership, function-relationship sites, constant-use records, shared-data relationships, resolved memory accesses, unresolved memory/control-flow records, and the D6 resolved/unknown reference inventory.
+
+The matrix records target-kind, edge-kind, node-kind, and evidence-provenance distributions alongside import/string/symbol/data/unknown targets, function relationships, shared data, constant uses, and resolved/unresolved memory metrics. O0 comparisons are aggregate observations; optimization may alter the reference inventory without proving a missing reference is a defect.
+
+A resolved edge is an observed destination with a classification, not proof of semantic identity. Unknown targets remain resolved only as addresses; unresolved targets remain targetless. The compiler fixture now includes a named string marker and an indirect pointer-based data read to broaden the source scenarios. No compiler-specific reference precision/recall claim is made without independent ground-truth labels.
