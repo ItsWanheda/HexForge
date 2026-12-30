@@ -169,6 +169,75 @@ impl AnalysisConfidenceReport {
         )
     }
 
+    /// Render a bounded, fully explainable text view of function and reference findings.
+    /// The limit is applied separately to functions and references; JSON remains complete.
+    pub fn text_details(&self, max_findings_per_kind: usize) -> String {
+        let mut output = format!(
+            "D6 detailed evidence ({}):\\n",
+            self.methodology_version
+        );
+        let function_limit = max_findings_per_kind.min(self.function_findings.len());
+        output.push_str(&format!(
+            "Function findings: showing {} of {}\\n",
+            function_limit,
+            self.function_findings.len()
+        ));
+        for finding in self.function_findings.iter().take(function_limit) {
+            output.push_str(&format!(
+                "  Function {} (0x{:X}): {}/100 ({})\\n",
+                finding.name,
+                finding.address,
+                finding.score,
+                finding.level.label()
+            ));
+            for evidence in &finding.evidence {
+                append_evidence_text(&mut output, evidence);
+            }
+        }
+
+        let reference_limit = max_findings_per_kind.min(self.reference_findings.len());
+        output.push_str(&format!(
+            "Reference findings: showing {} of {}\\n",
+            reference_limit,
+            self.reference_findings.len()
+        ));
+        for finding in self.reference_findings.iter().take(reference_limit) {
+            let destination = finding
+                .to
+                .map(|address| format!("0x{address:X}"))
+                .unwrap_or_else(|| "unresolved".to_string());
+            let kind = finding
+                .kind
+                .map(|kind| kind.label())
+                .unwrap_or("unknown");
+            let score = finding
+                .score
+                .map(|score| format!("{score}/100 ({})", finding.level.label()))
+                .unwrap_or_else(|| "unknown".to_string());
+            output.push_str(&format!(
+                "  Reference 0x{:X} -> {} [{}]: {}\\n",
+                finding.from,
+                destination,
+                kind,
+                score
+            ));
+            for evidence in &finding.evidence {
+                append_evidence_text(&mut output, evidence);
+            }
+        }
+
+        let omitted_functions = self.function_findings.len().saturating_sub(function_limit);
+        let omitted_references = self.reference_findings.len().saturating_sub(reference_limit);
+        if omitted_functions > 0 || omitted_references > 0 {
+            output.push_str(&format!(
+                "  Detailed text truncated: {} function finding(s), {} reference finding(s) omitted; complete evidence is available in JSON.\\n",
+                omitted_functions,
+                omitted_references
+            ));
+        }
+        output
+    }
+
     pub fn function(&self, address: u64) -> Option<&FunctionConfidence> {
         self.function_findings.iter().find(|finding| finding.address == address)
     }
@@ -1190,6 +1259,19 @@ impl ScoreAccumulator {
     fn finish(self) -> (u8, Vec<ConfidenceEvidence>) {
         (self.total.clamp(0, 100) as u8, self.evidence)
     }
+}
+
+fn append_evidence_text(output: &mut String, evidence: &ConfidenceEvidence) {
+    output.push_str(&format!(
+        "    - {} {} {:+}/{:+} | observations: {}{} | {}\\n",
+        evidence.polarity.label(),
+        evidence.code,
+        evidence.points,
+        evidence.requested_points,
+        evidence.observations,
+        if evidence.cap_limited { " | cap-limited" } else { "" },
+        evidence.detail
+    ));
 }
 
 fn function_confidence_json(finding: &FunctionConfidence) -> JsonValue {
