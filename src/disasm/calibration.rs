@@ -390,17 +390,31 @@ fn roc_auc(items: &[(u8, bool)]) -> Option<f64> {
     if positives == 0 || negatives == 0 {
         return None;
     }
-    let mut wins = 0.0;
-    for (positive_score, _) in items.iter().filter(|(_, correct)| *correct) {
-        for (negative_score, _) in items.iter().filter(|(_, correct)| !*correct) {
-            if positive_score > negative_score {
-                wins += 1.0;
-            } else if positive_score == negative_score {
-                wins += 0.5;
+
+    // Mann–Whitney rank formulation with tie groups: O(n log n), rather
+    // than comparing every positive/negative pair (which is quadratic).
+    let mut sorted = items.to_vec();
+    sorted.sort_by_key(|(score, _)| *score);
+    let mut negatives_before = 0_usize;
+    let mut wins = 0.0_f64;
+    let mut index = 0_usize;
+    while index < sorted.len() {
+        let score = sorted[index].0;
+        let (mut group_positive, mut group_negative) = (0_usize, 0_usize);
+        while index < sorted.len() && sorted[index].0 == score {
+            if sorted[index].1 {
+                group_positive += 1;
+            } else {
+                group_negative += 1;
             }
+            index += 1;
         }
+        wins += group_positive as f64
+            * (negatives_before as f64 + group_negative as f64 * 0.5);
+        negatives_before += group_negative;
     }
-    Some(wins / (positives * negatives) as f64)
+
+    Some(wins / (positives as f64 * negatives as f64))
 }
 
 fn average_precision(items: &[(u8, bool)]) -> Option<f64> {
