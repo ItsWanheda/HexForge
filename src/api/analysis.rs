@@ -301,7 +301,8 @@ impl Workbench {
         if !after.matches {
             project.clear_analysis_snapshot();
             return Err(WorkbenchError::Analysis(
-                "project target changed while analysis was running; the result was discarded".to_string(),
+                "project target changed while analysis was running; the result was discarded"
+                    .to_string(),
             ));
         }
         if let Some(report) = &result.disassembly {
@@ -437,12 +438,12 @@ mod tests {
     use crate::api::architecture::ImageMetadataArchitectureProvider;
     use crate::api::error::WorkbenchError;
     use crate::api::loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
-    use crate::api::report::WorkbenchReport;
     use crate::api::model::ExecutableImage;
+    use crate::api::report::WorkbenchReport;
     use crate::disasm::model::DisasmArchitecture;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
 
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -628,7 +629,9 @@ mod tests {
         );
 
         let error = workbench.analyze_project(&mut project).unwrap_err();
-        assert!(error.to_string().contains("changed while analysis was running"));
+        assert!(error
+            .to_string()
+            .contains("changed while analysis was running"));
         assert!(project.analysis_snapshot().is_none());
     }
 
