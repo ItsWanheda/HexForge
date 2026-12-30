@@ -160,3 +160,11 @@ Every feature must include:
 - The report records compiler identity and version, target triple when exposed, exact build command, compiler output, source/binary SHA-256, detected format and architecture, function/instruction counts, and D7 summary. It does not require byte-identical outputs or identical instruction/function counts across compilers.
 - Generated binaries are analyzed statically and never executed. Optional output retention writes the generated binaries and `compiler-matrix.json` to a user-selected directory.
 - **Evidence boundary:** the harness has been added but has not been run in this implementation pass. No compiler is claimed as newly validated by this commit. Existing repository fixture history already records MSVC and Clang-generated objects, but this new harness's compiler-specific results remain pending actual local execution. Cross-target sysroot/SDK/ABI setup is outside this host-driver harness and must be supplied explicitly for cross-compilers.
+
+
+### D9.3 — optimization resilience (harness implemented; execution evidence pending)
+- Extended the compiler-matrix runner to cover O0/O1/O2/O3/Os/Oz and optional O2+LTO/Os+LTO for each selected compiler.
+- Records exact commands, compiler identity/version/target, hashes, profile status (validated/unsupported/failed), structural/disassembly metrics, D7 consistency, and per-compiler deltas against O0 when that baseline is available.
+- Does not silently substitute unsupported optimization levels. MSVC size-optimization profiles are reported unsupported; clang-cl uses /Os and /Oz; GNU-style drivers receive the corresponding case-preserving -O flags. LTO is opt-in because it depends on the installed compiler/linker plugin.
+- Count changes are not treated as correctness failures. Legitimate optimization transformations can alter function boundaries and instruction layout; D7 consistency does not establish semantic equivalence to source ground truth.
+- **Evidence boundary:** this harness has not been executed in this implementation pass. No compiler/profile is newly claimed as validated. Independent labels for expected function boundaries, CFG edges, and references are still required to establish semantic resilience.
