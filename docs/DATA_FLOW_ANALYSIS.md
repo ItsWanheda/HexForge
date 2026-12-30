@@ -22,11 +22,11 @@ Memory-access findings are grouped into:
 
 - `stack-relative`: a decoded memory operand based on a recognized stack/frame register.
 - `address-computation`: an address-only expression such as x86 `lea` or ARM/AArch64 `adr`; this is not counted as a memory read or write.
-- `indirect`: a memory operand whose effective address could not be resolved statically.
+- `indirect`: a memory operand whose effective address could not be resolved statically, including indexed base-plus-index expressions.
 - `implicit-stack`: stack reads/writes implied by x86 `push`, `pop`, `call`, and `ret` instructions.
 - `resolved-data`: a data cross-reference already established by the disassembly engine.
 
-Stack-variable summaries group explicit accesses by base register and decoded displacement, with read/write counts and instruction sites. Compare/test operands are treated as reads; address-only calculations do not create stack-variable accesses. Implicit stack effects are reported separately because their exact slot displacement is not reconstructed. Offsets are relative to the register named in the memory operand; they are not normalized to the function-entry stack pointer and are not guaranteed to identify source-language local variables.
+Stack-variable summaries group explicit scalar accesses by base register and decoded displacement, with read/write counts and instruction sites. Indexed expressions retain their index register and remain unresolved rather than being collapsed into a misleading scalar stack slot; absolute numeric addresses are not treated as register names. Compare/test operands are treated as reads; address-only calculations do not create stack-variable accesses. Implicit stack effects are reported separately because their exact slot displacement is not reconstructed. Offsets are relative to the register named in the memory operand; they are not normalized to the function-entry stack pointer and are not guaranteed to identify source-language local variables.
 
 ### Function relationships
 
@@ -53,7 +53,7 @@ These findings are static evidence, not proof of runtime behavior. Unknown value
 The `data_flow` object contains:
 
 - `method`: the analysis strategy identifier.
-- `functions`: per-function register inputs, reaching-definition edges, constant facts, memory accesses, stack slots, return-value definitions, and call-argument flows.
+- `functions`: per-function register inputs, reaching-definition edges, constant facts, memory accesses (including base and index registers), stack slots, return-value definitions, and call-argument flows.
 - `shared_memory_relationships`: data addresses referenced by more than one function.
 - `truncated` and `diagnostics`: completeness information.
 
