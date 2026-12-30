@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import unittest
 
 from validate_compiler_diversity import cross_layer_consistency_metrics
