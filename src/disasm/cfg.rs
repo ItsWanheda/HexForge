@@ -1894,6 +1894,27 @@ fn form_basic_blocks(
         return Vec::new();
     }
 
+    // A branch-likely instruction has two different continuations:
+    // taken -> execute the delay slot -> branch target;
+    // not taken -> annul the slot -> instruction after the slot.
+    let mut branch_likely_targets = HashMap::<u64, Vec<u64>>::new();
+    for instruction in instructions.values() {
+        if !is_mips_branch_likely(instruction) {
+            continue;
+        }
+        let Some(slot) = instruction.next_address() else {
+            continue;
+        };
+        let Some(target) = instruction.target.filter(|target| instructions.contains_key(target))
+        else {
+            continue;
+        };
+        let targets = branch_likely_targets.entry(slot).or_default();
+        targets.push(target);
+        targets.sort_unstable();
+        targets.dedup();
+    }
+
     let mut leaders = BTreeSet::new();
     if let Some(first) = instructions.keys().next() {
         leaders.insert(*first);
@@ -1909,6 +1930,11 @@ fn form_basic_blocks(
                 }
                 if let Some(next) = instruction.next_address() {
                     if has_mips_delayed_branch(architecture, instruction) {
+                        if is_mips_branch_likely(instruction) {
+                            if instructions.contains_key(&next) {
+                                leaders.insert(next);
+                            }
+                        }
                         if let Some(after_slot) = instructions
                             .get(&next)
                             .and_then(super::model::Instruction::next_address)
@@ -1975,7 +2001,9 @@ fn form_basic_blocks(
                     | FlowKind::Invalid
             );
             if terminal {
-                if has_mips_delayed_branch(architecture, instruction) {
+                if has_mips_delayed_branch(architecture, instruction)
+                    && !is_mips_branch_likely(instruction)
+                {
                     if let Some(slot_address) = instruction.next_address() {
                         if let Some(slot) = instructions.get(&slot_address) {
                             if !assigned.contains(&slot_address) {
@@ -2003,11 +2031,44 @@ fn form_basic_blocks(
         let last = block_instructions.last().expect("non-empty basic block");
         let delayed_terminator = block_instructions.iter().rev().nth(1).filter(|branch| {
             has_mips_delayed_branch(architecture, branch)
+                && !is_mips_branch_likely(branch)
                 && branch.next_address() == Some(last.address)
         });
         let mut successors = Vec::new();
 
-        if let Some(terminator) = delayed_terminator {
+        if is_mips_branch_likely(last) && last.flow == FlowKind::ConditionalJump {
+            if let Some(slot) = last.next_address().filter(|slot| instructions.contains_key(slot))
+            {
+                successors.push(slot);
+            }
+            if let Some(after_slot) = last
+                .next_address()
+                .and_then(|slot| instructions.get(&slot))
+                .and_then(super::model::Instruction::next_address)
+                .filter(|address| instructions.contains_key(address))
+            {
+                successors.push(after_slot);
+            }
+        } else if let Some(targets) = branch_likely_targets.get(&leader) {
+            // This block is a branch-likely delay slot. It is executed only on
+            // the taken path, so it transfers to the branch target, not to the
+            // instruction immediately after the slot.
+            successors.extend(targets.iter().copied());
+
+            let has_independent_predecessor = instructions.values().any(|predecessor| {
+                predecessor.address != leader
+                    && !is_mips_branch_likely(predecessor)
+                    && (predecessor.next_address() == Some(leader)
+                        || predecessor.target == Some(leader))
+            });
+            if has_independent_predecessor {
+                if let Some(next) = last.next_address() {
+                    if instructions.contains_key(&next) {
+                        successors.push(next);
+                    }
+                }
+            }
+        } else if let Some(terminator) = delayed_terminator {
             if last.flow == FlowKind::Normal {
                 match terminator.flow {
                     FlowKind::ConditionalJump => {
