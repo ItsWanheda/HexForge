@@ -2151,6 +2151,61 @@ mod string_scanner_tests {
     }
 
     #[test]
+    fn scans_read_only_elf_load_segments_without_section_headers() {
+        fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
+            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let mut bytes = vec![0_u8; 0x240];
+        bytes[..4].copy_from_slice(b"\x7FELF");
+        bytes[4] = 2; // ELFCLASS64
+        bytes[5] = 1; // little endian
+        bytes[6] = 1; // current version
+        put_u16(&mut bytes, 16, 2);
+        put_u16(&mut bytes, 18, 62); // x86-64
+        put_u32(&mut bytes, 20, 1);
+        put_u64(&mut bytes, 24, 0x1000);
+        put_u64(&mut bytes, 32, 64);
+        put_u16(&mut bytes, 52, 64);
+        put_u16(&mut bytes, 54, 56);
+        put_u16(&mut bytes, 56, 2);
+        // No section table: this models stripped ELF metadata.
+        put_u64(&mut bytes, 64, 1); // executable PT_LOAD
+        put_u32(&mut bytes, 68, 5); // PF_R | PF_X
+        put_u64(&mut bytes, 72, 0x100);
+        put_u64(&mut bytes, 80, 0x1000);
+        put_u64(&mut bytes, 96, 1);
+        put_u64(&mut bytes, 104, 1);
+        put_u32(&mut bytes, 120, 1); // read-only PT_LOAD
+        put_u32(&mut bytes, 124, 4); // PF_R, no PF_X
+        put_u64(&mut bytes, 128, 0x200);
+        put_u64(&mut bytes, 136, 0x2000);
+        let text = b"\0ELF read-only mapped text\0";
+        put_u64(&mut bytes, 152, text.len() as u64);
+        put_u64(&mut bytes, 160, text.len() as u64);
+        bytes[0x100] = 0xC3;
+        bytes[0x200..0x200 + text.len()].copy_from_slice(text);
+
+        let image = load_image_from_bytes(
+            Path::new("stripped-elf64"),
+            &bytes,
+            &ImageOptions::default(),
+        )
+        .unwrap();
+
+        assert!(image.data_symbols.iter().any(|symbol| {
+            symbol.address == 0x2001
+                && symbol.name == "string:ELF read-only mapped text"
+        }));
+    }
+
+    #[test]
     fn raw_image_string_addresses_use_the_selected_base_address() {
         let bytes = b"\x90\x90\x90\x90\0raw string payload\0\xc3";
         let options = ImageOptions {
