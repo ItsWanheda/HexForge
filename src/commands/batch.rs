@@ -645,10 +645,7 @@ fn resolve_job_target(
     Ok((input, project_path))
 }
 
-fn execute_job(
-    job: &BatchJob,
-    base_directory: &Path,
-) -> Result<ExecutedJob, Box<dyn Error>> {
+fn execute_job(job: &BatchJob, base_directory: &Path) -> Result<ExecutedJob, Box<dyn Error>> {
     let (input, project_path) = resolve_job_target(job, base_directory)?;
     let before = ArtifactFingerprint::capture(&input)?;
     let mut project = project_path
