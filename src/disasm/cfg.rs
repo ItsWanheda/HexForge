@@ -1017,38 +1017,43 @@ fn has_mips_delayed_branch(architecture: DisasmArchitecture, flow: FlowKind) -> 
     )
 }
 
-fn schedule_mips_delay_slot(
+struct DelaySlotSchedule<'a> {
     architecture: DisasmArchitecture,
+    regions: &'a [CodeRegion],
+    declared_end: Option<u64>,
+    known_function_starts: &'a HashSet<u64>,
+    current_function: u64,
+    worklist: &'a mut VecDeque<u64>,
+    scheduled: &'a mut HashSet<u64>,
+    fallthrough_by_slot: &'a mut HashMap<u64, bool>,
+}
+
+fn schedule_mips_delay_slot(
     flow: FlowKind,
     next: Option<u64>,
-    regions: &[CodeRegion],
-    declared_end: Option<u64>,
-    known_function_starts: &HashSet<u64>,
-    current_function: u64,
-    worklist: &mut VecDeque<u64>,
-    scheduled: &mut HashSet<u64>,
-    delay_slot_fallthrough: &mut HashMap<u64, bool>,
+    state: &mut DelaySlotSchedule<'_>,
 ) -> bool {
-    if !has_mips_delay_slot(architecture, flow) {
+    if !has_mips_delay_slot(state.architecture, flow) {
         return false;
     }
     let Some(slot) = next else {
         return true;
     };
-    let allows_fallthrough =
-        matches!(flow, FlowKind::Call | FlowKind::ConditionalJump) || scheduled.contains(&slot);
-    delay_slot_fallthrough
+    let allows_fallthrough = matches!(flow, FlowKind::Call | FlowKind::ConditionalJump)
+        || state.scheduled.contains(&slot);
+    state
+        .fallthrough_by_slot
         .entry(slot)
         .and_modify(|existing| *existing |= allows_fallthrough)
         .or_insert(allows_fallthrough);
     schedule(
         Some(slot),
-        regions,
-        declared_end,
-        known_function_starts,
-        current_function,
-        worklist,
-        scheduled,
+        state.regions,
+        state.declared_end,
+        state.known_function_starts,
+        state.current_function,
+        state.worklist,
+        state.scheduled,
     );
     true
 }
@@ -1293,16 +1298,18 @@ fn build_function(
                         .push("indirect call target pending CFG constant propagation".to_string());
                 }
                 if !schedule_mips_delay_slot(
-                    current_architecture,
                     FlowKind::Call,
                     next,
-                    regions,
-                    declared_end,
-                    known_function_starts,
-                    seed.address,
-                    &mut worklist,
-                    &mut scheduled,
-                    &mut mips_delay_slot_fallthrough,
+                    &mut DelaySlotSchedule {
+                        architecture: current_architecture,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        current_function: seed.address,
+                        worklist: &mut worklist,
+                        scheduled: &mut scheduled,
+                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                    },
                 ) {
                     schedule(
                         next,
@@ -1345,16 +1352,18 @@ fn build_function(
                     );
                 }
                 if !schedule_mips_delay_slot(
-                    current_architecture,
                     FlowKind::ConditionalJump,
                     next,
-                    regions,
-                    declared_end,
-                    known_function_starts,
-                    seed.address,
-                    &mut worklist,
-                    &mut scheduled,
-                    &mut mips_delay_slot_fallthrough,
+                    &mut DelaySlotSchedule {
+                        architecture: current_architecture,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        current_function: seed.address,
+                        worklist: &mut worklist,
+                        scheduled: &mut scheduled,
+                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                    },
                 ) {
                     schedule(
                         next,
@@ -1432,16 +1441,18 @@ fn build_function(
                         .push("indirect jump target pending CFG constant propagation".to_string());
                 }
                 schedule_mips_delay_slot(
-                    current_architecture,
                     FlowKind::Jump,
                     next,
-                    regions,
-                    declared_end,
-                    known_function_starts,
-                    seed.address,
-                    &mut worklist,
-                    &mut scheduled,
-                    &mut mips_delay_slot_fallthrough,
+                    &mut DelaySlotSchedule {
+                        architecture: current_architecture,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        current_function: seed.address,
+                        worklist: &mut worklist,
+                        scheduled: &mut scheduled,
+                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                    },
                 );
             }
             FlowKind::Normal => {
@@ -1459,16 +1470,18 @@ fn build_function(
             }
             FlowKind::Return => {
                 schedule_mips_delay_slot(
-                    current_architecture,
                     FlowKind::Return,
                     next,
-                    regions,
-                    declared_end,
-                    known_function_starts,
-                    seed.address,
-                    &mut worklist,
-                    &mut scheduled,
-                    &mut mips_delay_slot_fallthrough,
+                    &mut DelaySlotSchedule {
+                        architecture: current_architecture,
+                        regions,
+                        declared_end,
+                        known_function_starts,
+                        current_function: seed.address,
+                        worklist: &mut worklist,
+                        scheduled: &mut scheduled,
+                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                    },
                 );
             }
             FlowKind::Trap | FlowKind::Invalid => {}
