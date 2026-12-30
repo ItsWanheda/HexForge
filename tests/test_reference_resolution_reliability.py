@@ -392,6 +392,16 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
         self.assertEqual(result["structural_issue_count"], 0)
         self.assertEqual(result["resolved_memory_access_missing_edge_count"], 1)
 
+
+    def test_cross_reference_schema_version_mismatch_is_reported(self) -> None:
+        analysis = make_valid_analysis()
+        analysis["cross_reference_analysis"]["schema_version"] = 2
+        result = reference_resolution_metrics(analysis, "future-xref-schema")
+        self.assertTrue(
+            any("schema_version" in item["reason"]
+                for item in result["structural_issue_examples"])
+        )
+
     def test_missing_reference_report_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "cross_reference_analysis"):
             reference_resolution_metrics({"functions": []}, "missing-xref-analysis")
