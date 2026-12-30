@@ -29,7 +29,7 @@ Call-graph function nodes use the same D6 function-boundary score and level. The
 | --- | ---: | --- |
 | High | 80–100 | Multiple strong, mutually consistent evidence classes support the finding. |
 | Medium | 50–79 | Useful evidence exists, but an important part of the result remains weak or uncorroborated. |
-| Low | 1–49 | Evidence is sparse, heuristic, inconsistent, or materially limited. |
+| Low | 0–49 | Evidence is sparse, heuristic, inconsistent, or materially limited. |
 | Unknown | No usable evidence | A numeric score is withheld because there is no scored evidence, most importantly for unresolved targets. |
 
 Scores are clamped to 0–100 after contributions and contradictions are combined. A low score does not necessarily mean a finding is false; it means the observed evidence does not justify stronger confidence.
@@ -51,7 +51,8 @@ Function scores are composed from the following observed evidence. The points sh
 | At least three decoded instructions | +3 | 5 shared sequence cap | More than a single opcode supports a real sequence. |
 | At least ten decoded instructions | +2 | 5 shared sequence cap | A longer validated instruction sequence adds limited corroboration. |
 | Coherent basic-block extents | +4 | 7 shared CFG cap | Block starts, contiguous instruction addresses, and exact decoded block ends agree. |
-| Function entry has a decoded block | +5 | Same 7-point shared CFG cap | A block and its first decoded instruction begin at the reported function address. |\n| All CFG successors resolve to block starts | +4 | Same 7-point shared CFG cap | Successor edges point to recovered basic-block starts. |
+| Function entry has a decoded block | +5 | Same 7-point shared CFG cap | A block and its first decoded instruction begin at the reported function address. |
+| All CFG successors resolve to block starts | +4 | Same 7-point shared CFG cap | Successor edges point to recovered basic-block starts. |
 | Decoded extent fits declared symbol size | +5 | 8 | Observed code remains within the declared extent. |
 
 Negative or limiting evidence is also scored:
@@ -61,15 +62,20 @@ Negative or limiting evidence is also scored:
 | Empty recovered function | −18 | There is no decoded body to validate. |
 | Invalid/zero-sized/byte-length-inconsistent instruction | −4 each, up to 4 observations | Decoder output or instruction representation is inconsistent. |
 | Duplicate instruction addresses within a function | −12 | The recovered body has ambiguous instruction ownership. |
-| Inconsistent basic-block extents | −6 | CFG block boundaries do not match decoded instructions. |\n| No decoded block at the reported function entry | −8 limiting | The claimed entry address does not begin a recovered basic block. |
+| Inconsistent basic-block extents | −6 | CFG block boundaries do not match decoded instructions. |
+| No decoded block at the reported function entry | −8 limiting | The claimed entry address does not begin a recovered basic block. |
 | Unresolved CFG successors | −3 | Some CFG edges cannot be tied to a recovered block start. |
 | Declared extent conflicts with decoded extent | −9 | Observed code exceeds or contradicts the supplied size. |
 | Instructions shared by overlapping functions | −3 per site, up to 3 | Function ownership is ambiguous; shared tails and aliases may be legitimate. |
 | Heuristic-only boundary | −8 limiting | A prologue match is not a symbol, entry point or independent call-site guarantee. |
+| Call-derived seed without independently anchored incoming site | −4 limiting | The candidate was discovered from a call, but no incoming site has an independently anchored caller and verified instruction target. |
+| Unanchored incoming caller | −2 per caller, up to 3 | Heuristic, call-derived, or mismatched-entrypoint callers are observed but do not independently corroborate a destination function. |
 
-A source label alone cannot produce a high D6 score. For example, a function with a parsed entry-point or symbol origin but no valid decoded body remains low-confidence; the decoded result must corroborate the origin. Under the current weights, a one-instruction entry-point candidate with a decoded entry block scores 57 (medium), a one-instruction symbol candidate scores 51 (medium), and a one-instruction prologue-only candidate scores 15 (low). These fixed examples make the principle testable: provenance contributes evidence, but decoded results and independent corroboration determine whether confidence rises.\n\n### Independent corroboration and correlation caps
+A source label alone cannot produce a high D6 score. For example, a function with a parsed entry-point or symbol origin but no valid decoded body remains low-confidence; the decoded result must corroborate the origin. Under the current weights, a one-instruction entry-point candidate with a decoded entry block scores 57 (medium), a one-instruction symbol candidate scores 51 (medium), and a one-instruction prologue-only candidate scores 15 (low). These fixed examples make the principle testable: provenance contributes evidence, but decoded results and independent corroboration determine whether confidence rises.
 
-Incoming call evidence is based on unique instruction addresses and distinct recovered caller functions. Direct decoded call sites and constant-propagated call sites share an 18-point cap. The discovery-source contribution for a call-derived seed uses that same group, so the same call cannot be counted at full weight once as a seed and again as a reference. Distinct callers use a separate, smaller capped contribution. A site contributes to the positive call-site score only when it is owned by exactly one recovered caller, the caller's source instruction has valid decoded bytes and the expected call/tail-call flow, and the caller has a non-heuristic origin (or a verified format entry point). Prologue-only callers remain in `observed_caller_count` but are not counted as independent callers; they produce a limiting evidence record. `incoming_call_site_count` and `observed_caller_count` report what was seen, while `corroborating_call_site_count` and `independent_caller_count` report the filtered evidence actually used for positive corroboration.
+### Independent corroboration and correlation caps
+
+Incoming call evidence is indexed by exact destination function entry and unique instruction address. Direct decoded call sites and constant-propagated call sites share an 18-point cap. The discovery-source contribution for a call-derived seed uses that same group, so the same call cannot be counted at full weight once as a seed and again as a reference. Distinct callers use a separate, smaller capped contribution. A site contributes to positive call-site evidence only when it has exactly one recovered source-function owner, its instruction bytes and call/tail-call flow are valid, its xref provenance is decoded control flow or constant propagation, and its caller is independently anchored by a verified image entry, parsed function symbol, or explicit user entry. Call-derived callers are not independent anchors, even when their own call instructions decode correctly. Prologue-only, call-derived, mismatched-entrypoint, and otherwise unanchored callers remain observable but contribute limiting evidence, not positive corroboration. `incoming_call_site_count` and `observed_caller_count` report all observed sites/callers; `corroborating_call_site_count` and `independent_caller_count` report the filtered evidence actually used for positive corroboration.
 
 Instruction-count bonuses share a single sequence cap. Basic-block extent, entry-block, and successor checks share a single 7-point positive CFG cap; inconsistent block extents and missing entry blocks share a separate 10-point negative CFG cap. These caps prevent repeated observations within one evidence family from overwhelming independent signal.
 
@@ -86,7 +92,7 @@ Each resolved reference is scored separately from the function containing its so
 | Data-flow symbol resolution | +32 | Memory analysis resolved the address to a named symbol. |
 | Data-flow absolute-address resolution | +23 | Data-flow resolved an effective address without a symbol. |
 
-Target identity contributes separately: exact recovered function entry (+22), parsed import (+24), symbol/string (+16), code address (+8), or data address (+7). The report also accounts for recovered source-function ownership, instruction-flow consistency, symbol names, matching data-flow memory facts, and partial data-flow coverage. Category caps limit each evidence family.
+Target identity contributes separately: exact recovered function entry (+22), parsed import (+24), symbol/string (+16), code address (+8), or data address (+7). A decoded direct call/tail-call/branch gets additional target-address agreement evidence (+8) only when the instruction's decoded target exactly equals the xref destination; a mismatch is contradictory (−12). References from instructions shared by multiple recovered functions receive a source-ownership limitation (−4). A source/target `entry-point` origin is accepted only when its address exactly matches the executable's declared entry point; mismatches are limiting evidence (−5 source, −6 target). Call-derived target-function origins are limited rather than treated as independent symbol/entry evidence. Category caps limit each evidence family.
 
 A data operand on an indirect call or jump remains a valid data-reference source; the instruction's control-flow classification does not invalidate its memory operand.
 
