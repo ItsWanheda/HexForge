@@ -481,7 +481,7 @@ fn score_function(
     let mut callers = BTreeSet::new();
     let mut independent_callers = BTreeSet::new();
     let mut unanchored_callers = BTreeSet::new();
-    for edge in &incoming {
+    for edge in incoming {
         callers.extend(edge.source_functions.iter().copied());
         observed_call_sites.insert(edge.from);
 
@@ -504,17 +504,23 @@ fn score_function(
         let source_is_owned_by_caller = instruction_owners
             .get(&edge.from)
             .is_some_and(|owners| owners.contains(&caller_address));
-        let source_site_is_valid = source_is_owned_by_caller && source_instruction.is_some_and(|instruction| {
-            instruction.size > 0
-                && instruction.bytes.len() == usize::from(instruction.size)
-                && match edge.kind {
-                    XrefKind::Call => instruction.flow == FlowKind::Call,
-                    XrefKind::TailCall => {
-                        matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+        let edge_has_decoded_target_evidence = matches!(
+            edge.evidence.as_str(),
+            "decoded_control_flow" | "constant_propagation"
+        );
+        let source_site_is_valid = source_is_owned_by_caller
+            && edge_has_decoded_target_evidence
+            && source_instruction.is_some_and(|instruction| {
+                instruction.size > 0
+                    && instruction.bytes.len() == usize::from(instruction.size)
+                    && match edge.kind {
+                        XrefKind::Call => instruction.flow == FlowKind::Call,
+                        XrefKind::TailCall => {
+                            matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                }
-        });
+            });
         if source_is_anchored && source_site_is_valid {
             corroborating_call_sites.insert(edge.from);
             independent_callers.insert(caller_address);
