@@ -109,7 +109,7 @@ This is deliberate. A guessed destination with a numeric confidence score would 
 
 ## Coverage, missing evidence and limitations
 
-The summary's \`truncated\` flag is true when CFG/function discovery, data-flow, or D4 xref analysis reached a recorded resource limit. Scores remain available for the evidence that was observed, but consumers must treat the report as partial.
+The summary's \`truncated\` flag is true when CFG/function discovery, data-flow, or D4 xref analysis reached a recorded resource limit. Scores remain available for the evidence that was observed, but consumers must treat the report as partial. The summary's \`invalid_instruction_count\` uses the same structural-validity rule as function scoring: invalid flow, zero size, or decoded byte length that differs from the reported instruction size.
 
 Confidence depends on the correctness and coverage of lower-level parsing/decoding. Missing symbols, undiscovered functions, unsupported instruction semantics, stripped relocations, hidden indirect targets, overlapping code, and incorrect user-supplied entry points can all affect results. D6 does not claim semantic correctness of a function, complete program behavior, or runtime reachability.
 
