@@ -923,7 +923,11 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
     let symbols =
         parse_elf_function_symbols(data, is_64, little, machine, shoff, shentsize, shnum)?;
-    let data_symbols = parse_elf_data_symbols(data, is_64, little, shoff, shentsize, shnum)?;
+    data_symbols.extend(parse_elf_data_symbols(
+        data, is_64, little, shoff, shentsize, shnum,
+    )?);
+    data_symbols.sort_by_key(|symbol| symbol.address);
+    data_symbols.dedup_by_key(|symbol| symbol.address);
     if regions.is_empty() {
         return Err("ELF contains no file-backed executable PT_LOAD segment".to_string());
     }
