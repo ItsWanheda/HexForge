@@ -219,10 +219,15 @@ pub fn analyze(
         .map(|finding| (finding.address, finding.score))
         .collect::<BTreeMap<_, _>>();
 
+    let function_map = report
+        .functions
+        .iter()
+        .map(|function| (function.address, function))
+        .collect::<BTreeMap<_, _>>();
     let mut reference_findings = xrefs
         .edges
         .iter()
-        .map(|edge| score_reference(edge, &instruction_map, &function_scores, data_flow))
+        .map(|edge| score_reference(edge, &instruction_map, &function_map, data_flow))
         .collect::<Vec<_>>();
 
     // A targetless indirect call/branch is not assigned a fabricated target or
@@ -776,7 +781,7 @@ fn score_function(
 fn score_reference(
     edge: &ReferenceEdge,
     instruction_map: &BTreeMap<u64, &Instruction>,
-    function_scores: &BTreeMap<u64, u8>,
+    function_map: &BTreeMap<u64, &Function>,
     data_flow: &DataFlowReport,
 ) -> ReferenceConfidence {
     let mut score = ScoreAccumulator::default();
@@ -931,31 +936,38 @@ fn score_reference(
             source_functions.len(),
             format!("reference instruction is contained in {} recovered function(s)", source_functions.len()),
         );
-        let source_score = source_functions
+        let source_origin_support = source_functions
             .iter()
-            .filter_map(|address| function_scores.get(address))
-            .copied()
-            .max()
-            .unwrap_or(0);
-        if source_score >= 55 {
+            .filter_map(|address| function_map.get(address).map(|function| function.source.as_str()))
+            .any(|source| {
+                matches!(
+                    source,
+                    "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry"
+                )
+            });
+        let source_is_heuristic_only = source_functions
+            .iter()
+            .filter_map(|address| function_map.get(address).map(|function| function.source.as_str()))
+            .all(|source| source == "prologue-heuristic");
+        if source_origin_support {
             score.add(
-                "source_function_has_independent_support",
-                "source_quality",
+                "source_function_has_independent_origin",
+                "source_origin",
                 EvidencePolarity::Supporting,
                 5,
                 8,
                 1,
-                format!("best source-function confidence is {source_score}/100"),
+                "at least one source function is anchored by an entry point, parsed symbol, or explicit user entry",
             );
-        } else {
+        } else if source_is_heuristic_only {
             score.add(
-                "source_function_boundary_is_weak",
-                "source_quality",
+                "source_function_is_heuristic_only",
+                "source_origin",
                 EvidencePolarity::Limiting,
-                -3,
+                -4,
                 8,
                 1,
-                format!("best source-function confidence is only {source_score}/100"),
+                "all source functions containing this reference were discovered by prologue heuristics",
             );
         }
     }
@@ -1013,6 +1025,48 @@ fn score_reference(
             1,
             "target has a concrete import, symbol, or recovered string name",
         );
+    }
+
+    if let Some(target_function) = edge.target_function.and_then(|address| function_map.get(&address)) {
+        match target_function.source.as_str() {
+            "entry-point" | "symbol" => score.add(
+                "target_function_has_authoritative_origin",
+                "target_function_origin",
+                EvidencePolarity::Supporting,
+                10,
+                12,
+                1,
+                "target function entry is anchored by executable entry-point or parsed function-symbol metadata",
+            ),
+            "symbol-call" | "symbol-indirect-call" => score.add(
+                "target_function_has_symbol_origin",
+                "target_function_origin",
+                EvidencePolarity::Supporting,
+                8,
+                12,
+                1,
+                "target function entry is backed by parsed symbol metadata",
+            ),
+            "user-entry" => score.add(
+                "target_function_has_user_origin",
+                "target_function_origin",
+                EvidencePolarity::Supporting,
+                4,
+                12,
+                1,
+                "target function entry was explicitly supplied by the user",
+            ),
+            "prologue-heuristic" => score.add(
+                "target_function_is_heuristic_only",
+                "target_function_origin",
+                EvidencePolarity::Limiting,
+                -6,
+                12,
+                1,
+                "target function identity relies on prologue heuristics without symbol/entry-point provenance",
+            ),
+            _ => {}
+        }
     }
 
     if edge.kind == XrefKind::Data {
