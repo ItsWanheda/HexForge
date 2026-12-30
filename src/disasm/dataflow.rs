@@ -802,7 +802,7 @@ fn abi_argument_registers(architecture: DisasmArchitecture, binary_format: &str)
             let format = binary_format.to_ascii_lowercase();
             if format.contains("pe") {
                 ["rcx", "rdx", "r8", "r9"].map(str::to_string).to_vec()
-            } else if format.contains("elf") || format.contains("macho") {
+            } else if format.contains("elf") || format.contains("mach-o") {
                 ["rdi", "rsi", "rdx", "rcx", "r8", "r9"].map(str::to_string).to_vec()
             } else {
                 // Raw images do not identify a platform ABI reliably.
@@ -1599,6 +1599,23 @@ mod tests {
                 && argument.argument_register == "rdi"
                 && argument.definition_sites == vec![0xA000]
         }));
+    }
+
+
+    #[test]
+    fn x86_64_file_formats_select_their_known_register_calling_conventions() {
+        assert_eq!(
+            super::abi_argument_registers(DisasmArchitecture::X86_64, "PE"),
+            ["rcx", "rdx", "r8", "r9"]
+                .map(str::to_string)
+                .to_vec()
+        );
+        assert_eq!(
+            super::abi_argument_registers(DisasmArchitecture::X86_64, "Mach-O"),
+            ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+                .map(str::to_string)
+                .to_vec()
+        );
     }
 
     #[test]
