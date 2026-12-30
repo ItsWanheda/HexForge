@@ -204,6 +204,7 @@ pub fn analyze(
                 function,
                 xrefs,
                 &instruction_owners,
+                data_flow.truncated,
             )
         })
         .collect::<Vec<_>>();
@@ -334,6 +335,7 @@ fn score_function(
     function: &Function,
     xrefs: &CrossReferenceReport,
     instruction_owners: &BTreeMap<u64, BTreeSet<u64>>,
+    data_flow_truncated: bool,
 ) -> FunctionConfidence {
     let mut score = ScoreAccumulator::default();
     let incoming = xrefs
@@ -714,6 +716,40 @@ fn score_function(
                 "{} instruction addresses are also included in another recovered function; shared tails/aliases may be legitimate",
                 overlapping_sites.len()
             ),
+        );
+    }
+
+    if report.limits_reached {
+        score.add(
+            "function_discovery_limits_reached",
+            "analysis_coverage",
+            EvidencePolarity::Limiting,
+            -6,
+            10,
+            1,
+            "function/block/instruction analysis reached a configured resource limit; unobserved evidence may be missing",
+        );
+    }
+    if xrefs.truncated {
+        score.add(
+            "cross_reference_analysis_truncated",
+            "analysis_coverage",
+            EvidencePolarity::Limiting,
+            -4,
+            10,
+            1,
+            "cross-reference collection is partial, so corroborating call sites may be absent",
+        );
+    }
+    if data_flow_truncated {
+        score.add(
+            "data_flow_analysis_truncated",
+            "analysis_coverage",
+            EvidencePolarity::Limiting,
+            -3,
+            10,
+            1,
+            "data-flow analysis is partial, so constant-resolved control-flow corroboration may be missing",
         );
     }
 
@@ -1366,6 +1402,31 @@ mod tests {
             .map(|evidence| evidence.points)
             .sum::<i16>();
         assert!(call_points <= 18);
+    }
+
+    #[test]
+    fn partial_analysis_reduces_function_confidence_and_marks_report_truncated() {
+        let function = function(
+            0x1000,
+            "entry-point",
+            vec![
+                instruction(0x1000, FlowKind::Normal, None),
+                instruction(0x1001, FlowKind::Return, None),
+            ],
+        );
+        let complete = report(vec![function.clone()], Vec::new());
+        let complete_score = confidence(&complete).function(0x1000).unwrap().score;
+
+        let mut partial = report(vec![function], Vec::new());
+        partial.limits_reached = true;
+        let partial_result = confidence(&partial);
+        let partial_score = partial_result.function(0x1000).unwrap().score;
+
+        assert!(partial_score < complete_score);
+        assert!(partial_result.summary.truncated);
+        assert!(partial_result.function(0x1000).unwrap().evidence.iter().any(|evidence| {
+            evidence.code == "function_discovery_limits_reached"
+        }));
     }
 
     #[test]
