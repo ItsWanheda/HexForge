@@ -776,9 +776,7 @@ fn lower_to_mlil(
                                 target: *target,
                             }
                         }
-                        LlilOperation::Return => {
-                            MlilOperation::Return { expression: None }
-                        },
+                        LlilOperation::Return => MlilOperation::Return { expression: None },
                         LlilOperation::Push { value } => MlilOperation::Expression {
                             expression: format!("push({})", expression(value)),
                         },
