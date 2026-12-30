@@ -15,7 +15,7 @@ Ground truth must be assigned independently of the D6 score and analysis output 
 - `calibration::evaluate(dataset_id, observations)` evaluates already-constructed observations.
 - `CalibrationReport::json()` emits deterministic structured output.
 
-The parser rejects unknown fields, unsupported schema versions, empty identifiers, duplicate observation IDs, inputs larger than 16 MiB, and datasets larger than 100,000 observations. Unknown findings may use a null score; they are counted but excluded from ranking metrics.
+The parser rejects unknown fields, unsupported schema versions, empty identifiers, duplicate observation IDs, inputs larger than 16 MiB, and datasets larger than 100,000 observations. Unknown findings may use a null score; they are counted but excluded from ranking metrics. Scores above 100 are rejected by the dataset parser and excluded from ranking if supplied directly through the in-memory API.
 
 ## Dataset schema
 
@@ -55,7 +55,7 @@ Allowed finding kinds are `function_boundary` and `reference`; labels are `corre
 - **Threshold confusion metrics:** TP/FP/TN/FN, precision, recall and F1 at thresholds 50 and 80.
 - **Monotonicity violations:** adjacent non-empty score bands where a higher score band has lower observed correctness.
 - **Finding-kind stratification:** total/scored/correct counts, ROC-AUC and average precision are reported independently for function boundaries and references.
-- **Counts:** all labels, scored labels and unscored/unknown findings.
+- **Counts:** all labels, scored labels, unscored/unknown findings, and out-of-range scores.
 
 A report is marked `reviewable_not_calibrated` only when it contains at least 30 scored findings and at least 10 correct and 10 incorrect scored findings. This is a minimum review gate, not a claim of statistical sufficiency. Smaller or single-class datasets are marked `insufficient_ground_truth`; undefined metrics are null, never zero-filled.
 
