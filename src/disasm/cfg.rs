@@ -835,9 +835,7 @@ fn update_register_constants(
             constants.remove(&register);
         }
     }
-    if architecture.is_mips_r6()
-        && is_mips_r6_conditional_link_mnemonic(&instruction.mnemonic)
-    {
+    if architecture.is_mips_r6() && is_mips_r6_conditional_link_mnemonic(&instruction.mnemonic) {
         if let Some(return_address) = instruction.next_address() {
             constants.insert("ra".to_string(), return_address);
         }
@@ -1494,9 +1492,10 @@ fn build_function(
                 result.diagnostics.push(format!(
                     "MIPS Release 6 conditional branch-and-link at 0x{address:X} uses GPR[31] as its source; the instruction result is architecturally UNPREDICTABLE"
                 ));
-                instruction
-                    .annotations
-                    .push("MIPS Release 6 conditional branch-and-link source GPR[31] is UNPREDICTABLE".to_string());
+                instruction.annotations.push(
+                    "MIPS Release 6 conditional branch-and-link source GPR[31] is UNPREDICTABLE"
+                        .to_string(),
+                );
                 instruction.flow = FlowKind::Invalid;
                 instruction.target = None;
             }
@@ -1789,7 +1788,9 @@ fn build_function(
                             } else {
                                 format!("MIPS Release 6 conditional call target -> 0x{target:X}")
                             });
-                            if find_region(regions, target).is_some() && call_targets.insert(target) {
+                            if find_region(regions, target).is_some()
+                                && call_targets.insert(target)
+                            {
                                 result.call_seeds.push(FunctionSeed {
                                     address: target,
                                     name: symbol
@@ -1808,7 +1809,9 @@ fn build_function(
                                 target_name: None,
                             });
                             instruction.annotations.push(if inferred_indirect_target {
-                                format!("indirect conditional branch target inferred -> 0x{target:X}")
+                                format!(
+                                    "indirect conditional branch target inferred -> 0x{target:X}"
+                                )
                             } else {
                                 format!("branch target -> 0x{target:X}")
                             });
@@ -1850,7 +1853,9 @@ fn build_function(
                             "MIPS Release 6 compact conditional branch at 0x{address:X} has a control-transfer instruction at 0x{:X} in its forbidden slot; the not-taken path raises Reserved Instruction",
                             next.unwrap_or_default()
                         ));
-                        if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some() {
+                        if is_mips_r6_conditional_link(&instruction)
+                            && instruction.target.is_some()
+                        {
                             ArchitectureSchedule {
                                 regions,
                                 declared_end,
@@ -2201,7 +2206,9 @@ fn build_function(
                                     });
                                 }
                             }
-                            FlowKind::ConditionalJump if is_mips_r6_conditional_link(&instruction) => {
+                            FlowKind::ConditionalJump
+                                if is_mips_r6_conditional_link(&instruction) =>
+                            {
                                 let symbol = symbols.iter().find(|symbol| symbol.address == target);
                                 result.cross_references.push(CrossReference {
                                     from: address,
@@ -2212,7 +2219,9 @@ fn build_function(
                                 instruction.annotations.push(format!(
                                     "MIPS Release 6 conditional call target inferred by CFG constant propagation -> 0x{target:X}"
                                 ));
-                                if find_region(regions, target).is_some() && call_targets.insert(target) {
+                                if find_region(regions, target).is_some()
+                                && call_targets.insert(target)
+                            {
                                     result.call_seeds.push(FunctionSeed {
                                         address: target,
                                         name: symbol
@@ -2264,6 +2273,7 @@ fn build_function(
                                 instruction.flow,
                                 FlowKind::Jump | FlowKind::ConditionalJump
                             )
+                            && !is_mips_r6_conditional_link(&instruction)
                         {
                             ArchitectureSchedule {
                                 regions,
@@ -4014,9 +4024,7 @@ mod tests {
         assert!(build.instructions.contains_key(&0x8204));
         assert!(!build.instructions.contains_key(&0x8210));
         assert!(build.cross_references.iter().any(|reference| {
-            reference.from == 0x8200
-                && reference.to == 0x8210
-                && reference.kind == XrefKind::Call
+            reference.from == 0x8200 && reference.to == 0x8210 && reference.kind == XrefKind::Call
         }));
         assert!(build.call_seeds.iter().any(|call| call.address == 0x8210));
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32R6);

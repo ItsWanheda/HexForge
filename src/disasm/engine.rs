@@ -742,7 +742,9 @@ mod tests {
 
     #[test]
     fn classifies_r6_zero_compare_compact_branch_and_link_as_conditional() {
-        for mnemonic in ["beqzalc", "bnezalc", "bgezalc", "bltzalc", "bgtzalc", "blezalc"] {
+        for mnemonic in [
+            "beqzalc", "bnezalc", "bgezalc", "bltzalc", "bgtzalc", "blezalc",
+        ] {
             assert_eq!(
                 classify_flow(
                     DisasmArchitecture::Mips32R6,

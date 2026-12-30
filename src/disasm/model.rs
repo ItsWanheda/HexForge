@@ -272,6 +272,17 @@ impl BasicBlock {
         }
 
         if last.is_some_and(|instruction| {
+            instruction.flow == FlowKind::ConditionalJump
+                && matches!(
+                    instruction.mnemonic.to_ascii_lowercase().as_str(),
+                    "beqzalc" | "bnezalc" | "bgezalc" | "bltzalc" | "bgtzalc" | "blezalc"
+                )
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_call_continuation";
+        }
+
+        if last.is_some_and(|instruction| {
             instruction.annotations.iter().any(|annotation| {
                 annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
             })
