@@ -625,16 +625,13 @@ fn resolve_job_target(
 
     let input = match (file_argument, project.as_ref()) {
         (Some(file), Some(project)) => {
-            let target =
-                canonicalize_with_context(Path::new(&project.artifact().path))?;
+            let target = canonicalize_with_context(Path::new(&project.artifact().path))?;
             if file != target {
                 return Err("job file does not match the binary bound to its project".into());
             }
             target
         }
-        (None, Some(project)) => {
-            canonicalize_with_context(Path::new(&project.artifact().path))?
-        }
+        (None, Some(project)) => canonicalize_with_context(Path::new(&project.artifact().path))?,
         (Some(file), None) => file,
         (None, None) => return Err("batch job requires either file or project".into()),
     };
