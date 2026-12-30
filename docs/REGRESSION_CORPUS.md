@@ -66,6 +66,6 @@ Add new architecture/compiler fixtures as separate records with independent sour
 - `compiler-native` means the fixture is built for the selected compiler's configured target. Actual cross-architecture coverage depends on installed cross-compilers, linkers, and sysroots; it must be read from run reports.
 - The O0 labels do not establish optimization resilience. D9.3 continues to measure optimized profiles separately; extending ground truth to optimized code requires compiler/relocation-aware mapping and explicit treatment of inlining, cloning, tail calls, and code folding.
 - Function/data precision is intentionally unreported where the label set is not closed-world. Exact instruction-boundary, branch-target, indirect-call, exception-edge, and full relocation labels are not claimed by this fixture.
-- The 23 D9.8 unit cases cover manifest integrity, symbol normalization, positive/negative labels, closed-world call-edge scoring, truncation, malformed reports, and independent string-byte checks. They were added in this milestone; execution evidence must be recorded separately.
+- The 24 D9.8 unit cases cover manifest integrity, symbol normalization, positive/negative labels, closed-world call-edge scoring, truncation, malformed reports, and independent string-byte checks. They were added in this milestone; execution evidence must be recorded separately.
 
 D9.8 supplements, rather than replaces, D9.1 decoder-mode coverage and the D9.2–D9.7 compiler/optimization integrity measurements.
