@@ -104,6 +104,15 @@ struct BatchJobResult {
     error: Option<String>,
 }
 
+struct ExecutedJob {
+    file: String,
+    project_path: Option<PathBuf>,
+    source_sha256: String,
+    project_sha256: Option<String>,
+    analysis: Value,
+    decompilation: Option<Value>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 struct BatchReport {
     schema_version: u32,
@@ -532,18 +541,16 @@ fn checkpoint_result_matches(
 
 fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobResult {
     match execute_job(job, base_directory) {
-        Ok((file, project_path, source_sha256, project_sha256, analysis, decompilation)) => {
-            BatchJobResult {
-                index,
-                file,
-                project: project_path.map(|path| path.display().to_string()),
-                status: "success".to_string(),
-                source_sha256: Some(source_sha256),
-                project_sha256,
-                analysis: Some(analysis),
-                decompilation,
-                error: None,
-            }
+        Ok(executed) => BatchJobResult {
+            index,
+            file: executed.file,
+            project: executed.project_path.map(|path| path.display().to_string()),
+            status: "success".to_string(),
+            source_sha256: Some(executed.source_sha256),
+            project_sha256: executed.project_sha256,
+            analysis: Some(executed.analysis),
+            decompilation: executed.decompilation,
+            error: None,
         }
         Err(error) => BatchJobResult {
             index,
@@ -641,17 +648,7 @@ fn resolve_job_target(
 fn execute_job(
     job: &BatchJob,
     base_directory: &Path,
-) -> Result<
-    (
-        String,
-        Option<PathBuf>,
-        String,
-        Option<String>,
-        Value,
-        Option<Value>,
-    ),
-    Box<dyn Error>,
-> {
+) -> Result<ExecutedJob, Box<dyn Error>> {
     let (input, project_path) = resolve_job_target(job, base_directory)?;
     let before = ArtifactFingerprint::capture(&input)?;
     let mut project = project_path
@@ -702,14 +699,14 @@ fn execute_job(
         .map(ArtifactFingerprint::capture)
         .transpose()?
         .map(|fingerprint| fingerprint.sha256);
-    Ok((
-        input.display().to_string(),
+    Ok(ExecutedJob {
+        file: input.display().to_string(),
         project_path,
-        after.sha256,
+        source_sha256: after.sha256,
         project_sha256,
-        analysis_json,
-        decompilation_json,
-    ))
+        analysis: analysis_json,
+        decompilation: decompilation_json,
+    })
 }
 
 fn project_hints(project: &Project) -> DecompileHints {

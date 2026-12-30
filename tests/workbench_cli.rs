@@ -276,7 +276,7 @@ fn batch_runner_emits_ndjson_checkpoints_and_resumes_successful_jobs_in_manifest
     // Existing report files are never overwritten.
     let overwrite = invoke(&args);
     assert!(!overwrite.status.success());
-    assert!(String::from_utf8_lossy(&overwrite.stderr).contains("File exists"));
+    assert_eq!(fs::read(&report_path).unwrap(), saved);
 
     // The failed job can now be retried; the two completed jobs are reused
     // only because their current SHA-256 values still match the checkpoint.

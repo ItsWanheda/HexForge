@@ -444,8 +444,8 @@ fn print_status(project: &Project, analysis: &AnalysisReport, selected: Option<u
 fn list_functions(analysis: &AnalysisReport, decompiled: &[DecompiledFunction], filter: &str) {
     let filter = filter.to_ascii_lowercase();
     println!(
-        "{:<18} {:<9} {:<8} {:<12} {}",
-        "ADDRESS", "BLOCKS", "INSNS", "CONFIDENCE", "FUNCTION"
+        "{:<18} {:<9} {:<8} {:<12} FUNCTION",
+        "ADDRESS", "BLOCKS", "INSNS", "CONFIDENCE"
     );
     for function in &analysis.functions {
         let name = selected_decompiled(decompiled, Some(function.address))
@@ -465,10 +465,10 @@ fn list_functions(analysis: &AnalysisReport, decompiled: &[DecompiledFunction], 
     }
 }
 
-fn selected_function<'a>(
-    analysis: &'a AnalysisReport,
+fn selected_function(
+    analysis: &AnalysisReport,
     selected: Option<u64>,
-) -> Option<&'a crate::disasm::model::Function> {
+) -> Option<&crate::disasm::model::Function> {
     let address = selected?;
     analysis
         .functions
@@ -476,10 +476,10 @@ fn selected_function<'a>(
         .find(|function| function.address == address)
 }
 
-fn selected_decompiled<'a>(
-    functions: &'a [DecompiledFunction],
+fn selected_decompiled(
+    functions: &[DecompiledFunction],
     selected: Option<u64>,
-) -> Option<&'a DecompiledFunction> {
+) -> Option<&DecompiledFunction> {
     let address = selected?;
     functions
         .iter()
