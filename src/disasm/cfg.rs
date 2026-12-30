@@ -997,6 +997,8 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
     regions.iter().find(|region| region.contains(address))
 }
 
+const MAX_INDIRECT_RECOVERY_ROUNDS: usize = 64;
+
 fn has_mips_delay_slot(architecture: DisasmArchitecture, flow: FlowKind) -> bool {
     matches!(
         architecture,
@@ -1091,6 +1093,7 @@ fn build_function(
     let mut call_targets = HashSet::new();
     let mut mips_delay_slot_fallthrough = HashMap::<u64, bool>::new();
     let mut recovery_rounds = 0_usize;
+    let recovery_round_limit = instruction_budget.min(MAX_INDIRECT_RECOVERY_ROUNDS);
 
     loop {
         while let Some(address) = worklist.pop_front() {
@@ -1228,9 +1231,9 @@ fn build_function(
                                 || symbol.address
                                     == normalize_code_target(raw_target, current_architecture)
                         });
-                        let target = symbol
-                            .map(|symbol| symbol.address)
-                            .unwrap_or_else(|| normalize_code_target(raw_target, current_architecture));
+                        let target = symbol.map(|symbol| symbol.address).unwrap_or_else(|| {
+                            normalize_code_target(raw_target, current_architecture)
+                        });
                         let target_architecture = symbol
                             .and_then(|symbol| symbol.architecture)
                             .or_else(|| {
@@ -1281,10 +1284,9 @@ fn build_function(
                                 architecture: Some(target_architecture),
                             });
                         }
-                    } else if let Some(import) = data_references
-                        .iter()
-                        .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
-                    {
+                    } else if let Some(import) = data_references.iter().find_map(|target| {
+                        data_symbols.iter().find(|symbol| symbol.address == *target)
+                    }) {
                         result.cross_references.push(CrossReference {
                             from: address,
                             to: import.address,
@@ -1295,9 +1297,9 @@ fn build_function(
                             .annotations
                             .push(format!("calls imported {}", import.name));
                     } else {
-                        instruction
-                            .annotations
-                            .push("indirect call target pending CFG constant propagation".to_string());
+                        instruction.annotations.push(
+                            "indirect call target pending CFG constant propagation".to_string(),
+                        );
                     }
                     if !schedule_mips_delay_slot(
                         FlowKind::Call,
@@ -1350,7 +1352,8 @@ fn build_function(
                         );
                     } else {
                         instruction.annotations.push(
-                            "conditional branch target pending CFG constant propagation".to_string(),
+                            "conditional branch target pending CFG constant propagation"
+                                .to_string(),
                         );
                     }
                     if !schedule_mips_delay_slot(
@@ -1423,10 +1426,9 @@ fn build_function(
                                 &mut scheduled,
                             );
                         }
-                    } else if let Some(import) = data_references
-                        .iter()
-                        .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
-                    {
+                    } else if let Some(import) = data_references.iter().find_map(|target| {
+                        data_symbols.iter().find(|symbol| symbol.address == *target)
+                    }) {
                         result.cross_references.push(CrossReference {
                             from: address,
                             to: import.address,
@@ -1438,9 +1440,9 @@ fn build_function(
                             import.name
                         ));
                     } else {
-                        instruction
-                            .annotations
-                            .push("indirect jump target pending CFG constant propagation".to_string());
+                        instruction.annotations.push(
+                            "indirect jump target pending CFG constant propagation".to_string(),
+                        );
                     }
                     schedule_mips_delay_slot(
                         FlowKind::Jump,
@@ -1577,8 +1579,22 @@ fn build_function(
 
                     if admissible {
                         instruction.target = Some(target);
+                        let unresolved_suffix = format!(
+                            "at 0x{address:X}; target unresolved after CFG constant propagation"
+                        );
+                        result
+                            .diagnostics
+                            .retain(|diagnostic| !diagnostic.contains(&unresolved_suffix));
                         instruction.annotations.retain(|annotation| {
                             !annotation.contains("pending CFG constant propagation")
+                                && match instruction.flow {
+                                    FlowKind::Call => annotation != "indirect call target unresolved",
+                                    FlowKind::ConditionalJump => {
+                                        annotation != "conditional branch target unresolved"
+                                    }
+                                    FlowKind::Jump => annotation != "indirect jump target unresolved",
+                                    _ => true,
+                                }
                         });
                         match instruction.flow {
                             FlowKind::Call => {
@@ -1622,8 +1638,8 @@ fn build_function(
                                 ));
                             }
                             FlowKind::Jump => {
-                                let is_tail_call =
-                                    target != seed.address && known_function_starts.contains(&target);
+                                let is_tail_call = target != seed.address
+                                    && known_function_starts.contains(&target);
                                 result.cross_references.push(CrossReference {
                                     from: address,
                                     to: target,
@@ -1646,7 +1662,10 @@ fn build_function(
                             _ => {}
                         }
                         if current_function_target
-                            && matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+                            && matches!(
+                                instruction.flow,
+                                FlowKind::Jump | FlowKind::ConditionalJump
+                            )
                         {
                             schedule(
                                 Some(target),
@@ -1712,15 +1731,15 @@ fn build_function(
         if worklist.is_empty() || result.limits_reached {
             break;
         }
-        recovery_rounds = recovery_rounds.saturating_add(1);
-        if recovery_rounds > instruction_budget {
+        if recovery_rounds >= recovery_round_limit {
             result.diagnostics.push(format!(
-                "indirect control-flow recovery budget exhausted while analyzing '{}'",
+                "indirect control-flow recovery budget exhausted after {recovery_rounds} rounds while analyzing '{}'",
                 seed.name
             ));
             result.limits_reached = true;
             break;
         }
+        recovery_rounds = recovery_rounds.saturating_add(1);
     }
     result
 }
@@ -2831,6 +2850,18 @@ mod tests {
         assert!(build.cross_references.iter().any(|reference| {
             reference.from == 0x5028 && reference.to == 0x5038 && reference.kind == XrefKind::Branch
         }));
+        assert!(
+            !build.diagnostics.iter().any(|diagnostic| diagnostic.contains(
+                "at 0x5028; target unresolved after CFG constant propagation"
+            )),
+            "resolved indirect branches must not retain stale unresolved diagnostics"
+        );
+        assert!(
+            !build.instructions[&0x5028]
+                .annotations
+                .iter()
+                .any(|annotation| annotation == "indirect jump target unresolved")
+        );
 
         let blocks = form_basic_blocks(&build.instructions, DisasmArchitecture::Mips32);
         let indirect_block = blocks.iter().find(|block| block.start == 0x5028).unwrap();
