@@ -1571,7 +1571,7 @@ mod tests {
         );
         let callee = function(
             0x3000,
-            "symbol",
+            "symbol-call",
             vec![instruction(0x3000, FlowKind::Return, None)],
         );
         let mut refs = (0..8)
@@ -1593,13 +1593,21 @@ mod tests {
         let finding = output.function(0x3000).unwrap();
         assert_eq!(finding.incoming_call_site_count, 9);
         assert_eq!(finding.independent_caller_count, 2);
-        let call_points = finding
+        let call_site_points = finding
             .evidence
             .iter()
             .filter(|evidence| evidence.code == "incoming_call_site_corroboration")
             .map(|evidence| evidence.points)
             .sum::<i16>();
-        assert!(call_points <= 18);
+        let seed_points = finding
+            .evidence
+            .iter()
+            .filter(|evidence| evidence.code == "call_derived_symbol_seed")
+            .map(|evidence| evidence.points)
+            .sum::<i16>();
+        assert_eq!(call_site_points, 14);
+        assert_eq!(seed_points, 4);
+        assert_eq!(call_site_points + seed_points, 18);
     }
 
     #[test]
@@ -1765,6 +1773,8 @@ mod tests {
         assert!(json.contains("supporting"));
         assert!(json.contains("truncated"));
         assert!(output.text_summary().contains("Evidence confidence:"));
+        assert!(output.text_details(1).contains("supporting"));
+        assert!(output.text_details(0).contains("Detailed text truncated"));
 
         let report_json = input.json().to_json();
         assert!(report_json.contains("\\"analysis_confidence\\""));
