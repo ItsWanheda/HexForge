@@ -852,6 +852,10 @@ pub enum DisasmArch {
     Aarch64,
     Mips32,
     Mips64,
+    #[value(name = "mips32r6")]
+    Mips32R6,
+    #[value(name = "mips64r6")]
+    Mips64R6,
     #[value(name = "powerpc32")]
     PowerPc32,
     #[value(name = "powerpc64")]
@@ -871,6 +875,8 @@ impl From<DisasmArch> for crate::disasm::model::DisasmArchitecture {
             DisasmArch::Aarch64 => Self::Aarch64,
             DisasmArch::Mips32 => Self::Mips32,
             DisasmArch::Mips64 => Self::Mips64,
+            DisasmArch::Mips32R6 => Self::Mips32R6,
+            DisasmArch::Mips64R6 => Self::Mips64R6,
             DisasmArch::PowerPc32 => Self::PowerPc32,
             DisasmArch::PowerPc64 => Self::PowerPc64,
             DisasmArch::Riscv32 => Self::RiscV32,

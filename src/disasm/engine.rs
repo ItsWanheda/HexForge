@@ -59,10 +59,10 @@ impl Decoder {
             DisasmArchitecture::Aarch64 => {
                 Capstone::new_raw(Arch::ARM64, Mode::Arm, NO_EXTRA_MODE, Some(endian))
             }
-            DisasmArchitecture::Mips32 => {
+            DisasmArchitecture::Mips32 | DisasmArchitecture::Mips32R6 => {
                 Capstone::new_raw(Arch::MIPS, Mode::Mips32, NO_EXTRA_MODE, Some(endian))
             }
-            DisasmArchitecture::Mips64 => {
+            DisasmArchitecture::Mips64 | DisasmArchitecture::Mips64R6 => {
                 Capstone::new_raw(Arch::MIPS, Mode::Mips64, NO_EXTRA_MODE, Some(endian))
             }
             DisasmArchitecture::PowerPc32 => {
@@ -236,7 +236,10 @@ impl Decoder {
                     .into_iter()
                     .collect()
             }
-            DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
+            DisasmArchitecture::Mips32
+            | DisasmArchitecture::Mips64
+            | DisasmArchitecture::Mips32R6
+            | DisasmArchitecture::Mips64R6 => {
                 self.mips_data_references(detail)
             }
             DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
@@ -468,6 +471,34 @@ fn classify_flow(
     {
         return FlowKind::Return;
     }
+
+    if architecture.is_mips() {
+        if architecture.is_mips_r6()
+            && matches!(
+                name.as_str(),
+                "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall"
+                    | "bgezall" | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl"
+                    | "bc2tl" | "bc3fl" | "bc3tl"
+            )
+        {
+            return FlowKind::Invalid;
+        }
+        if matches!(name.as_str(), "balc" | "jialc" | "jalrc") {
+            return FlowKind::Call;
+        }
+        if matches!(
+            name.as_str(),
+            "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc" | "bovc" | "bnvc"
+                | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc" | "blezc"
+                | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez"
+        ) {
+            return FlowKind::ConditionalJump;
+        }
+        if matches!(name.as_str(), "bc" | "jic" | "jrc") {
+            return FlowKind::Jump;
+        }
+    }
+
     if matches!(
         architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
@@ -476,10 +507,8 @@ fn classify_flow(
     {
         return FlowKind::Return;
     }
-    if matches!(
-        architecture,
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
-    ) && name == "jr"
+    if architecture.is_mips()
+        && matches!(name.as_str(), "jr" | "jrc")
         && (operand_text.contains("ra") || operand_text.contains("r31"))
     {
         return FlowKind::Return;

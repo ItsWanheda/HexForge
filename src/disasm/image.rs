@@ -609,7 +609,8 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         return Err("truncated ELF header".to_string());
     }
     let machine = read_u16(data, 18, little).unwrap_or(0);
-    let architecture = elf_architecture(machine, is_64)
+    let e_flags = read_u32(data, if is_64 { 48 } else { 36 }, little).unwrap_or(0);
+    let architecture = elf_architecture_with_flags(machine, is_64, e_flags)
         .ok_or_else(|| format!("unsupported ELF machine {machine}"))?;
     let raw_entrypoint = if is_64 {
         read_u64(data, 24, little)
@@ -903,6 +904,21 @@ struct ElfSection {
     size: u64,
     link: u32,
     entry_size: u64,
+}
+
+fn elf_architecture_with_flags(
+    machine: u16,
+    is_64: bool,
+    e_flags: u32,
+) -> Option<DisasmArchitecture> {
+    if machine == 8 {
+        match (e_flags & 0xF000_0000, is_64) {
+            (0x9000_0000, false) => return Some(DisasmArchitecture::Mips32R6),
+            (0xA000_0000, true) => return Some(DisasmArchitecture::Mips64R6),
+            _ => {}
+        }
+    }
+    elf_architecture(machine, is_64)
 }
 
 fn elf_architecture(machine: u16, is_64: bool) -> Option<DisasmArchitecture> {

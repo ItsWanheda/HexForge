@@ -12,6 +12,8 @@ pub enum DisasmArchitecture {
     Aarch64,
     Mips32,
     Mips64,
+    Mips32R6,
+    Mips64R6,
     PowerPc32,
     PowerPc64,
     RiscV32,
@@ -19,6 +21,21 @@ pub enum DisasmArchitecture {
 }
 
 impl DisasmArchitecture {
+    pub const fn is_mips(self) -> bool {
+        matches!(
+            self,
+            Self::Mips32 | Self::Mips64 | Self::Mips32R6 | Self::Mips64R6
+        )
+    }
+
+    pub const fn is_mips_r6(self) -> bool {
+        matches!(self, Self::Mips32R6 | Self::Mips64R6)
+    }
+
+    pub const fn is_mips_64(self) -> bool {
+        matches!(self, Self::Mips64 | Self::Mips64R6)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::X86_16 => "x86-16",
@@ -29,6 +46,8 @@ impl DisasmArchitecture {
             Self::Aarch64 => "AArch64",
             Self::Mips32 => "MIPS32",
             Self::Mips64 => "MIPS64",
+            Self::Mips32R6 => "MIPS32 Release 6",
+            Self::Mips64R6 => "MIPS64 Release 6",
             Self::PowerPc32 => "PowerPC32",
             Self::PowerPc64 => "PowerPC64",
             Self::RiscV32 => "RISC-V32",
@@ -43,11 +62,25 @@ impl DisasmArchitecture {
             | Self::Arm
             | Self::Thumb
             | Self::Mips32
+            | Self::Mips32R6
             | Self::PowerPc32
             | Self::RiscV32 => 32,
-            Self::X86_64 | Self::Aarch64 | Self::Mips64 | Self::PowerPc64 | Self::RiscV64 => 64,
+            Self::X86_64
+            | Self::Aarch64
+            | Self::Mips64
+            | Self::Mips64R6
+            | Self::PowerPc64
+            | Self::RiscV64 => 64,
         }
     }
+}
+
+fn is_mips_branch_likely_mnemonic(mnemonic: &str) -> bool {
+    matches!(
+        mnemonic.to_ascii_lowercase().as_str(),
+        "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall" | "bgezall"
+            | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl" | "bc2tl" | "bc3fl" | "bc3tl"
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,6 +234,42 @@ pub struct BasicBlock {
 impl BasicBlock {
     pub fn edge_kind(&self, successor: u64) -> &'static str {
         let last = self.instructions.last();
+
+        if let Some(branch) = last.filter(|instruction| {
+            is_mips_branch_likely_mnemonic(&instruction.mnemonic)
+                && instruction.flow == FlowKind::ConditionalJump
+        }) {
+            if branch.next_address() == Some(successor) {
+                return "conditional_taken_delay_slot";
+            }
+            if branch
+                .next_address()
+                .and_then(|slot| slot.checked_add(4))
+                == Some(successor)
+            {
+                return "conditional_fallthrough_annulled";
+            }
+        }
+
+        if last.is_some_and(|instruction| {
+            instruction.flow == FlowKind::Normal
+                && instruction
+                    .annotations
+                    .iter()
+                    .any(|annotation| annotation == "MIPS branch-likely taken-only delay slot")
+        }) {
+            return "branch_likely_taken";
+        }
+
+        if last.is_some_and(|instruction| {
+            instruction
+                .annotations
+                .iter()
+                .any(|annotation| annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough")
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_forbidden_slot";
+        }
         let delayed_terminator = if self.instructions.len() >= 2 {
             let slot = last.expect("non-empty basic block");
             self.instructions.iter().rev().nth(1).filter(|branch| {
