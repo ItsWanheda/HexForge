@@ -1305,14 +1305,17 @@ fn score_reference(
     }
 
     if let Some(instruction) = instruction {
-        let flow_matches = match edge.kind {
+        let instruction_is_structurally_valid = instruction.size > 0
+            && instruction.bytes.len() == usize::from(instruction.size)
+            && instruction.flow != FlowKind::Invalid;
+        let flow_matches = instruction_is_structurally_valid && match edge.kind {
             XrefKind::Call | XrefKind::Import => instruction.flow == FlowKind::Call,
             XrefKind::TailCall | XrefKind::Branch => {
                 matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
             }
             // A memory reference may be an operand of an indirect call/jump;
             // it is still a valid data-reference source when the instruction decoded.
-            XrefKind::Data => instruction.flow != FlowKind::Invalid,
+            XrefKind::Data => true,
         };
         if flow_matches {
             score.add(
@@ -1335,7 +1338,8 @@ fn score_reference(
                 format!("decoded instruction flow '{}' conflicts with the {} reference classification", instruction.flow.label(), edge.kind.label()),
             );
         }
-        if edge.evidence == "decoded_control_flow"
+        if instruction_is_structurally_valid
+            && edge.evidence == "decoded_control_flow"
             && matches!(edge.kind, XrefKind::Call | XrefKind::TailCall | XrefKind::Branch)
         {
             if instruction.target == Some(edge.to) {
@@ -1453,7 +1457,15 @@ fn score_reference(
                 1,
                 "target function identity relies on prologue heuristics without symbol/entry-point provenance",
             ),
-            _ => {}
+            other => score.add(
+                "target_function_origin_unclassified",
+                "target_function_origin",
+                EvidencePolarity::Limiting,
+                -3,
+                12,
+                1,
+                format!("target function discovery source '{other}' is not calibrated as an independent identity anchor"),
+            ),
         }
     }
 
@@ -2103,6 +2115,32 @@ mod tests {
         let direct = output.reference(0x1000, 0x2000, XrefKind::Call).unwrap();
         let propagated = output.reference(0x1001, 0x2000, XrefKind::Call).unwrap();
         assert!(direct.score.unwrap() > propagated.score.unwrap());
+    }
+
+    #[test]
+    fn invalid_or_malformed_source_instruction_cannot_support_a_reference() {
+        let mut malformed = instruction(0x1000, FlowKind::Call, Some(0x2000));
+        malformed.size = 0;
+        let caller = function(0x1000, "entry-point", vec![malformed]);
+        let input = report(
+            vec![caller],
+            vec![super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x2000,
+                kind: XrefKind::Call,
+                target_name: None,
+            }],
+        );
+        let output = confidence(&input);
+        let reference = output.reference(0x1000, 0x2000, XrefKind::Call).unwrap();
+
+        assert!(reference.evidence.iter().any(|evidence| {
+            evidence.code == "instruction_flow_conflicts_with_reference_kind"
+                && evidence.polarity == EvidencePolarity::Contradicting
+        }));
+        assert!(!reference.evidence.iter().any(|evidence| {
+            evidence.code == "decoded_instruction_target_matches_xref"
+        }));
     }
 
     #[test]
