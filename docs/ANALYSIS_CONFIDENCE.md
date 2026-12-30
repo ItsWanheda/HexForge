@@ -67,7 +67,7 @@ Negative or limiting evidence is also scored:
 | Instructions shared by overlapping functions | −3 per site, up to 3 | Function ownership is ambiguous; shared tails and aliases may be legitimate. |
 | Heuristic-only boundary | −8 limiting | A prologue match is not a symbol, entry point or independent call-site guarantee. |
 
-### Independent corroboration and correlation caps
+A source label alone cannot produce a high D6 score. For example, a function with a parsed entry-point or symbol origin but no valid decoded body remains low-confidence; the decoded result must corroborate the origin. Under the current weights, a one-instruction entry-point candidate scores 54 (medium), a one-instruction symbol candidate scores 48 (low), and a one-instruction prologue-only candidate scores 12 (low). These fixed examples make the principle testable: provenance contributes evidence, but decoded results and independent corroboration determine whether confidence rises.\n\n### Independent corroboration and correlation caps
 
 Incoming call evidence is based on unique instruction addresses and distinct recovered caller functions. Direct decoded call sites and constant-propagated call sites share an 18-point cap. The discovery-source contribution for a call-derived seed uses that same group, so the same call cannot be counted at full weight once as a seed and again as a reference. Distinct callers use a separate, smaller capped contribution.
 
@@ -75,7 +75,7 @@ Instruction-count bonuses share a single sequence cap. Basic-block and successor
 
 ## Reference scoring
 
-Each resolved reference is scored separately from the function containing its source instruction.
+Each resolved reference is scored separately from the function containing its source instruction. Reference scores do not consume the final function score; source/target provenance is read independently to avoid circular reinforcement.
 
 | Reference provenance | Requested points | What was actually observed |
 | --- | ---: | --- |
