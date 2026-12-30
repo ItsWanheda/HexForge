@@ -78,7 +78,7 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
         while start.saturating_add(1) < scan.len() && found.len() < limit {
             let mut cursor = start;
             let mut units = Vec::new();
-            let mut quiet_byte_pairs = 0_usize;
+            let mut expected_byte_order_pairs = 0_usize;
             while cursor.saturating_add(1) < scan.len()
                 && units.len() < MAX_STRING_BYTES / 2
             {
@@ -97,13 +97,19 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
                 if character.is_control() {
                     break;
                 }
-                if pair.iter().any(|byte| *byte < 0x20) {
-                    quiet_byte_pairs += 1;
+                let (text_byte, quiet_byte) = if little_endian {
+                    (pair[0], pair[1])
+                } else {
+                    (pair[1], pair[0])
+                };
+                if (0x20..=0x7E).contains(&text_byte) && quiet_byte < 0x20 {
+                    expected_byte_order_pairs += 1;
                 }
                 units.push(unit);
                 cursor += 2;
             }
 
+            let mut oversized_utf16 = false;
             let reached_utf16_limit = units.len() == MAX_STRING_BYTES / 2;
             if reached_utf16_limit {
                 while cursor.saturating_add(1) < scan.len() {
@@ -119,13 +125,17 @@ fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec
                     {
                         break;
                     }
+                    oversized_utf16 = true;
                     cursor += 2;
                 }
             }
 
             let plausible_utf16 = !units.is_empty()
-                && quiet_byte_pairs.saturating_mul(2) >= units.len();
-            if plausible_utf16 && units.len() >= MIN_STRING_CHARS {
+                && expected_byte_order_pairs.saturating_mul(2) >= units.len();
+            if !oversized_utf16
+                && plausible_utf16
+                && units.len() >= MIN_STRING_CHARS
+            {
                 if let Ok(value) = String::from_utf16(&units) {
                     if is_recovered_string(&value) {
                         if let Some(address) = virtual_address.checked_add(start as u64) {
