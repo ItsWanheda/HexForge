@@ -224,7 +224,7 @@ Every feature must include:
 - Applies hard per-process wall-clock timeouts and explicit disassembly instruction/block caps. Timeout, launch failure, and command failure remain distinct.
 - Optional sampled child RSS is available with psutil; reports explicitly mark memory unavailable when the optional dependency is absent. Sampling is approximate and does not claim to capture short-lived peaks.
 - Adds baseline comparison by fixture SHA-256 and workload, with configurable latency-regression candidate thresholds. Candidates require controlled-host confirmation; timing variation is not automatically a defect.
-- Adds 17 focused tests for measurement summaries, percentiles, fixture determinism/sizing/hashes, workload selection, launch failures, and baseline comparison.
+- Adds 19 focused tests for measurement summaries, percentiles, fixture determinism/sizing/hashes, workload selection, launch failures, and baseline comparison.
 - **Evidence boundary:** the harness, tests, and documentation are committed, but tests and benchmarks have not been executed in this implementation pass. No throughput, memory, scaling, or timeout result is claimed as measured. Current analysis workloads use synthetic x86-64 raw input; architecture-stratified executable workloads remain dependent on D9.8 corpus expansion.
 
 ### Remaining D9 sequence
