@@ -1179,17 +1179,29 @@ fn score_reference(
             1,
             "reference instruction is not owned by a recovered function",
         );
-    } else {
+    } else if source_functions.len() == 1 {
         score.add(
             "source_function_owned",
             "source_ownership",
             EvidencePolarity::Supporting,
             5,
             8,
-            source_functions.len(),
-            format!("reference instruction is contained in {} recovered function(s)", source_functions.len()),
+            1,
+            "reference instruction is owned by exactly one recovered function",
         );
-        let source_origin_support = source_functions.iter().any(|address| {
+    } else {
+        score.add(
+            "source_instruction_has_overlapping_function_owners",
+            "source_ownership",
+            EvidencePolarity::Limiting,
+            -4,
+            8,
+            source_functions.len(),
+            format!("reference instruction is shared by {} recovered functions, so its source boundary is ambiguous", source_functions.len()),
+        );
+    }
+    {
+        let source_origin_support = source_functions.len() == 1 && source_functions.iter().any(|address| {
             function_map.get(address).is_some_and(|function| match function.source.as_str() {
                 "entry-point" => entrypoint == Some(function.address),
                 "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => true,
@@ -1271,6 +1283,34 @@ fn score_reference(
                 1,
                 format!("decoded instruction flow '{}' conflicts with the {} reference classification", instruction.flow.label(), edge.kind.label()),
             );
+        }
+        if edge.evidence == "decoded_control_flow"
+            && matches!(edge.kind, XrefKind::Call | XrefKind::TailCall | XrefKind::Branch)
+        {
+            if instruction.target == Some(edge.to) {
+                score.add(
+                    "decoded_instruction_target_matches_xref",
+                    "instruction_target_agreement",
+                    EvidencePolarity::Supporting,
+                    8,
+                    10,
+                    1,
+                    "the decoded control-flow target exactly matches the cross-reference destination",
+                );
+            } else {
+                score.add(
+                    "decoded_instruction_target_conflicts_with_xref",
+                    "instruction_target_agreement",
+                    EvidencePolarity::Contradicting,
+                    -12,
+                    14,
+                    1,
+                    format!(
+                        "decoded instruction target {:?} does not match cross-reference destination 0x{:X}",
+                        instruction.target, edge.to
+                    ),
+                );
+            }
         }
     } else {
         score.add(
