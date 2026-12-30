@@ -7,6 +7,7 @@ pub mod xref;
 pub mod callgraph;
 pub mod confidence;
 pub mod validation;
+pub mod calibration;
 
 use self::cfg::analyze_image;
 use self::image::{load_image, ImageOptions};
