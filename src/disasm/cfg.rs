@@ -1296,7 +1296,7 @@ fn resolve_target_architecture(
     }
 
     // Ordinary B/BL and Thumb CBZ/CBNZ/TBB/TBH never exchange instruction set.
-    if is_arm_direct_noninterworking_branch(&mnemonic) {
+    if is_arm_direct_noninterworking_branch(mnemonic) {
         return current_architecture;
     }
 
@@ -1498,6 +1498,16 @@ struct FunctionBuildContext<'a> {
     endianness: Endianness,
 }
 
+fn is_mips_r6_forbidden_slot_cti(instruction: &super::model::Instruction) -> bool {
+    matches!(
+        instruction.flow,
+        FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+    ) || matches!(
+        instruction.mnemonic.to_ascii_lowercase().as_str(),
+        "nal" | "eret" | "eretnc" | "deret" | "wait" | "pause"
+    )
+}
+
 fn mips_r6_compact_forbidden_slot_is_cti(
     decoder: &dyn DisassemblyBackend,
     region: &CodeRegion,
@@ -1510,7 +1520,7 @@ fn mips_r6_compact_forbidden_slot_is_cti(
     let decoded = decoder
         .decode_one(next_bytes, next_file_offset, next_address)
         .ok()??;
-    Some(decoded.instruction.flow != FlowKind::Normal)
+    Some(is_mips_r6_forbidden_slot_cti(&decoded.instruction))
 }
 
 struct ArchitectureSchedule<'a> {
@@ -2885,6 +2895,11 @@ fn form_basic_blocks(
                         || predecessor.target == Some(leader))
             });
             if has_independent_predecessor {
+                if let Some(slot) = block_instructions.last_mut() {
+                    slot.annotations.push(
+                        "MIPS branch-likely delay slot also has independent entry".to_string(),
+                    );
+                }
                 if let Some(next) = last.next_address() {
                     if instructions.contains_key(&next) {
                         successors.push(next);
@@ -4243,6 +4258,36 @@ mod tests {
         assert!(build.diagnostics.iter().any(|diagnostic| {
             diagnostic.contains("reached in both") && diagnostic.contains("ambiguous mixed-state")
         }));
+    }
+
+    #[test]
+    fn branch_likely_shared_slot_preserves_taken_and_independent_fallthrough_edges() {
+        let mut independent_branch =
+            instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
+        independent_branch.size = 4;
+        independent_branch.mnemonic = "beq".to_string();
+        let mut independent_delay = instruction(0x5FF4, FlowKind::Return, None);
+        independent_delay.size = 4;
+        let mut branch_likely = instruction(0x6000, FlowKind::ConditionalJump, Some(0x6020));
+        branch_likely.size = 4;
+        branch_likely.mnemonic = "beql".to_string();
+        let mut shared_slot = instruction(0x6004, FlowKind::Normal, None);
+        shared_slot.size = 4;
+        let mut taken_target = instruction(0x6020, FlowKind::Return, None);
+        taken_target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x5FF0, independent_branch),
+            (0x5FF4, independent_delay),
+            (0x6000, branch_likely),
+            (0x6004, shared_slot),
+            (0x6020, taken_target),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
+        let shared = blocks.iter().find(|block| block.start == 0x6004).unwrap();
+        assert_eq!(shared.successors, vec![0x6008, 0x6020]);
+        assert_eq!(shared.edge_kind(0x6020), "branch_likely_taken");
+        assert_eq!(shared.edge_kind(0x6008), "fallthrough");
     }
 
     #[test]

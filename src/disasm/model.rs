@@ -268,6 +268,14 @@ impl BasicBlock {
                     .iter()
                     .any(|annotation| annotation == "MIPS branch-likely taken-only delay slot")
         }) {
+            if last.is_some_and(|instruction| {
+                instruction.annotations.iter().any(|annotation| {
+                    annotation == "MIPS branch-likely delay slot also has independent entry"
+                })
+            }) && last.and_then(Instruction::next_address) == Some(successor)
+            {
+                return "fallthrough";
+            }
             return "branch_likely_taken";
         }
 
