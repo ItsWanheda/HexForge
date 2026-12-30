@@ -46,20 +46,21 @@ The report validator checks:
    - Unresolved findings retain a null target, null numeric score, and unknown confidence level.
    - Resolved counts, confidence-level buckets, mean reference score, and truncation state agree with the D6 report and upstream analysis state.
 
-Structural contradictions fail that compiler/profile result. Error examples are bounded to 100 while aggregate metrics continue to be counted.
+Structural contradictions fail that compiler/profile result. Error examples are bounded to 100 while aggregate metrics continue to be counted. If the cross-reference report is truncated, omitted resolved-memory edges are recorded as coverage gaps rather than automatic structural failures.
 
 ## Metrics
 
 Each compiler/optimization result records:
 
 - Resolved enriched edge count and raw legacy-reference count.
+- Resolved control-flow references split by decoded-control-flow provenance versus constant-propagation provenance; these are evidence categories, not proof of direct versus indirect instruction form.
 - Node, edge-kind, target-kind, node-kind, and evidence-provenance distributions.
 - Function relationship count and call-site count.
 - Constant-use and shared-data relationship counts.
 - Import, string, symbol, code-address, data-address, and unknown-target counts.
 - Resolved/unresolved memory access counts, symbol-resolved memory accesses, operation distributions, unresolved-memory evidence, and unresolved control-flow kinds.
 - D6 resolved-reference count, confidence-level distribution, mean score across resolved findings, and truncation state.
-- Cross-reference truncation, data-flow truncation, and upstream analysis-limit state.
+- Cross-reference truncation, data-flow truncation, upstream analysis-limit state, and resolved memory accesses whose corresponding edge is absent from a truncated xref report.
 
 A destination classified as unknown can still be a resolved address edge: the destination is known, while its semantic identity is not. Conversely, an unresolved record does not acquire a target or score merely because the source instruction has a recognizable mnemonic.
 
