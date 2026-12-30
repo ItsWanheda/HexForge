@@ -63,8 +63,12 @@ impl EvidencePolarity {
 pub struct ConfidenceEvidence {
     pub code: String,
     pub polarity: EvidencePolarity,
-    /// Points actually applied after correlation-group caps.
+    /// Requested weight before category/correlation caps.
+    pub requested_points: i16,
+    /// Points actually applied after category/correlation caps.
     pub points: i16,
+    /// True when the cap reduced the requested contribution.
+    pub cap_limited: bool,
     pub observations: usize,
     pub detail: String,
 }
@@ -1093,18 +1097,18 @@ impl ScoreAccumulator {
                 -applied
             }
         };
-        if applied != 0 || observations == 0 {
-            if applied != 0 {
-                self.total = self.total.saturating_add(applied);
-            }
-            self.evidence.push(ConfidenceEvidence {
-                code: code.to_string(),
-                polarity,
-                points: applied,
-                observations,
-                detail: detail.into(),
-            });
+        if applied != 0 {
+            self.total = self.total.saturating_add(applied);
         }
+        self.evidence.push(ConfidenceEvidence {
+            code: code.to_string(),
+            polarity,
+            requested_points,
+            points: applied,
+            cap_limited: applied != requested_points,
+            observations,
+            detail: detail.into(),
+        });
     }
 
     fn finish(self) -> (u8, Vec<ConfidenceEvidence>) {
@@ -1158,7 +1162,9 @@ fn evidence_json(evidence: &ConfidenceEvidence) -> JsonValue {
     JsonValue::object([
         ("code", JsonValue::string(evidence.code.clone())),
         ("polarity", JsonValue::string(evidence.polarity.label())),
+        ("requested_points", JsonValue::string(format!("{:+}", evidence.requested_points))),
         ("points", JsonValue::string(format!("{:+}", evidence.points))),
+        ("cap_limited", JsonValue::Bool(evidence.cap_limited)),
         ("observations", JsonValue::U64(evidence.observations as u64)),
         ("detail", JsonValue::string(evidence.detail.clone())),
     ])
@@ -1512,6 +1518,39 @@ mod tests {
         assert_eq!(unresolved.to, None);
         assert_eq!(unresolved.score, None);
         assert_eq!(unresolved.level, ConfidenceLevel::Unknown);
+    }
+
+    #[test]
+    fn correlation_caps_retain_suppressed_evidence_and_applied_point_details() {
+        let mut score = ScoreAccumulator::default();
+        score.add(
+            "first_signal",
+            "same_group",
+            EvidencePolarity::Supporting,
+            10,
+            10,
+            1,
+            "first observed signal",
+        );
+        score.add(
+            "correlated_signal",
+            "same_group",
+            EvidencePolarity::Supporting,
+            8,
+            10,
+            1,
+            "correlated signal is observed but its contribution is capped",
+        );
+        let (value, evidence) = score.finish();
+
+        assert_eq!(value, 10);
+        assert_eq!(evidence.len(), 2);
+        assert_eq!(evidence[0].requested_points, 10);
+        assert_eq!(evidence[0].points, 10);
+        assert!(!evidence[0].cap_limited);
+        assert_eq!(evidence[1].requested_points, 8);
+        assert_eq!(evidence[1].points, 0);
+        assert!(evidence[1].cap_limited);
     }
 
     #[test]
