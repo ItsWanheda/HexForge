@@ -43,7 +43,7 @@ The report stores:
 - input size, deterministic fixture SHA-256, exact command and per-run status;
 - warm-up outcomes, raw samples, median, p95, min, max, and standard deviation;
 - streaming throughput where applicable;
-- per-workload size/latency scaling points;
+- per-workload size/latency scaling points and JSON-derived function, block, instruction, xref-node/edge, and call-graph-node/edge counts when the command emits a parseable analysis report;
 - timeout and failure totals.
 
 The default sizes are bounded at 64 MiB each. Repeats, warm-ups, timeout, and instruction limits are validated before execution.
