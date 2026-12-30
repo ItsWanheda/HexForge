@@ -173,18 +173,18 @@ impl AnalysisConfidenceReport {
     /// The limit is applied separately to functions and references; JSON remains complete.
     pub fn text_details(&self, max_findings_per_kind: usize) -> String {
         let mut output = format!(
-            "D6 detailed evidence ({}):\\n",
+            "D6 detailed evidence ({}):\n",
             self.methodology_version
         );
         let function_limit = max_findings_per_kind.min(self.function_findings.len());
         output.push_str(&format!(
-            "Function findings: showing {} of {}\\n",
+            "Function findings: showing {} of {}\n",
             function_limit,
             self.function_findings.len()
         ));
         for finding in self.function_findings.iter().take(function_limit) {
             output.push_str(&format!(
-                "  Function {} (0x{:X}): {}/100 ({})\\n",
+                "  Function {} (0x{:X}): {}/100 ({})\n",
                 finding.name,
                 finding.address,
                 finding.score,
@@ -197,7 +197,7 @@ impl AnalysisConfidenceReport {
 
         let reference_limit = max_findings_per_kind.min(self.reference_findings.len());
         output.push_str(&format!(
-            "Reference findings: showing {} of {}\\n",
+            "Reference findings: showing {} of {}\n",
             reference_limit,
             self.reference_findings.len()
         ));
@@ -215,7 +215,7 @@ impl AnalysisConfidenceReport {
                 .map(|score| format!("{score}/100 ({})", finding.level.label()))
                 .unwrap_or_else(|| "unknown".to_string());
             output.push_str(&format!(
-                "  Reference 0x{:X} -> {} [{}]: {}\\n",
+                "  Reference 0x{:X} -> {} [{}]: {}\n",
                 finding.from,
                 destination,
                 kind,
@@ -230,7 +230,7 @@ impl AnalysisConfidenceReport {
         let omitted_references = self.reference_findings.len().saturating_sub(reference_limit);
         if omitted_functions > 0 || omitted_references > 0 {
             output.push_str(&format!(
-                "  Detailed text truncated: {} function finding(s), {} reference finding(s) omitted; complete evidence is available in JSON.\\n",
+                "  Detailed text truncated: {} function finding(s), {} reference finding(s) omitted; complete evidence is available in JSON.\n",
                 omitted_functions,
                 omitted_references
             ));
@@ -1263,7 +1263,7 @@ impl ScoreAccumulator {
 
 fn append_evidence_text(output: &mut String, evidence: &ConfidenceEvidence) {
     output.push_str(&format!(
-        "    - {} {} {:+}/{:+} | observations: {}{} | {}\\n",
+        "    - {} {} {:+}/{:+} | observations: {}{} | {}\n",
         evidence.polarity.label(),
         evidence.code,
         evidence.points,
