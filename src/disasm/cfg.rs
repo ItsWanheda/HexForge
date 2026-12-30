@@ -4363,8 +4363,7 @@ mod tests {
 
     #[test]
     fn branch_likely_shared_slot_ignores_invalid_independent_delay_slot_entries() {
-        let mut invalid_predecessor =
-            instruction(0x5FE8, FlowKind::ConditionalJump, Some(0x6004));
+        let mut invalid_predecessor = instruction(0x5FE8, FlowKind::ConditionalJump, Some(0x6004));
         invalid_predecessor.size = 4;
         invalid_predecessor.mnemonic = "beq".to_string();
         let mut invalid_delay_slot = instruction(0x5FEC, FlowKind::Return, None);
