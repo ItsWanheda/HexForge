@@ -48,6 +48,17 @@ HEXFORGE_EXPORT uint32_t hexforge_fixture_invoke(
 #define HEXFORGE_NOINLINE __attribute__((noinline))
 #endif
 
+HEXFORGE_EXPORT const char hexforge_fixture_reference_string[] =
+    "HexForge D9.6 reference resolution fixture";
+
+HEXFORGE_EXPORT HEXFORGE_NOINLINE uint32_t hexforge_fixture_indirect_data_read(
+    uint32_t index
+) {
+    volatile uint32_t *loaded_pointer = hexforge_fixture_pointer;
+    const volatile char *marker = hexforge_fixture_reference_string;
+    return *loaded_pointer ^ (uint8_t)marker[index & 15U];
+}
+
 HEXFORGE_EXPORT HEXFORGE_NOINLINE uint32_t hexforge_fixture_branch_loop(uint32_t input) {
     volatile uint32_t accumulator = input;
     for (uint32_t index = 0; index < (input & 7U); ++index) {
@@ -85,8 +96,11 @@ int main(int argc, char **argv) {
     const uint32_t branched = hexforge_fixture_branch_loop(input);
     const uint32_t switched = hexforge_fixture_switch_wide(input);
     const uint32_t tailed = hexforge_fixture_tail_candidate(input);
-    const uint32_t value = hexforge_fixture_invoke(dispatched ^ branched ^ switched ^ tailed, callback);
-    const int written = printf("HexForge native format fixture: %08x\n", value);
+    const uint32_t indirect_data = hexforge_fixture_indirect_data_read(input);
+    const uint32_t value = hexforge_fixture_invoke(
+        dispatched ^ branched ^ switched ^ tailed ^ indirect_data, callback
+    );
+    const int written = printf("%s: %08x\n", hexforge_fixture_reference_string, value);
     (void)argv;
     return written < 0 ? 1 : 0;
 }
