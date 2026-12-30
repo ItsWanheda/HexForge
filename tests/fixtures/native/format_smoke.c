@@ -42,11 +42,50 @@ HEXFORGE_EXPORT uint32_t hexforge_fixture_invoke(
     return callback == 0 ? 0 : callback(input);
 }
 
+#if defined(_MSC_VER)
+#define HEXFORGE_NOINLINE __declspec(noinline)
+#else
+#define HEXFORGE_NOINLINE __attribute__((noinline))
+#endif
+
+HEXFORGE_EXPORT HEXFORGE_NOINLINE uint32_t hexforge_fixture_branch_loop(uint32_t input) {
+    volatile uint32_t accumulator = input;
+    for (uint32_t index = 0; index < (input & 7U); ++index) {
+        if ((index & 1U) == 0U) {
+            accumulator += index;
+        } else {
+            accumulator ^= index << 1U;
+        }
+    }
+    return accumulator;
+}
+
+HEXFORGE_EXPORT HEXFORGE_NOINLINE uint32_t hexforge_fixture_switch_wide(uint32_t input) {
+    switch (input & 7U) {
+    case 0: return input + UINT32_C(0x11);
+    case 1: return input ^ UINT32_C(0x22);
+    case 2: return input + UINT32_C(0x33);
+    case 3: return input ^ UINT32_C(0x44);
+    case 4: return input + UINT32_C(0x55);
+    case 5: return input ^ UINT32_C(0x66);
+    case 6: return input + UINT32_C(0x77);
+    default: return input ^ UINT32_C(0x88);
+    }
+}
+
+HEXFORGE_EXPORT HEXFORGE_NOINLINE uint32_t hexforge_fixture_tail_candidate(uint32_t input) {
+    return hexforge_fixture_transform(input);
+}
+
 #ifndef HEXFORGE_LIBRARY_ONLY
 int main(int argc, char **argv) {
     hexforge_transform_fn callback = hexforge_fixture_transform;
-    const uint32_t dispatched = hexforge_fixture_dispatch((uint32_t)argc);
-    const uint32_t value = hexforge_fixture_invoke(dispatched, callback);
+    const uint32_t input = (uint32_t)argc;
+    const uint32_t dispatched = hexforge_fixture_dispatch(input);
+    const uint32_t branched = hexforge_fixture_branch_loop(input);
+    const uint32_t switched = hexforge_fixture_switch_wide(input);
+    const uint32_t tailed = hexforge_fixture_tail_candidate(input);
+    const uint32_t value = hexforge_fixture_invoke(dispatched ^ branched ^ switched ^ tailed, callback);
     const int written = printf("HexForge native format fixture: %08x\n", value);
     (void)argv;
     return written < 0 ? 1 : 0;
