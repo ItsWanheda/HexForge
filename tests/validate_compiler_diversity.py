@@ -183,7 +183,8 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
         "missing_or_invalid_boundary_count": len(malformed),
         "boundary_record_issues": malformed,
         "overlap_count": overlap_count,
-        "overlapping_observed_extents": overlaps,\n        "overlap_examples_truncated": overlap_examples_truncated,
+        "overlapping_observed_extents": overlaps,
+        "overlap_examples_truncated": overlap_examples_truncated,
         "interpretation": (
             "Overlapping decoded extents are surfaced for review, not automatically rejected: "
             "tail sharing, alternate entries, aliases, and imperfect extent recovery can explain "
