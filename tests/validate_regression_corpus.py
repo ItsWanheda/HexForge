@@ -100,8 +100,8 @@ def validate_fixture(repo_root: Path, fixture: object, index: int) -> dict[str, 
 
     if fixture.get("language") not in {"c"}:
         raise CorpusError(f"{fixture_id}: unsupported or missing language")
-    if not isinstance(fixture.get("language_standard"), str) or not fixture["language_standard"]:
-        raise CorpusError(f"{fixture_id}: language_standard is required")
+    if fixture.get("language_standard") != "c11":
+        raise CorpusError(f"{fixture_id}: this corpus runner currently supports C11 fixtures only")
     if fixture.get("architecture") not in {"compiler-native"}:
         raise CorpusError(f"{fixture_id}: architecture must be 'compiler-native'")
     if fixture.get("optimization") != "O0" or fixture.get("lto") is not False:
