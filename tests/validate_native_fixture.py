@@ -347,7 +347,11 @@ def validate_compiler_architecture_disassembly(
     )
 
 
-def validate_native_decompilation(hexforge: Path, fixture: Path) -> None:
+def validate_native_decompilation(
+    hexforge: Path,
+    fixture: Path,
+    expected_architecture: str | None = None,
+) -> None:
     report = run_json(
         hexforge,
         ["decompile", str(fixture), "--engine", "native"],
@@ -357,22 +361,27 @@ def validate_native_decompilation(hexforge: Path, fixture: Path) -> None:
         raise RuntimeError(f"{fixture.name}: unexpected native decompilation report metadata")
     if report.get("complete") is not False:
         raise RuntimeError(f"{fixture.name}: decompiler must not claim complete source recovery")
+    if expected_architecture and report.get("architecture") != expected_architecture:
+        raise RuntimeError(
+            f"{fixture.name}: native decompiler expected {expected_architecture}, "
+            f"received {report.get('architecture')!r}"
+        )
     functions = report.get("functions", [])
     target = next(
         (function for function in functions
          if function.get("name", "").lstrip("_").split("@", 1)[0] == "hexforge_fixture_transform"),
         None,
     )
-    if target is None:
-        target = next(
-            (function for function in functions
-             if any(
-                 instruction.get("operation") in ("assign", "binary", "compare", "call")
-                 for block in function.get("llil", {}).get("blocks", [])
-                 for instruction in block.get("instructions", [])
-             )),
-            None,
+    def has_lifted_semantics(function: dict) -> bool:
+        return any(
+            instruction.get("operation", {}).get("operation")
+            in ("assign", "binary", "compare", "call")
+            for block in function.get("llil", {}).get("blocks", [])
+            for instruction in block.get("instructions", [])
         )
+
+    if target is None:
+        target = next((function for function in functions if has_lifted_semantics(function)), None)
     if target is None:
         raise RuntimeError(
             f"{fixture.name}: no compiler-generated function produced lifted native operations; "
@@ -518,6 +527,8 @@ def main() -> int:
                 validate_pe_compiler_architecture(
                     hexforge, fixture, machine, architecture
                 )
+                if architecture == "AArch64":
+                    validate_native_decompilation(hexforge, fixture, "AArch64")
 
             elf_fixtures = (
                 ("hexforge-elf32-i386.o", "x86", "little-endian", "32-bit (ELF32)", "x86-32", "x86-32"),
@@ -540,6 +551,8 @@ def main() -> int:
                     hexforge, object_file, architecture, expected_architecture,
                     "little" if byte_order == "little-endian" else "big"
                 )
+                if architecture == "aarch64":
+                    validate_native_decompilation(hexforge, object_file, "AArch64")
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
