@@ -671,6 +671,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             target_node = node_by_address.get(target)
             if (
                 target_node is not None
+                and isinstance(target_node.get("kind"), str)
                 and target_node.get("kind") in target_kind_priority
                 and target_kind_priority[target_node["kind"]] < target_kind_priority[target_kind]
             ):
@@ -871,8 +872,6 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     if type(data_flow.get("function_count")) is not int or data_flow["function_count"] != len(dataflow_functions):
         issue("data_flow function_count does not match its function inventory")
     dataflow_function_addresses: set[int] = set()
-    if dataflow_function_addresses != function_addresses:
-        issue("data-flow function inventory does not match recovered functions")
     dataflow_memory_count = 0
     resolved_memory_count = 0
     unresolved_memory_count = 0
@@ -929,6 +928,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
             if isinstance(operation, str):
                 memory_operation_counts[operation] = memory_operation_counts.get(operation, 0) + 1
 
+    if dataflow_function_addresses != function_addresses:
+        issue("data-flow function inventory does not match recovered functions")
     if type(data_flow.get("memory_access_count")) is not int or data_flow["memory_access_count"] != dataflow_memory_count:
         issue("data_flow memory_access_count does not match function memory accesses")
     if type(data_flow.get("truncated")) is not bool:
@@ -1006,9 +1007,12 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                     if isinstance(edge, dict)
                     and (edge.get("from"), edge.get("to"), edge.get("kind")) == key
                 )
+                matching_edge_owners = matching_edge.get("source_functions")
+                if not isinstance(matching_edge_owners, list):
+                    matching_edge_owners = []
                 if (
                     set(valid_confidence_owners) != {
-                        owner for owner in matching_edge.get("source_functions", [])
+                        owner for owner in matching_edge_owners
                         if valid_address(owner) and owner in function_addresses
                     }
                     or target_kind != matching_edge.get("target_kind")
@@ -1021,7 +1025,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                 issue("unresolved confidence finding invents target/score evidence", index)
             if kind is not None and (not isinstance(kind, str) or kind not in edge_kinds):
                 issue("unresolved confidence finding has unknown kind", index)
-            key = (source, kind or "", tuple(sorted(valid_confidence_owners)))
+            kind_key = kind if isinstance(kind, str) else ""
+            key = (source, kind_key, tuple(sorted(valid_confidence_owners)))
             confidence_unresolved[key] = confidence_unresolved.get(key, 0) + 1
         else:
             issue("reference-confidence resolved flag is not boolean", index)
