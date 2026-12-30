@@ -50,8 +50,8 @@ Function scores are composed from the following observed evidence. The points sh
 | All decoded instructions structurally valid | +12 | 16 | Nonzero sizes, exact decoded-byte lengths, and no invalid flow state. |
 | At least three decoded instructions | +3 | 5 shared sequence cap | More than a single opcode supports a real sequence. |
 | At least ten decoded instructions | +2 | 5 shared sequence cap | A longer validated instruction sequence adds limited corroboration. |
-| Coherent basic-block extents | +4 | 7 shared CFG cap | Block starts and end extents agree with decoded instruction boundaries. |
-| All CFG successors resolve to block starts | +4 | 6 shared CFG cap | Successor edges point to recovered basic-block starts. |
+| Coherent basic-block extents | +4 | 7 shared CFG cap | Block starts, contiguous instruction addresses, and exact decoded block ends agree. |
+| Function entry has a decoded block | +5 | Same 7-point shared CFG cap | A block and its first decoded instruction begin at the reported function address. |\n| All CFG successors resolve to block starts | +4 | Same 7-point shared CFG cap | Successor edges point to recovered basic-block starts. |
 | Decoded extent fits declared symbol size | +5 | 8 | Observed code remains within the declared extent. |
 
 Negative or limiting evidence is also scored:
@@ -61,17 +61,17 @@ Negative or limiting evidence is also scored:
 | Empty recovered function | −18 | There is no decoded body to validate. |
 | Invalid/zero-sized/byte-length-inconsistent instruction | −4 each, up to 4 observations | Decoder output or instruction representation is inconsistent. |
 | Duplicate instruction addresses within a function | −12 | The recovered body has ambiguous instruction ownership. |
-| Inconsistent basic-block extents | −6 | CFG block boundaries do not match decoded instructions. |
+| Inconsistent basic-block extents | −6 | CFG block boundaries do not match decoded instructions. |\n| No decoded block at the reported function entry | −8 limiting | The claimed entry address does not begin a recovered basic block. |
 | Unresolved CFG successors | −3 | Some CFG edges cannot be tied to a recovered block start. |
 | Declared extent conflicts with decoded extent | −9 | Observed code exceeds or contradicts the supplied size. |
 | Instructions shared by overlapping functions | −3 per site, up to 3 | Function ownership is ambiguous; shared tails and aliases may be legitimate. |
 | Heuristic-only boundary | −8 limiting | A prologue match is not a symbol, entry point or independent call-site guarantee. |
 
-A source label alone cannot produce a high D6 score. For example, a function with a parsed entry-point or symbol origin but no valid decoded body remains low-confidence; the decoded result must corroborate the origin. Under the current weights, a one-instruction entry-point candidate scores 54 (medium), a one-instruction symbol candidate scores 48 (low), and a one-instruction prologue-only candidate scores 12 (low). These fixed examples make the principle testable: provenance contributes evidence, but decoded results and independent corroboration determine whether confidence rises.\n\n### Independent corroboration and correlation caps
+A source label alone cannot produce a high D6 score. For example, a function with a parsed entry-point or symbol origin but no valid decoded body remains low-confidence; the decoded result must corroborate the origin. Under the current weights, a one-instruction entry-point candidate with a decoded entry block scores 57 (medium), a one-instruction symbol candidate scores 51 (medium), and a one-instruction prologue-only candidate scores 15 (low). These fixed examples make the principle testable: provenance contributes evidence, but decoded results and independent corroboration determine whether confidence rises.\n\n### Independent corroboration and correlation caps
 
 Incoming call evidence is based on unique instruction addresses and distinct recovered caller functions. Direct decoded call sites and constant-propagated call sites share an 18-point cap. The discovery-source contribution for a call-derived seed uses that same group, so the same call cannot be counted at full weight once as a seed and again as a reference. Distinct callers use a separate, smaller capped contribution.
 
-Instruction-count bonuses share a single sequence cap. Basic-block and successor checks share a CFG cap. These caps prevent repeated observations within one evidence family from overwhelming independent signal.
+Instruction-count bonuses share a single sequence cap. Basic-block extent, entry-block, and successor checks share a single 7-point positive CFG cap; inconsistent block extents and missing entry blocks share a separate 10-point negative CFG cap. These caps prevent repeated observations within one evidence family from overwhelming independent signal.
 
 ## Reference scoring
 
