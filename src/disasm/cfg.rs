@@ -1076,9 +1076,25 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
     }
 }
 
+fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
+    const CONDITIONS: [&str; 16] = [
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
+        "gt", "le",
+    ];
+    CONDITIONS
+        .iter()
+        .find_map(|condition| mnemonic.strip_suffix(condition))
+        .filter(|base| !base.is_empty())
+        .unwrap_or(mnemonic)
+}
+
+fn is_arm_security_state_branch(mnemonic: &str) -> bool {
+    matches!(mnemonic, "bxns" | "blxns")
+}
+
 fn is_arm_direct_noninterworking_branch(mnemonic: &str) -> bool {
     matches!(
-        mnemonic.to_ascii_lowercase().as_str(),
+        strip_arm_condition_suffix(&mnemonic.to_ascii_lowercase()),
         "b" | "bl"
             | "bal"
             | "beq"
@@ -1105,7 +1121,7 @@ fn is_arm_direct_noninterworking_branch(mnemonic: &str) -> bool {
 }
 
 fn is_arm_alu_pc_write(instruction: &super::model::Instruction) -> bool {
-    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let mnemonic = strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
     let destination_is_pc = instruction
         .operands
         .split(',')
@@ -1149,7 +1165,7 @@ fn resolve_target_architecture(
         return symbol_architecture.unwrap_or(current_architecture);
     }
 
-    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    let mnemonic = strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
     let operands = instruction
         .operands
         .split(',')
@@ -1160,7 +1176,7 @@ fn resolve_target_architecture(
 
     // Jazelle is a distinct execution state and is deliberately not treated as
     // either ARM or Thumb. The CFG builder reports it as unsupported.
-    if mnemonic == "bxj" {
+    if mnemonic == "bxj" || is_arm_security_state_branch(mnemonic) {
         return current_architecture;
     }
 
@@ -1596,14 +1612,28 @@ fn build_function(
                 instruction_architecture,
                 DisasmArchitecture::Arm | DisasmArchitecture::Thumb
             ) {
-                let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+                let mnemonic = strip_arm_condition_suffix(
+                    &instruction.mnemonic.to_ascii_lowercase(),
+                );
                 if mnemonic == "bxj" {
                     result.diagnostics.push(format!(
                         "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"
                     ));
                     instruction.flow = FlowKind::Invalid;
                     instruction.target = None;
-                } else if mnemonic == "rfe"
+                } else if is_arm_security_state_branch(mnemonic) {
+                    result.diagnostics.push(format!(
+                        "ARM/Thumb security-state transfer '{}' at 0x{address:X} is not modeled; target and security state remain unresolved",
+                        instruction.mnemonic
+                    ));
+                    instruction.annotations.push(
+                        "TrustZone security-state transition is unsupported; target was not guessed"
+                            .to_string(),
+                    );
+                    instruction.flow = FlowKind::Invalid;
+                    instruction.target = None;
+                } else if mnemonic.starts_with("rfe")
+                    || mnemonic == "eret"
                     || (instruction.flow == FlowKind::Invalid
                         && mnemonic.ends_with('s')
                         && instruction.operands.to_ascii_lowercase().contains("pc"))
@@ -3360,6 +3390,54 @@ mod tests {
             &regions,
             Endianness::Little
         ));
+    }
+
+    #[test]
+    fn resolves_conditional_arm_transfer_suffixes_without_losing_interworking_rules() {
+        use super::resolve_target_architecture;
+
+        let mut bx = instruction(0x7200, FlowKind::Jump, None);
+        bx.mnemonic = "bxeq".to_string();
+        bx.operands = "r3".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &bx,
+                0x7201,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
+        let mut blx = bx.clone();
+        blx.mnemonic = "blxne".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &blx,
+                0x7200,
+                DisasmArchitecture::Arm,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
+        let mut ldr = bx.clone();
+        ldr.mnemonic = "ldrne".to_string();
+        ldr.operands = "pc, [r0]".to_string();
+        assert_eq!(
+            resolve_target_architecture(&ldr, 0x7201, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+        let mut branch = bx;
+        branch.mnemonic = "blne".to_string();
+        branch.operands = "0x7200".to_string();
+        assert_eq!(
+            resolve_target_architecture(
+                &branch,
+                0x7200,
+                DisasmArchitecture::Thumb,
+                Some(DisasmArchitecture::Arm)
+            ),
+            DisasmArchitecture::Thumb
+        );
     }
 
     #[test]

@@ -455,6 +455,18 @@ fn add_signed(base: u64, displacement: i64) -> Option<u64> {
     }
 }
 
+fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
+    const CONDITIONS: [&str; 16] = [
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
+        "gt", "le",
+    ];
+    CONDITIONS
+        .iter()
+        .find_map(|condition| mnemonic.strip_suffix(condition))
+        .filter(|base| !base.is_empty())
+        .unwrap_or(mnemonic)
+}
+
 fn classify_flow(
     architecture: DisasmArchitecture,
     mnemonic: &str,
@@ -538,13 +550,16 @@ fn classify_flow(
         architecture,
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
     ) {
-        if matches!(name.as_str(), "bxj" | "rfe") {
+        let arm_name = strip_arm_condition_suffix(&name);
+        if matches!(arm_name, "bxj" | "eret") || arm_name.starts_with("rfe")
+            || matches!(arm_name, "bxns" | "blxns")
+        {
             return FlowKind::Invalid;
         }
-        if matches!(name.as_str(), "tbb" | "tbh") {
+        if matches!(arm_name, "tbb" | "tbh") {
             return FlowKind::Jump;
         }
-        if name == "bx" && (operand_text.contains("lr") || operand_text.contains("r14")) {
+        if arm_name == "bx" && (operand_text.contains("lr") || operand_text.contains("r14")) {
             return FlowKind::Return;
         }
 
@@ -552,11 +567,11 @@ fn classify_flow(
         let destination = operands.first().copied().unwrap_or_default();
         let writes_pc = matches!(destination, "pc" | "r15" | "{pc}" | "{r15}");
         let loads_pc =
-            (name.starts_with("ldr") || name.starts_with("ldm")) && operand_text.contains("pc");
+            (arm_name.starts_with("ldr") || arm_name.starts_with("ldm")) && operand_text.contains("pc");
         let exception_return = writes_pc
-            && name.ends_with('s')
+            && arm_name.ends_with('s')
             && matches!(
-                name.trim_end_matches('s'),
+                arm_name.trim_end_matches('s'),
                 "adc"
                     | "add"
                     | "and"
@@ -579,14 +594,16 @@ fn classify_flow(
             return FlowKind::Invalid;
         }
         if writes_pc || loads_pc {
-            if name == "mov"
+            if arm_name == "mov"
                 && operands
                     .get(1)
                     .is_some_and(|source| matches!(*source, "lr" | "r14"))
             {
                 return FlowKind::Return;
             }
-            if name.starts_with("pop") || (name.starts_with("ldm") && operand_text.contains("sp")) {
+            if arm_name.starts_with("pop")
+                || (arm_name.starts_with("ldm") && operand_text.contains("sp"))
+            {
                 return FlowKind::Return;
             }
             return FlowKind::Jump;
@@ -842,6 +859,35 @@ mod tests {
             ),
             FlowKind::Jump
         );
+    }
+
+    #[test]
+    fn classifies_conditional_arm_transfer_suffixes_and_unmodeled_security_states() {
+        let arm = DisasmArchitecture::Arm;
+        let thumb = DisasmArchitecture::Thumb;
+        assert_eq!(
+            classify_flow(arm, "bxeq", "r3", &["jump".to_string()]),
+            FlowKind::Jump
+        );
+        assert_eq!(
+            classify_flow(arm, "blxne", "r3", &["call".to_string()]),
+            FlowKind::Call
+        );
+        assert_eq!(
+            classify_flow(arm, "ldrne", "pc, [r0]", &["jump".to_string()]),
+            FlowKind::Jump
+        );
+        assert_eq!(
+            classify_flow(thumb, "popne", "{r4, pc}", &["jump".to_string()]),
+            FlowKind::Return
+        );
+        for mnemonic in ["bxns", "blxns", "rfeia", "rfedb", "eret"] {
+            assert_eq!(
+                classify_flow(arm, mnemonic, "r0", &["jump".to_string()]),
+                FlowKind::Invalid,
+                "{mnemonic} changes a processor state outside this CFG model"
+            );
+        }
     }
 
     #[test]
