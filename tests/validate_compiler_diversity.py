@@ -160,7 +160,8 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
     overlap_count = 0
     overlap_examples_truncated = False
     for left_index, (left_start, left_end, left_name) in enumerate(intervals):
-        for right_start, right_end, right_name in intervals[left_index + 1:]:
+        for right_index in range(left_index + 1, len(intervals)):
+            right_start, right_end, right_name = intervals[right_index]
             if right_start >= left_end:
                 break
             if min(left_end, right_end) > max(left_start, right_start):
