@@ -156,24 +156,28 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
 
     intervals.sort()
     overlaps: list[dict] = []
+    overlap_count = 0
+    overlap_limit = 10_000
     for left_index, (left_start, left_end, left_name) in enumerate(intervals):
         for right_start, right_end, right_name in intervals[left_index + 1:]:
             if right_start >= left_end:
                 break
             if min(left_end, right_end) > max(left_start, right_start):
-                overlaps.append({
-                    "left": left_name, "right": right_name,
-                    "overlap_start": max(left_start, right_start),
-                    "overlap_end": min(left_end, right_end),
-                })
+                overlap_count += 1
+                if len(overlaps) < overlap_limit:
+                    overlaps.append({
+                        "left": left_name, "right": right_name,
+                        "overlap_start": max(left_start, right_start),
+                        "overlap_end": min(left_end, right_end),
+                    })
 
     return {
         "function_record_count": len(functions),
         "discovery_origin_counts": dict(sorted(origin_counts.items())),
         "missing_or_invalid_boundary_count": len(malformed),
         "boundary_record_issues": malformed,
-        "overlap_count": len(overlaps),
-        "overlapping_observed_extents": overlaps,
+        "overlap_count": overlap_count,
+        "overlapping_observed_extents": overlaps,\n        "overlap_examples_truncated": overlap_count > overlap_limit,
         "interpretation": (
             "Overlapping decoded extents are surfaced for review, not automatically rejected: "
             "tail sharing, alternate entries, aliases, and imperfect extent recovery can explain "
