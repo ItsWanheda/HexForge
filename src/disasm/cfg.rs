@@ -392,7 +392,10 @@ fn looks_like_prologue(
         DisasmArchitecture::Aarch64 => {
             read_word(bytes, endianness).is_some_and(|word| word & 0xFFC0_7FFF == 0xA980_7BFD)
         }
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
+        DisasmArchitecture::Mips32
+        | DisasmArchitecture::Mips64
+        | DisasmArchitecture::Mips32R6
+        | DisasmArchitecture::Mips64R6 => {
             read_word(bytes, endianness).is_some_and(|word| word & 0xFFFF_0000 == 0x27BD_0000)
         }
         DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
@@ -432,7 +435,7 @@ fn mips_delay_slot_successors(
     }
 
     for instruction in instructions.values() {
-        if !has_mips_delayed_branch(architecture, instruction.flow) {
+        if !has_mips_delayed_branch(architecture, instruction) {
             continue;
         }
         let Some(slot_address) = instruction.next_address() else {
@@ -505,7 +508,7 @@ fn propagate_register_constants(
 
         let next = instruction.next_address();
         let mut successors = Vec::with_capacity(2);
-        if has_mips_delayed_branch(architecture, instruction.flow) {
+        if has_mips_delayed_branch(architecture, instruction) {
             successors.extend(next);
         } else if instruction.flow == FlowKind::Normal {
             if let Some(delayed) = delay_slot_successors.get(&address) {
@@ -600,6 +603,8 @@ fn resolve_indirect_memory_data_reference_from_constants(
         architecture,
         DisasmArchitecture::Mips32
             | DisasmArchitecture::Mips64
+            | DisasmArchitecture::Mips32R6
+            | DisasmArchitecture::Mips64R6
             | DisasmArchitecture::PowerPc32
             | DisasmArchitecture::PowerPc64
     ) {
@@ -695,14 +700,15 @@ fn resolve_indirect_memory_data_reference(
 }
 
 fn is_zero_base_register(register: &str, architecture: DisasmArchitecture) -> bool {
-    match architecture {
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => {
-            matches!(register, "zero" | "0" | "r0")
-        }
-        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => {
-            matches!(register, "0" | "r0")
-        }
-        _ => false,
+    if architecture.is_mips() {
+        matches!(register, "zero" | "0" | "r0")
+    } else if matches!(
+        architecture,
+        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64
+    ) {
+        matches!(register, "0" | "r0")
+    } else {
+        false
     }
 }
 
@@ -780,10 +786,13 @@ fn update_register_constants(
                 _ => None,
             }
         }
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64 => match mnemonic.as_str() {
+        DisasmArchitecture::Mips32
+        | DisasmArchitecture::Mips64
+        | DisasmArchitecture::Mips32R6
+        | DisasmArchitecture::Mips64R6 => match mnemonic.as_str() {
             "lui" => immediate.map(|number| {
                 let value = ((number as u16 as u32) << 16) as u64;
-                if architecture == DisasmArchitecture::Mips64 {
+                if architecture.is_mips_64() {
                     (value as u32 as i32 as i64) as u64
                 } else {
                     value
@@ -1018,24 +1027,54 @@ fn find_region(regions: &[CodeRegion], address: u64) -> Option<&CodeRegion> {
 
 const MAX_INDIRECT_RECOVERY_ROUNDS: usize = 64;
 
-fn has_mips_delay_slot(architecture: DisasmArchitecture, flow: FlowKind) -> bool {
+fn is_mips_branch_likely(instruction: &super::model::Instruction) -> bool {
     matches!(
-        architecture,
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
-    ) && matches!(
-        flow,
-        FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+        instruction.mnemonic.to_ascii_lowercase().as_str(),
+        "beql" | "bnel" | "blezl" | "bgtzl" | "bltzl" | "bgezl" | "bltzall" | "bgezall"
+            | "bc0fl" | "bc0tl" | "bc1fl" | "bc1tl" | "bc2fl" | "bc2tl" | "bc3fl" | "bc3tl"
     )
 }
 
-fn has_mips_delayed_branch(architecture: DisasmArchitecture, flow: FlowKind) -> bool {
+fn is_mips_compact_control_transfer(instruction: &super::model::Instruction) -> bool {
     matches!(
-        architecture,
-        DisasmArchitecture::Mips32 | DisasmArchitecture::Mips64
-    ) && matches!(
-        flow,
-        FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+        instruction.mnemonic.to_ascii_lowercase().as_str(),
+        "bc" | "balc" | "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc"
+            | "bovc" | "bnvc" | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc"
+            | "blezc" | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez" | "jic" | "jialc"
+            | "jrc" | "jalrc"
     )
+}
+
+fn is_mips_compact_conditional_branch(instruction: &super::model::Instruction) -> bool {
+    matches!(
+        instruction.mnemonic.to_ascii_lowercase().as_str(),
+        "beqc" | "bnec" | "bgec" | "bltc" | "bgeuc" | "bltuc" | "bovc" | "bnvc"
+            | "beqzc" | "bnezc" | "bgezc" | "bltzc" | "bgtzc" | "blezc"
+            | "bc1eqz" | "bc1nez" | "bc2eqz" | "bc2nez"
+    )
+}
+
+fn has_mips_delay_slot(
+    architecture: DisasmArchitecture,
+    instruction: &super::model::Instruction,
+) -> bool {
+    architecture.is_mips()
+        && !is_mips_compact_control_transfer(instruction)
+        && matches!(
+            instruction.flow,
+            FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+        )
+}
+
+fn has_mips_delayed_branch(
+    architecture: DisasmArchitecture,
+    instruction: &super::model::Instruction,
+) -> bool {
+    has_mips_delay_slot(architecture, instruction)
+        && matches!(
+            instruction.flow,
+            FlowKind::Jump | FlowKind::ConditionalJump | FlowKind::Return
+        )
 }
 
 struct DelaySlotSchedule<'a> {
@@ -1050,23 +1089,24 @@ struct DelaySlotSchedule<'a> {
 }
 
 fn schedule_mips_delay_slot(
-    flow: FlowKind,
-    next: Option<u64>,
+    instruction: &super::model::Instruction,
     state: &mut DelaySlotSchedule<'_>,
 ) -> bool {
-    if !has_mips_delay_slot(state.architecture, flow) {
+    if !has_mips_delay_slot(state.architecture, instruction) {
         return false;
     }
-    let Some(slot) = next else {
+    let Some(slot) = instruction.next_address() else {
         return true;
     };
-    let allows_fallthrough = matches!(flow, FlowKind::Call | FlowKind::ConditionalJump)
-        || state.scheduled.contains(&slot);
-    state
+    let already_allows_fallthrough = state
         .fallthrough_by_slot
-        .entry(slot)
-        .and_modify(|existing| *existing |= allows_fallthrough)
-        .or_insert(allows_fallthrough);
+        .get(&slot)
+        .copied()
+        .unwrap_or(false);
+    let allows_fallthrough = already_allows_fallthrough
+        || instruction.flow == FlowKind::Call
+        || (instruction.flow == FlowKind::ConditionalJump && !is_mips_branch_likely(instruction));
+    state.fallthrough_by_slot.insert(slot, allows_fallthrough);
     schedule(
         Some(slot),
         state.regions,
@@ -1832,7 +1872,7 @@ fn form_basic_blocks(
                     leaders.insert(target);
                 }
                 if let Some(next) = instruction.next_address() {
-                    if has_mips_delayed_branch(architecture, instruction.flow) {
+                    if has_mips_delayed_branch(architecture, instruction) {
                         if let Some(after_slot) = instructions
                             .get(&next)
                             .and_then(super::model::Instruction::next_address)
@@ -1847,7 +1887,7 @@ fn form_basic_blocks(
                 }
             }
             FlowKind::Return => {
-                if has_mips_delayed_branch(architecture, instruction.flow) {
+                if has_mips_delayed_branch(architecture, instruction) {
                     if let Some(after_slot) = instruction
                         .next_address()
                         .and_then(|slot| instructions.get(&slot))
@@ -1899,7 +1939,7 @@ fn form_basic_blocks(
                     | FlowKind::Invalid
             );
             if terminal {
-                if has_mips_delayed_branch(architecture, instruction.flow) {
+                if has_mips_delayed_branch(architecture, instruction) {
                     if let Some(slot_address) = instruction.next_address() {
                         if let Some(slot) = instructions.get(&slot_address) {
                             if !assigned.contains(&slot_address) {
@@ -1926,7 +1966,7 @@ fn form_basic_blocks(
 
         let last = block_instructions.last().expect("non-empty basic block");
         let delayed_terminator = block_instructions.iter().rev().nth(1).filter(|branch| {
-            has_mips_delayed_branch(architecture, branch.flow)
+            has_mips_delayed_branch(architecture, branch)
                 && branch.next_address() == Some(last.address)
         });
         let mut successors = Vec::new();
@@ -1957,7 +1997,7 @@ fn form_basic_blocks(
                     FlowKind::Normal | FlowKind::Call => {}
                 }
             }
-        } else if has_mips_delayed_branch(architecture, last.flow) {
+        } else if has_mips_delayed_branch(architecture, last) {
             // Without a decoded delay slot, the post-transfer edge is unknown.
         } else {
             match last.flow {
