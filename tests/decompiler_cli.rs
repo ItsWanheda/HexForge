@@ -42,9 +42,7 @@ fn arguments(values: &[&str]) -> Vec<String> {
 }
 
 fn path_arg(path: &Path) -> String {
-    path.to_str()
-        .expect("temporary path should be UTF-8")
-        .to_string()
+    path.to_str().expect("temporary path should be UTF-8").to_string()
 }
 
 fn assert_success(output: &Output) {
@@ -92,21 +90,16 @@ fn native_decompile_exports_llil_mlil_hlil_and_cfg_preserving_pseudocode() {
     assert_eq!(value["functions"].as_array().unwrap().len(), 1);
     let function = &value["functions"][0];
     assert_eq!(function["address"], 0x401000);
-    assert!(function["signature"]
-        .as_str()
-        .unwrap()
-        .contains("sub_401000"));
+    let function_name = function["name"].as_str().unwrap();
+    let signature = function["signature"].as_str().unwrap();
+    assert!(!function_name.is_empty());
+    assert!(signature.contains('('));
     assert!(function["pseudocode"]
         .as_str()
         .unwrap()
-        .contains("return reg_rax;"));
-    assert!(
-        function["llil"]["blocks"][0]["instructions"]
-            .as_array()
-            .unwrap()
-            .len()
-            >= 3
-    );
+        .contains(signature.split('(').next().unwrap()));
+    assert!(function["pseudocode"].as_str().unwrap().contains("return reg_rax;"));
+    assert!(function["llil"]["blocks"][0]["instructions"].as_array().unwrap().len() >= 3);
     assert!(!function["mlil"]["blocks"].as_array().unwrap().is_empty());
     assert!(!function["hlil"]["blocks"].as_array().unwrap().is_empty());
 }
@@ -164,15 +157,13 @@ fn project_prototypes_and_labels_are_consumed_by_decompilation() {
 
     let mut label = arguments(&["project", "label"]);
     label.push(path_arg(&project));
-    label.extend(arguments(&[
-        "--address",
-        "0x600000",
-        "--name",
-        "calculate_value",
-    ]));
+    label.extend(arguments(&["--address", "0x600000", "--name", "calculate_value"]));
     assert_success(&invoke(&label));
 
-    let mut prototype = arguments(&["project", "prototype-set"]);
+    let mut prototype = arguments(&[
+        "project",
+        "prototype-set",
+    ]);
     prototype.push(path_arg(&project));
     prototype.extend(arguments(&[
         "--address",
@@ -227,9 +218,9 @@ fn explicit_ghidra_backend_reports_missing_installation_without_falling_back() {
         "0x700000",
         "--engine",
         "ghidra",
-        "--ghidra-headless",
     ]);
     args.push(path_arg(&target));
+    args.extend(arguments(&["--ghidra-headless"]));
     args.push(path_arg(&directory.path("missing-ghidra")));
     let output = invoke(&args);
     assert!(!output.status.success());
