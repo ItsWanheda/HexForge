@@ -469,7 +469,7 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         issue(-1, "analysis", "call_graph is missing or is not an object")
 
     return {
-        "methodology": "d9-control-flow-reliability-v1",
+        "methodology": "d9-reference-resolution-reliability-v1",
         "function_count": len(functions), **totals,
         "flow_counts": dict(sorted(flow_totals.items())),
         "edge_kind_counts": dict(sorted(edge_totals.items())),
@@ -1164,6 +1164,7 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "function_boundaries": boundaries,
         "control_flow": control_flow,
         "reference_resolution": reference_resolution,
+        "reference_resolution": reference_resolution,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
@@ -1385,6 +1386,104 @@ def main() -> int:
                     "function matching or semantic equivalence is inferred from aggregate deltas."
                 ),
             }
+            current_references = current["reference_resolution"]
+            baseline_references = reference["reference_resolution"]
+            reference_maps = (
+                "edge_kind_counts", "target_kind_counts", "node_kind_counts", "evidence_counts"
+            )
+            reference_deltas = {
+                key: {
+                    name: current_references[key].get(name, 0)
+                    - baseline_references[key].get(name, 0)
+                    for name in sorted(
+                        set(current_references[key]) | set(baseline_references[key])
+                    )
+                }
+                for key in reference_maps
+            }
+            current_mean = current_references["confidence"]["mean_resolved_reference_score"]
+            baseline_mean = baseline_references["confidence"]["mean_resolved_reference_score"]
+            item["comparison"]["reference_resolution"] = {
+                "baseline_profile": "O0",
+                "resolved_reference_count_delta": (
+                    current_references["resolved_reference_count"]
+                    - baseline_references["resolved_reference_count"]
+                ),
+                "raw_reference_count_delta": (
+                    current_references["raw_reference_count"]
+                    - baseline_references["raw_reference_count"]
+                ),
+                "function_relationship_count_delta": (
+                    current_references["function_relationship_count"]
+                    - baseline_references["function_relationship_count"]
+                ),
+                "function_relationship_site_count_delta": (
+                    current_references["function_relationship_site_count"]
+                    - baseline_references["function_relationship_site_count"]
+                ),
+                "constant_use_count_delta": (
+                    current_references["constant_use_count"]
+                    - baseline_references["constant_use_count"]
+                ),
+                "shared_data_reference_count_delta": (
+                    current_references["shared_data_reference_count"]
+                    - baseline_references["shared_data_reference_count"]
+                ),
+                "import_reference_count_delta": (
+                    current_references["import_reference_count"]
+                    - baseline_references["import_reference_count"]
+                ),
+                "string_target_reference_count_delta": (
+                    current_references["string_target_reference_count"]
+                    - baseline_references["string_target_reference_count"]
+                ),
+                "symbol_target_reference_count_delta": (
+                    current_references["symbol_target_reference_count"]
+                    - baseline_references["symbol_target_reference_count"]
+                ),
+                "unknown_target_reference_count_delta": (
+                    current_references["unknown_target_reference_count"]
+                    - baseline_references["unknown_target_reference_count"]
+                ),
+                "data_reference_count_delta": (
+                    current_references["data_reference_count"]
+                    - baseline_references["data_reference_count"]
+                ),
+                "unresolved_control_flow_count_delta": (
+                    current_references["unresolved_control_flow_count"]
+                    - baseline_references["unresolved_control_flow_count"]
+                ),
+                "unresolved_memory_reference_count_delta": (
+                    current_references["unresolved_memory_reference_count"]
+                    - baseline_references["unresolved_memory_reference_count"]
+                ),
+                "resolved_memory_access_count_delta": (
+                    current_references["resolved_memory_access_count"]
+                    - baseline_references["resolved_memory_access_count"]
+                ),
+                "unresolved_memory_access_count_delta": (
+                    current_references["unresolved_memory_access_count"]
+                    - baseline_references["unresolved_memory_access_count"]
+                ),
+                "symbol_resolved_memory_access_count_delta": (
+                    current_references["symbol_resolved_memory_access_count"]
+                    - baseline_references["symbol_resolved_memory_access_count"]
+                ),
+                "mean_resolved_reference_score_delta": (
+                    current_mean - baseline_mean
+                    if current_mean is not None and baseline_mean is not None else None
+                ),
+                "category_count_deltas": reference_deltas,
+                "truncation": current_references["truncation"],
+                "interpretation": (
+                    "Reference-count and classification changes are observations, not automatic "
+                    "accuracy failures. Optimization can fold constants, alter relocations, remove "
+                    "loads, inline calls, and change symbol/string visibility. No reference absent "
+                    "from one output is assumed to be a true false negative without independent "
+                    "source/relocation ground truth."
+                ),
+            }
+
 
     report = {
         "schema_version": 1,
@@ -1399,10 +1498,10 @@ def main() -> int:
         "failed_profile_count": len(failures),
         "results": records,
         "interpretation": (
-            "Each compiler/optimization profile is analyzed independently. CFG structural "
-            "invariants are checked; reachability gaps, unresolved branch/call targets, and "
-            "optimization-driven graph changes are reported without being treated as semantic "
-            "failures. D7 consistency does not prove source-level control-flow equivalence."
+            "Each compiler/optimization profile is analyzed independently. CFG and reference "
+            "report structure are reconciled across xref, data-flow, and D6 confidence layers. "
+            "Unresolved targets, unknown classifications, truncation, and optimization-driven "
+            "changes remain explicit. These checks do not prove source-level semantic completeness."
         ),
     }
     report_path = output_dir / "compiler-matrix.json"
