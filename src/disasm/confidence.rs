@@ -626,7 +626,7 @@ fn score_function(
             EvidencePolarity::Supporting,
             direct_points + constant_points,
             18,
-            all_call_sites.len(),
+            decoded_call_sites.union(&propagated_call_sites).count(),
             format!(
                 "{} decoded direct and {} constant-resolved call sites reach this exact function entry",
                 decoded_call_sites.len(),
