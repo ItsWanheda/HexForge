@@ -619,8 +619,18 @@ fn score_function(
     if !function.blocks.is_empty() {
         let block_starts = function.blocks.iter().map(|block| block.start).collect::<BTreeSet<_>>();
         let coherent_blocks = function.blocks.iter().all(|block| {
-            block.start == block.instructions.first().map(|instruction| instruction.address).unwrap_or(block.start)
-                && block.instructions.last().and_then(|instruction| instruction.next_address()).is_none_or(|end| block.end >= end)
+            let Some(first) = block.instructions.first() else {
+                return false;
+            };
+            let Some(last) = block.instructions.last() else {
+                return false;
+            };
+            block.start == first.address
+                && block
+                    .instructions
+                    .windows(2)
+                    .all(|pair| pair[0].next_address() == Some(pair[1].address))
+                && last.next_address() == Some(block.end)
         });
         if coherent_blocks {
             score.add(
@@ -1395,6 +1405,38 @@ mod tests {
         assert!(output.function(0x1000).unwrap().score > output.function(0x2000).unwrap().score);
         assert!(output.function(0x2000).unwrap().score > output.function(0x3000).unwrap().score);
         assert_eq!(output.function(0x3000).unwrap().level, ConfidenceLevel::Low);
+    }
+
+    #[test]
+    fn noncontiguous_instruction_sequences_reduce_cfg_integrity_confidence() {
+        let contiguous = function(
+            0x2000,
+            "symbol",
+            vec![
+                instruction(0x2000, FlowKind::Normal, None),
+                instruction(0x2001, FlowKind::Return, None),
+            ],
+        );
+        let mut gapped = function(
+            0x3000,
+            "symbol",
+            vec![
+                instruction(0x3000, FlowKind::Normal, None),
+                instruction(0x3002, FlowKind::Return, None),
+            ],
+        );
+        // Preserve the deliberately gapped sequence in a block extent whose
+        // endpoints are otherwise plausible.
+        gapped.blocks[0].end = 0x3003;
+
+        let output = confidence(&report(vec![contiguous, gapped], Vec::new()));
+        let contiguous_score = output.function(0x2000).unwrap();
+        let gapped_score = output.function(0x3000).unwrap();
+        assert!(contiguous_score.score > gapped_score.score);
+        assert!(gapped_score.evidence.iter().any(|evidence| {
+            evidence.code == "inconsistent_basic_block_extents"
+                && evidence.polarity == EvidencePolarity::Contradicting
+        }));
     }
 
     #[test]
