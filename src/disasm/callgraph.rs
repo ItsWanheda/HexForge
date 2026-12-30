@@ -6,6 +6,7 @@
 
 use super::model::{AnalysisReport, XrefKind};
 use super::xref::{CrossReferenceReport, ReferenceNodeKind};
+use super::confidence::AnalysisConfidenceReport;
 use crate::output::JsonValue;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -34,6 +35,7 @@ pub struct CallGraphNode {
     pub kind: CallGraphNodeKind,
     pub name: Option<String>,
     pub confidence_score: Option<u8>,
+    pub confidence_level: Option<String>,
     pub fan_in: usize,
     pub fan_out: usize,
     pub component_id: Option<u64>,
@@ -299,7 +301,8 @@ impl CallGraphReport {
                     address: function.address,
                     kind: CallGraphNodeKind::Function,
                     name: Some(function.name.clone()),
-                    confidence_score: Some(function.discovery_confidence_score()),
+                    confidence_score: None,
+                    confidence_level: None,
                     fan_in: 0,
                     fan_out: 0,
                     component_id: None,
@@ -329,6 +332,7 @@ impl CallGraphReport {
                     kind: target_kind,
                     name,
                     confidence_score: None,
+                    confidence_level: None,
                     fan_in: 0,
                     fan_out: 0,
                     component_id: None,
@@ -484,7 +488,27 @@ impl CallGraphReport {
 }
 
 pub fn analyze(report: &AnalysisReport, xrefs: &CrossReferenceReport) -> CallGraphReport {
-    CallGraphReport::from_parts(report, xrefs)
+    let data_flow = report.data_flow();
+    let confidence = super::confidence::analyze(report, &data_flow, xrefs);
+    analyze_with_confidence(report, xrefs, &confidence)
+}
+
+pub fn analyze_with_confidence(
+    report: &AnalysisReport,
+    xrefs: &CrossReferenceReport,
+    confidence: &AnalysisConfidenceReport,
+) -> CallGraphReport {
+    let mut graph = CallGraphReport::from_parts(report, xrefs);
+    for node in &mut graph.nodes {
+        if node.kind != CallGraphNodeKind::Function {
+            continue;
+        }
+        if let Some(finding) = confidence.function(node.address) {
+            node.confidence_score = Some(finding.score);
+            node.confidence_level = Some(finding.level.label().to_string());
+        }
+    }
+    graph
 }
 
 fn strongly_connected_components(
@@ -578,6 +602,13 @@ fn node_json(node: &CallGraphNode) -> JsonValue {
             "confidence_score",
             node.confidence_score
                 .map(|score| JsonValue::U64(u64::from(score)))
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "confidence_level",
+            node.confidence_level
+                .as_ref()
+                .map(|level| JsonValue::string(level.clone()))
                 .unwrap_or(JsonValue::Null),
         ),
         ("fan_in", JsonValue::U64(node.fan_in as u64)),
