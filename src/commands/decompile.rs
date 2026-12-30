@@ -77,7 +77,6 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
             file_offset: options.offset,
             length: options.length,
             slice_index: options.slice_index,
-            ..ImageLoadOptions::default()
         };
         AnalysisRequest {
             image_options,
