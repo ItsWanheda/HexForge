@@ -85,7 +85,7 @@ Each resolved reference is scored separately from the function containing its so
 | Data-flow symbol resolution | +32 | Memory analysis resolved the address to a named symbol. |
 | Data-flow absolute-address resolution | +23 | Data-flow resolved an effective address without a symbol. |
 
-Target identity contributes separately: exact recovered function entry (+22), parsed import (+20), symbol/string (+16), code address (+8), or data address (+7). The report also accounts for recovered source-function ownership, instruction-flow consistency, symbol names, matching data-flow memory facts, and partial data-flow coverage. Category caps limit each evidence family.
+Target identity contributes separately: exact recovered function entry (+22), parsed import (+24), symbol/string (+16), code address (+8), or data address (+7). The report also accounts for recovered source-function ownership, instruction-flow consistency, symbol names, matching data-flow memory facts, and partial data-flow coverage. Category caps limit each evidence family.
 
 A data operand on an indirect call or jump remains a valid data-reference source; the instruction's control-flow classification does not invalidate its memory operand.
 
