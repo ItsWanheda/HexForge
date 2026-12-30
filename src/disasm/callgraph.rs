@@ -761,6 +761,11 @@ mod tests {
     }
 
     fn fixture() -> AnalysisReport {
+        let mut constant_resolved_call =
+            instruction(0x1004, FlowKind::Call, Some(0x2000));
+        constant_resolved_call
+            .annotations
+            .push("resolved by constant propagation".to_string());
         let functions = vec![
             function(
                 0x1000,
@@ -769,6 +774,7 @@ mod tests {
                     instruction(0x1001, FlowKind::Call, Some(0x2000)),
                     instruction(0x1002, FlowKind::Call, None),
                     instruction(0x1003, FlowKind::Call, Some(0x9000)),
+                    constant_resolved_call,
                 ],
             ),
             function(
@@ -825,6 +831,12 @@ mod tests {
                     kind: XrefKind::Call,
                     target_name: None,
                 },
+                super::super::model::CrossReference {
+                    from: 0x1004,
+                    to: 0x2000,
+                    kind: XrefKind::Call,
+                    target_name: Some("fn_2000".to_string()),
+                },
             ],
             diagnostics: Vec::new(),
             limits_reached: false,
@@ -855,10 +867,17 @@ mod tests {
             .iter()
             .find(|edge| edge.from == 0x1000 && edge.to == 0x2000)
             .unwrap();
-        assert_eq!(
-            graph_edge.confidence_score,
-            d6.reference(0x1001, 0x2000, XrefKind::Call).and_then(|finding| finding.score)
-        );
+        let direct_site_score = d6
+            .reference(0x1001, 0x2000, XrefKind::Call)
+            .and_then(|finding| finding.score)
+            .unwrap();
+        let propagated_site_score = d6
+            .reference(0x1004, 0x2000, XrefKind::Call)
+            .and_then(|finding| finding.score)
+            .unwrap();
+        assert!(propagated_site_score < direct_site_score);
+        assert_eq!(graph_edge.reference_count, 2);
+        assert_eq!(graph_edge.confidence_score, Some(propagated_site_score));
         assert_eq!(graph_edge.confidence_level.as_deref(), Some("high"));
         assert!(graph.nodes.iter().any(|node| {
             node.address == 0x5000
