@@ -52,6 +52,9 @@ pub struct CallGraphEdge {
     pub call_sites: Vec<u64>,
     pub reference_count: usize,
     pub target_kind: CallGraphNodeKind,
+    /// Conservative minimum D6 confidence across this edge's resolved call sites.
+    pub confidence_score: Option<u8>,
+    pub confidence_level: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -347,6 +350,8 @@ impl CallGraphReport {
                 reference_count: sites.len(),
                 call_sites: sites.into_iter().collect(),
                 target_kind,
+                confidence_score: None,
+                confidence_level: None,
             });
         }
         edges.sort_by_key(|edge| (edge.from, edge.to, edge.kind));
@@ -499,6 +504,22 @@ pub fn analyze_with_confidence(
     confidence: &AnalysisConfidenceReport,
 ) -> CallGraphReport {
     let mut graph = CallGraphReport::from_parts(report, xrefs);
+    for edge in &mut graph.edges {
+        let minimum_site_score = edge
+            .call_sites
+            .iter()
+            .filter_map(|site| confidence.reference(*site, edge.to, edge.kind))
+            .filter_map(|finding| finding.score)
+            .min();
+        if let Some(score) = minimum_site_score {
+            edge.confidence_score = Some(score);
+            edge.confidence_level = Some(match score {
+                80..=100 => "high",
+                50..=79 => "medium",
+                _ => "low",
+            }.to_string());
+        }
+    }
     for node in &mut graph.nodes {
         if node.kind != CallGraphNodeKind::Function {
             continue;
@@ -638,6 +659,19 @@ fn edge_json(edge: &CallGraphEdge) -> JsonValue {
             JsonValue::array(edge.call_sites.iter().copied().map(JsonValue::U64)),
         ),
         ("reference_count", JsonValue::U64(edge.reference_count as u64)),
+        (
+            "confidence_score",
+            edge.confidence_score
+                .map(|score| JsonValue::U64(u64::from(score)))
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "confidence_level",
+            edge.confidence_level
+                .as_ref()
+                .map(|level| JsonValue::string(level.clone()))
+                .unwrap_or(JsonValue::Null),
+        ),
     ])
 }
 
@@ -816,6 +850,16 @@ mod tests {
             caller_node.confidence_level.as_deref(),
             d6.function(0x1000).map(|finding| finding.level.label())
         );
+        let graph_edge = graph
+            .edges
+            .iter()
+            .find(|edge| edge.from == 0x1000 && edge.to == 0x2000)
+            .unwrap();
+        assert_eq!(
+            graph_edge.confidence_score,
+            d6.reference(0x1001, 0x2000, XrefKind::Call).and_then(|finding| finding.score)
+        );
+        assert_eq!(graph_edge.confidence_level.as_deref(), Some("high"));
         assert!(graph.nodes.iter().any(|node| {
             node.address == 0x5000
                 && node.kind == CallGraphNodeKind::Import
