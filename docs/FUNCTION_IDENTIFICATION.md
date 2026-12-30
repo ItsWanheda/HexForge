@@ -44,3 +44,12 @@ Function discovery is bounded by the analysis function, block and instruction li
 ## Regression coverage
 
 The CFG and model unit suites cover source confidence classification, JSON evidence, numeric scores, observed boundary extents, stripped x86 recovery, rejection of unconditional-jump false candidates, and prevention of heuristic validation sequences crossing into a known function boundary.
+
+
+## D9.4 — boundary reliability evidence
+
+The D9 compiler/optimization harness now extracts the function inventory from each static disassembly report and summarizes discovery origins, recovered extents, malformed boundary records, and overlapping observed extents. It verifies that every reported start/end pair is well-formed and that `recovered_size` equals `boundary_end - address`. It does not infer a function boundary from a decoded instruction count alone.
+
+Overlaps are retained as review evidence, not automatically treated as defects: aliases, alternate entries, tail sharing, and conservative extent recovery can produce legitimate or unresolved overlap. Overlap examples are capped to bound report size and processing. Discovery labels describe provenance and are not ground-truth labels.
+
+The harness still lacks a compiler-independent, source-to-binary mapping for every optimized function. A function absent from an optimized output may have been inlined or eliminated; a changed boundary may be a compiler transformation or a recovery limitation. Therefore this stage reports observations and invariant violations without claiming complete boundary recall or precision. Independent labelled boundary fixtures are still required for semantic accuracy claims.
