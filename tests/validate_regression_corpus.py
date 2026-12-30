@@ -295,7 +295,11 @@ def evaluate_labels(
 
     observed_by_source: dict[str, dict[str, set[str]]] = {}
     for edge in xrefs["edges"]:
-        if not isinstance(edge, dict) or edge.get("kind") not in CALL_EDGE_KINDS:
+        if (
+            not isinstance(edge, dict)
+            or not isinstance(edge.get("kind"), str)
+            or edge["kind"] not in CALL_EDGE_KINDS
+        ):
             continue
         target = edge.get("to")
         if type(target) is not int:
@@ -305,6 +309,8 @@ def evaluate_labels(
         if not isinstance(owners, list):
             continue
         for owner in owners:
+            if type(owner) is not int or owner < 0:
+                continue
             source_name = address_to_name.get(owner)
             if source_name in closed_sources:
                 observed_by_source.setdefault(source_name, {}).setdefault(target_name, set()).add(
@@ -496,7 +502,7 @@ def run_corpus(
                 standard_flag = "/std:c11" if kind in {"msvc", "clang-cl"} else "-std=c11"
                 command.insert(command.index(source_argument), standard_flag)
                 built = subprocess.run(
-                    command, capture_output=True, text=True, check=False
+                    command, capture_output=True, text=True, check=False, timeout=120
                 )
                 if built.returncode != 0:
                     raise RuntimeError(
@@ -520,7 +526,10 @@ def run_corpus(
                 record["instruction_count"] = analysis.get("instruction_count")
                 record["labels"] = evaluate_labels(analysis, fixture, binary)
                 record["status"] = record["labels"]["status"]
-            except (OSError, RuntimeError, CorpusError, KeyError, TypeError, IndexError) as error:
+            except (
+                OSError, RuntimeError, CorpusError, KeyError, TypeError, IndexError,
+                subprocess.TimeoutExpired,
+            ) as error:
                 record["status"] = "failed"
                 record["error"] = str(error)
             records.append(record)
