@@ -1218,13 +1218,13 @@ fn parse_operand(text: &str, fallback_width: u16) -> IlOperand {
     let lower = text.trim().to_ascii_lowercase();
     let width = operand_width(&lower).max(fallback_width);
     let cleaned = lower
-        .replace("byte ptr", "")
-        .replace("word ptr", "")
-        .replace("dword ptr", "")
-        .replace("qword ptr", "")
-        .replace("xmmword ptr", "")
-        .replace("ymmword ptr", "")
         .replace("zmmword ptr", "")
+        .replace("ymmword ptr", "")
+        .replace("xmmword ptr", "")
+        .replace("qword ptr", "")
+        .replace("dword ptr", "")
+        .replace("word ptr", "")
+        .replace("byte ptr", "")
         .trim()
         .to_string();
     if let Some(register) = cleaned.strip_prefix('%') {
@@ -1302,20 +1302,20 @@ fn parse_immediate(text: &str) -> Option<i128> {
 
 fn operand_width(text: &str) -> u16 {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("byte ptr") {
-        8
-    } else if lower.contains("word ptr") {
-        16
-    } else if lower.contains("dword ptr") {
-        32
-    } else if lower.contains("qword ptr") {
-        64
-    } else if lower.contains("zmmword ptr") {
+    if lower.contains("zmmword ptr") {
         512
     } else if lower.contains("ymmword ptr") {
         256
     } else if lower.contains("xmmword ptr") {
         128
+    } else if lower.contains("qword ptr") {
+        64
+    } else if lower.contains("dword ptr") {
+        32
+    } else if lower.contains("word ptr") {
+        16
+    } else if lower.contains("byte ptr") {
+        8
     } else {
         0
     }
@@ -1655,6 +1655,30 @@ mod tests {
             IlOperand::StackSlot {
                 offset: -32,
                 width_bits: 64,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_operand("dword ptr [rbp - 0x20]", 0),
+            IlOperand::StackSlot {
+                offset: -32,
+                width_bits: 32,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_operand("word ptr [rbp + 0x8]", 0),
+            IlOperand::StackSlot {
+                offset: 8,
+                width_bits: 16,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_operand("byte ptr [rbp - 0x1]", 0),
+            IlOperand::StackSlot {
+                offset: -1,
+                width_bits: 8,
                 ..
             }
         ));
