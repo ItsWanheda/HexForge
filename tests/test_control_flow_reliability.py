@@ -28,6 +28,7 @@ def make_analysis(blocks: list[dict], address: int = 0x1000) -> dict:
     return {
         "block_count": len(blocks),
         "instruction_count": len(blocks),
+        "limits_reached": False,
         "functions": [
             {
                 "name": "fixture_function",
@@ -175,6 +176,14 @@ class ControlFlowMetricsTests(unittest.TestCase):
         analysis["call_graph"] = {"truncated": False}
         result = control_flow_metrics(analysis, "missing-callgraph-arrays")
         self.assertGreaterEqual(result["structural_issue_count"], 2)
+
+
+    def test_analysis_limit_state_is_preserved(self) -> None:
+        analysis = make_analysis([make_block(0x1000)])
+        analysis["limits_reached"] = True
+        result = control_flow_metrics(analysis, "limited-analysis")
+        self.assertTrue(result["analysis_limits_reached"])
+        self.assertEqual(result["structural_issue_count"], 0)
 
     def test_missing_function_inventory_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "function inventory"):
