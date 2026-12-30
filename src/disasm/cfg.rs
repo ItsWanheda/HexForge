@@ -4202,8 +4202,7 @@ mod tests {
     fn branch_likely_delay_slot_keeps_fallthrough_for_independent_entries() {
         use super::mips_delay_slot_successors;
 
-        let mut independent_branch =
-            instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
+        let mut independent_branch = instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
         independent_branch.size = 4;
         independent_branch.mnemonic = "beq".to_string();
         let mut independent_delay = instruction(0x5FF4, FlowKind::Normal, None);
