@@ -347,6 +347,51 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
                 for item in result["structural_issue_examples"])
         )
 
+
+    def test_direct_and_constant_propagation_control_flow_evidence_are_separate(self) -> None:
+        analysis = make_valid_analysis()
+        report = analysis["cross_reference_analysis"]
+        edge = report["edges"][0]
+        edge["evidence"] = "constant_propagation"
+        confidence = analysis["analysis_confidence"]["references"]
+        for finding in confidence:
+            if finding["from"] == edge["from"] and finding["to"] == edge["to"]:
+                finding["evidence"] = []
+        result = reference_resolution_metrics(analysis, "constant-propagation-call")
+        self.assertEqual(result["structural_issue_count"], 0)
+        self.assertEqual(result["resolved_control_flow_reference_count"], 1)
+        self.assertEqual(result["direct_decoded_control_flow_reference_count"], 0)
+        self.assertEqual(result["constant_propagation_control_flow_reference_count"], 1)
+
+    def test_truncated_xref_can_have_memory_edges_omitted_by_edge_budget(self) -> None:
+        analysis = make_valid_analysis()
+        report = analysis["cross_reference_analysis"]
+        removed_key = (0x1011, 0x5000, "data")
+        report["edges"] = [
+            edge for edge in report["edges"]
+            if (edge["from"], edge["to"], edge["kind"]) != removed_key
+        ]
+        report["edge_count"] -= 1
+        report["truncated"] = True
+        next(node for node in report["nodes"] if node["address"] == 0x1011)[
+            "outgoing_count"
+        ] = 0
+        next(node for node in report["nodes"] if node["address"] == 0x5000)[
+            "incoming_count"
+        ] = 1
+        confidence = analysis["analysis_confidence"]
+        confidence["references"] = [
+            finding for finding in confidence["references"]
+            if (finding["from"], finding["to"], finding["kind"]) != removed_key
+        ]
+        confidence["summary"]["reference_count"] -= 1
+        confidence["summary"]["resolved_reference_count"] -= 1
+        confidence["summary"]["reference_medium"] -= 1
+        confidence["summary"]["truncated"] = True
+        result = reference_resolution_metrics(analysis, "truncated-xref-memory-edge")
+        self.assertEqual(result["structural_issue_count"], 0)
+        self.assertEqual(result["resolved_memory_access_missing_edge_count"], 1)
+
     def test_missing_reference_report_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "cross_reference_analysis"):
             reference_resolution_metrics({}, "missing-xref-analysis")
