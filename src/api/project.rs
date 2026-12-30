@@ -529,6 +529,15 @@ impl Project {
         &mut self,
         report: &crate::api::decompiler::DecompilationReport,
     ) -> Result<(), ProjectError> {
+        let observed = ArtifactFingerprint::capture(Path::new(&report.source))?;
+        if observed.path != self.document.artifact.path
+            || !self.document.artifact.matches(&observed)
+        {
+            return Err(ProjectError::TargetMismatch(
+                "decompilation report source does not match the project's current target"
+                    .to_string(),
+            ));
+        }
         let value = serde_json::to_value(report).map_err(|error| {
             ProjectError::Invalid(format!("cannot encode decompilation snapshot: {error}"))
         })?;
@@ -1884,6 +1893,42 @@ mod tests {
         project.relink_target(&moved).unwrap();
         assert!(project.verify_target().unwrap().matches);
         assert!(project.relink_target(&changed).is_err());
+    }
+
+    #[test]
+    fn decompilation_snapshots_are_bound_to_the_project_target_and_invalidated_on_replacement() {
+        let directory = TestDirectory::new();
+        let mut project = create_project(&directory);
+        let other = directory.path("other.bin");
+        let changed = directory.path("changed.bin");
+        fs::write(&other, b"unrelated binary").unwrap();
+        fs::write(&changed, b"replacement binary").unwrap();
+
+        let mut report = crate::api::decompiler::DecompilationReport {
+            schema_version: crate::api::decompiler::DECOMPILER_SCHEMA_VERSION,
+            command: "decompile".to_string(),
+            source: project.artifact().path.clone(),
+            format: "raw".to_string(),
+            architecture: "x86-64".to_string(),
+            engine: "native".to_string(),
+            functions: Vec::new(),
+            user_structures: Vec::new(),
+            diagnostics: Vec::new(),
+            complete: false,
+        };
+        project.set_decompilation_snapshot(&report).unwrap();
+        assert!(project.decompilation_is_current());
+
+        report.source = other.display().to_string();
+        assert!(matches!(
+            project.set_decompilation_snapshot(&report),
+            Err(ProjectError::TargetMismatch(_))
+        ));
+        assert!(project.decompilation_is_current());
+
+        project.accept_changed_target(&changed).unwrap();
+        assert!(!project.decompilation_is_current());
+        assert!(project.decompilation_snapshot().is_none());
     }
 
     #[test]

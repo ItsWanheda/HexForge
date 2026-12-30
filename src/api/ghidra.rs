@@ -446,7 +446,7 @@ fn parse_ghidra_output(text: &str) -> Result<Vec<DecompiledFunction>, GhidraErro
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_ghidra_output, GhidraDecompiler};
+    use super::{parse_ghidra_output, wait_bounded, GhidraDecompiler};
 
     #[test]
     fn parses_multiple_headless_decompilation_functions() {
@@ -478,6 +478,27 @@ mod tests {
             "HEXFORGE_FUNCTION_BEGIN\t401000\tentry\nHEXFORGE_CODE_BEGIN\nint entry(void) {}\n"
         )
         .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminates_a_headless_process_when_the_wall_clock_limit_is_exceeded() {
+        use std::path::Path;
+        use std::process::Command;
+        use std::time::Duration;
+
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 5"])
+            .spawn()
+            .unwrap();
+        let error = wait_bounded(
+            &mut child,
+            Duration::from_secs(1),
+            Path::new("missing-stdout.log"),
+            Path::new("missing-stderr.log"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("exceeded the 1 second"));
     }
 
     #[cfg(unix)]
