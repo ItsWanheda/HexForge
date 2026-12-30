@@ -516,6 +516,12 @@ fn classify_flow(
                 | "bltzc"
                 | "bgtzc"
                 | "blezc"
+                | "beqzalc"
+                | "bnezalc"
+                | "bgezalc"
+                | "bltzalc"
+                | "bgtzalc"
+                | "blezalc"
                 | "bc1eqz"
                 | "bc1nez"
                 | "bc2eqz"
@@ -732,6 +738,22 @@ mod tests {
             ),
             FlowKind::Return
         );
+    }
+
+    #[test]
+    fn classifies_r6_zero_compare_compact_branch_and_link_as_conditional() {
+        for mnemonic in ["beqzalc", "bnezalc", "bgezalc", "bltzalc", "bgtzalc", "blezalc"] {
+            assert_eq!(
+                classify_flow(
+                    DisasmArchitecture::Mips32R6,
+                    mnemonic,
+                    "$t0, 0x1000",
+                    &["jump".to_string()]
+                ),
+                FlowKind::ConditionalJump,
+                "{mnemonic} is conditional even though it links"
+            );
+        }
     }
 
     #[test]

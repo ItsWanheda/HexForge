@@ -294,6 +294,16 @@ impl BasicBlock {
         let terminator = delayed_terminator.or(last);
 
         match terminator.map(|instruction| instruction.flow) {
+            Some(FlowKind::ConditionalJump)
+                if terminator.is_some_and(|instruction| {
+                    matches!(
+                        instruction.mnemonic.to_ascii_lowercase().as_str(),
+                        "beqzalc" | "bnezalc" | "bgezalc" | "bltzalc" | "bgtzalc" | "blezalc"
+                    )
+                }) =>
+            {
+                "conditional_call_continuation"
+            }
             Some(FlowKind::ConditionalJump) => {
                 if terminator.and_then(|instruction| instruction.target) == Some(successor) {
                     "conditional_taken"
