@@ -2211,6 +2211,122 @@ mod string_scanner_tests {
     }
 
     #[test]
+    fn scans_pe_non_executable_sections_with_image_base_mapping() {
+        fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
+            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let mut bytes = vec![0_u8; 0x400];
+        bytes[..2].copy_from_slice(b"MZ");
+        put_u32(&mut bytes, 0x3C, 0x80);
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        put_u16(&mut bytes, 0x84, 0x8664);
+        put_u16(&mut bytes, 0x86, 2);
+        put_u16(&mut bytes, 0x94, 0xF0);
+        let optional = 0x98;
+        put_u16(&mut bytes, optional, 0x20B);
+        put_u32(&mut bytes, optional + 16, 0x1000);
+        put_u64(&mut bytes, optional + 24, 0x1400_0000_0);
+        put_u32(&mut bytes, optional + 60, 0x200);
+
+        let sections = 0x188;
+        bytes[sections..sections + 5].copy_from_slice(b".text");
+        put_u32(&mut bytes, sections + 8, 1);
+        put_u32(&mut bytes, sections + 12, 0x1000);
+        put_u32(&mut bytes, sections + 16, 1);
+        put_u32(&mut bytes, sections + 20, 0x300);
+        put_u32(&mut bytes, sections + 36, 0x6000_0020);
+        let data_section = sections + 40;
+        bytes[data_section..data_section + 6].copy_from_slice(b".rdata");
+        let text = b"\0PE mapped data string\0";
+        put_u32(&mut bytes, data_section + 8, text.len() as u32);
+        put_u32(&mut bytes, data_section + 12, 0x2000);
+        put_u32(&mut bytes, data_section + 16, text.len() as u32);
+        put_u32(&mut bytes, data_section + 20, 0x320);
+        put_u32(&mut bytes, data_section + 36, 0x4000_0040);
+        bytes[0x300] = 0xC3;
+        bytes[0x320..0x320 + text.len()].copy_from_slice(text);
+
+        let image = load_image_from_bytes(
+            Path::new("mapped-strings.exe"),
+            &bytes,
+            &ImageOptions::default(),
+        )
+        .unwrap();
+        assert!(image.data_symbols.iter().any(|symbol| {
+            symbol.address == 0x1400_0020_01
+                && symbol.name == "string:PE mapped data string"
+        }));
+    }
+
+    #[test]
+    fn scans_macho_cstring_section_inside_executable_text_segment() {
+        fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let mut bytes = vec![0_u8; 0x400];
+        bytes[..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]); // MH_MAGIC_64
+        put_u32(&mut bytes, 4, 0x0100_0007); // CPU_TYPE_X86_64
+        put_u32(&mut bytes, 8, 3);
+        put_u32(&mut bytes, 12, 2); // MH_EXECUTE
+        put_u32(&mut bytes, 16, 1);
+        let command_size = 72 + 2 * 80;
+        put_u32(&mut bytes, 20, command_size as u32);
+
+        let command = 32;
+        put_u32(&mut bytes, command, 0x19); // LC_SEGMENT_64
+        put_u32(&mut bytes, command + 4, command_size as u32);
+        bytes[command + 8..command + 14].copy_from_slice(b"__TEXT");
+        put_u64(&mut bytes, command + 24, 0x1_0000_0000);
+        put_u64(&mut bytes, command + 32, 0x400);
+        put_u64(&mut bytes, command + 40, 0);
+        put_u64(&mut bytes, command + 48, 0x400);
+        put_u32(&mut bytes, command + 56, 7);
+        put_u32(&mut bytes, command + 60, 5); // VM_PROT_READ | VM_PROT_EXECUTE
+        put_u32(&mut bytes, command + 64, 2);
+
+        let text_section = command + 72;
+        bytes[text_section..text_section + 6].copy_from_slice(b"__text");
+        bytes[text_section + 16..text_section + 22].copy_from_slice(b"__TEXT");
+        put_u64(&mut bytes, text_section + 32, 0x1_0000_0300);
+        put_u64(&mut bytes, text_section + 40, 1);
+        put_u32(&mut bytes, text_section + 48, 0x300);
+        put_u32(&mut bytes, text_section + 64, 0x8000_0400); // instruction section
+
+        let cstring_section = text_section + 80;
+        bytes[cstring_section..cstring_section + 8].copy_from_slice(b"__cstring");
+        bytes[cstring_section + 16..cstring_section + 22].copy_from_slice(b"__TEXT");
+        let text = b"\0Mach-O cstring literal\0";
+        put_u64(&mut bytes, cstring_section + 32, 0x1_0000_0320);
+        put_u64(&mut bytes, cstring_section + 40, text.len() as u64);
+        put_u32(&mut bytes, cstring_section + 48, 0x320);
+        put_u32(&mut bytes, cstring_section + 64, 0x2); // S_CSTRING_LITERALS
+        bytes[0x300] = 0xC3;
+        bytes[0x320..0x320 + text.len()].copy_from_slice(text);
+
+        let image = load_image_from_bytes(
+            Path::new("mapped-strings.macho"),
+            &bytes,
+            &ImageOptions::default(),
+        )
+        .unwrap();
+        assert!(image.data_symbols.iter().any(|symbol| {
+            symbol.address == 0x1_0000_0321
+                && symbol.name == "string:Mach-O cstring literal"
+        }));
+    }
+
+    #[test]
     fn raw_image_string_addresses_use_the_selected_base_address() {
         let bytes = b"\x90\x90\x90\x90\0raw string payload\0\xc3";
         let options = ImageOptions {
