@@ -391,6 +391,7 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
         });
     }
 
+    edges.sort_by_key(|edge| (edge.to, edge.from, edge.kind));
     let mut incoming_index: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     let mut outgoing_index: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (index, edge) in edges.iter().enumerate() {
