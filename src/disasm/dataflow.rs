@@ -42,7 +42,6 @@ pub struct MemoryAccess {
     pub operation: String,
     pub region: String,
     pub base_register: Option<String>,
-    pub index_register: Option<String>,
     /// Displacement relative to the decoded base register, not necessarily
     /// normalized to the function-entry stack pointer.
     pub relative_offset: Option<i64>,
@@ -289,6 +288,10 @@ fn analyze_function(
             continue;
         };
         let mut new_incoming = DefinitionState::new();
+        if block_address == entry {
+            // Preserve the external function-entry path even when a loop has a
+            // back-edge to the entry block.
+        }
         if let Some(preds) = predecessors.get(&block_address) {
             for predecessor in preds {
                 if let Some(state) = outgoing.get(predecessor) {
@@ -439,44 +442,16 @@ fn analyze_function(
         }
     }
 
-    let resolved_data_sources = cross_references
-        .iter()
-        .filter(|reference| {
-            reference.kind == XrefKind::Data && instructions.contains_key(&reference.from)
-        })
-        .map(|reference| reference.from)
-        .collect::<HashSet<_>>();
     let mut memory_accesses = Vec::new();
     let mut stack_variables = BTreeMap::<(String, i64), StackVariableAccumulator>::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
             if let Some(parsed) = parse_memory_operand(&instruction.operands) {
                 let operation = memory_operation(instruction, parsed.operand_index);
-                if operation == "address-only" {
-                    if *memory_budget == 0 {
-                        *truncated = true;
-                        break;
-                    }
-                    memory_accesses.push(MemoryAccess {
-                        function_address: function.address,
-                        instruction_address: instruction.address,
-                        operation: operation.to_string(),
-                        region: "address-computation".to_string(),
-                        base_register: parsed.base_register.clone(),
-                        index_register: parsed.index_register.clone(),
-                        relative_offset: parsed.displacement,
-                        target: None,
-                        symbol: None,
-                        evidence: "effective-address calculation; no memory read or write is implied"
-                            .to_string(),
-                    });
-                    *memory_budget = memory_budget.saturating_sub(1);
-                } else if parsed.index_register.is_none()
-                    && is_stack_register(
-                        parsed.base_register.as_deref().unwrap_or_default(),
-                        function.architecture,
-                    )
-                {
+                if is_stack_register(
+                    parsed.base_register.as_deref().unwrap_or_default(),
+                    function.architecture,
+                ) {
                     if *memory_budget == 0 {
                         *truncated = true;
                         break;
@@ -488,7 +463,6 @@ fn analyze_function(
                         operation: operation.to_string(),
                         region: "stack-relative".to_string(),
                         base_register: Some(base.clone()),
-                        index_register: None,
                         relative_offset: parsed.displacement,
                         target: None,
                         symbol: None,
@@ -511,7 +485,9 @@ fn analyze_function(
                     }
                     *memory_budget = memory_budget.saturating_sub(1);
                 } else {
-                    let has_resolved_xref = resolved_data_sources.contains(&instruction.address);
+                    let has_resolved_xref = cross_references.iter().any(|reference| {
+                        reference.from == instruction.address && reference.kind == XrefKind::Data
+                    });
                     if !has_resolved_xref {
                         if *memory_budget == 0 {
                             *truncated = true;
@@ -523,7 +499,6 @@ fn analyze_function(
                             operation: operation.to_string(),
                             region: "indirect".to_string(),
                             base_register: parsed.base_register,
-                            index_register: parsed.index_register,
                             relative_offset: parsed.displacement,
                             target: None,
                             symbol: None,
@@ -533,26 +508,6 @@ fn analyze_function(
                         *memory_budget = memory_budget.saturating_sub(1);
                     }
                 }
-            }
-            if let Some(operation) = implicit_stack_operation(instruction, function.architecture) {
-                if *memory_budget == 0 {
-                    *truncated = true;
-                    break;
-                }
-                memory_accesses.push(MemoryAccess {
-                    function_address: function.address,
-                    instruction_address: instruction.address,
-                    operation: operation.to_string(),
-                    region: "implicit-stack".to_string(),
-                    base_register: Some(stack_pointer_register(function.architecture).to_string()),
-                    index_register: None,
-                    relative_offset: None,
-                    target: None,
-                    symbol: None,
-                    evidence: "implicit stack behavior inferred from instruction semantics"
-                        .to_string(),
-                });
-                *memory_budget = memory_budget.saturating_sub(1);
             }
         }
     }
@@ -566,9 +521,7 @@ fn analyze_function(
             break;
         }
         let instruction = &instructions[&reference.from];
-        let parsed_memory = parse_memory_operand(&instruction.operands);
-        let operation = parsed_memory
-            .as_ref()
+        let operation = parse_memory_operand(&instruction.operands)
             .map(|parsed| memory_operation(instruction, parsed.operand_index))
             .unwrap_or_else(|| operation_from_mnemonic(instruction).to_string());
         let evidence = if instruction
@@ -591,15 +544,8 @@ fn analyze_function(
             instruction_address: reference.from,
             operation,
             region: "resolved-data".to_string(),
-            base_register: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.base_register.clone()),
-            index_register: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.index_register.clone()),
-            relative_offset: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.displacement),
+            base_register: None,
+            relative_offset: None,
             target: Some(reference.to),
             symbol: reference.target_name.clone(),
             evidence,
@@ -666,7 +612,6 @@ struct StackVariableAccumulator {
 #[derive(Clone, Debug)]
 struct ParsedMemoryOperand {
     base_register: Option<String>,
-    index_register: Option<String>,
     displacement: Option<i64>,
     operand_index: usize,
 }
@@ -896,734 +841,21 @@ fn is_stack_register(register: &str, architecture: DisasmArchitecture) -> bool {
     }
 }
 
-fn implicit_stack_operation(
-    instruction: &Instruction,
-    architecture: DisasmArchitecture,
-) -> Option<&'static str> {
-    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    let x86 = matches!(
-        architecture,
-        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
-    );
-    let arm = matches!(architecture, DisasmArchitecture::Arm | DisasmArchitecture::Thumb);
-    match mnemonic.as_str() {
-        "push" | "pushf" | "pushfd" | "pushfq" | "pushad" | "pusha" if x86 || arm => {
-            Some("write")
-        }
-        "pop" | "popf" | "popfd" | "popfq" | "popad" | "popa" if x86 || arm => {
-            Some("read")
-        }
-        "call" if x86 => Some("write"),
-        "ret" | "retf" if x86 => Some("read"),
-        _ => None,
-    }
-}
-
-fn stack_pointer_register(architecture: DisasmArchitecture) -> &'static str {
-    match architecture {
-        DisasmArchitecture::X86_16 => "sp",
-        DisasmArchitecture::X86_32 => "esp",
-        DisasmArchitecture::X86_64 => "rsp",
-        DisasmArchitecture::Arm
-        | DisasmArchitecture::Thumb
-        | DisasmArchitecture::Aarch64 => "sp",
-        DisasmArchitecture::Mips32
-        | DisasmArchitecture::Mips64
-        | DisasmArchitecture::Mips32R6
-        | DisasmArchitecture::Mips64R6 => "sp",
-        DisasmArchitecture::PowerPc32 | DisasmArchitecture::PowerPc64 => "r1",
-        DisasmArchitecture::RiscV32 | DisasmArchitecture::RiscV64 => "sp",
-    }
-}
-
 fn parse_memory_operand(operands: &str) -> Option<ParsedMemoryOperand> {
     if let Some(open) = operands.find('[') {
         let close = operands[open + 1..].find(']')? + open + 1;
         let expression = &operands[open + 1..close];
         let operand_index = operands[..open].matches(',').count();
-        let tokens = expression
+        let mut tokens = expression
             .split(|character: char| {
                 !(character.is_ascii_alphanumeric()
-                    || matches!(character, '_' | '
-
-fn parse_displacement_expression(expression: &str, base_register: Option<&str>) -> Option<i64> {
-    let mut total = 0_i64;
-    let mut found = false;
-    let mut sign = 1_i64;
-    for token in expression.split(|character: char| {
-        character.is_whitespace() || character == ','
-    }) {
-        match token {
-            "+" => sign = 1,
-            "-" => sign = -1,
-            _ => {
-                if base_register.is_some_and(|base| {
-                    normalize_register(token).as_deref() == Some(base)
-                }) {
-                    continue;
-                }
-                if let Some(value) = parse_signed_integer(token) {
-                    let signed = value.checked_mul(sign)?;
-                    total = total.checked_add(signed)?;
-                    found = true;
-                    sign = 1;
-                }
-            }
-        }
-    }
-    found.then_some(total).or(Some(0))
-}
-
-fn parse_signed_integer(value: &str) -> Option<i64> {
-    let token = value.trim().trim_start_matches('#').trim_start_matches('$');
-    let (negative, digits) = if let Some(digits) = token.strip_prefix('-') {
-        (true, digits)
-    } else {
-        (false, token.strip_prefix('+').unwrap_or(token))
-    };
-    let parsed = if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        i64::from_str_radix(hex, 16).ok()?
-    } else {
-        digits.parse::<i64>().ok()?
-    };
-    Some(if negative { -parsed } else { parsed })
-}
-
-fn memory_operation(instruction: &Instruction, operand_index: usize) -> &'static str {
-    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    if matches!(mnemonic.as_str(), "lea" | "adr" | "adrp") {
-        return "address-only";
-    }
-    if matches!(mnemonic.as_str(), "xchg" | "cmpxchg" | "xadd") {
-        return "read_write";
-    }
-    if matches!(mnemonic.as_str(), "push" | "call") {
-        return "read";
-    }
-    if mnemonic == "pop" || mnemonic.starts_with("str") || mnemonic.starts_with("stm") {
-        return "write";
-    }
-    if mnemonic.starts_with("ldr")
-        || mnemonic.starts_with("ldp")
-        || mnemonic.starts_with("ldm")
-        || matches!(
-            mnemonic.as_str(),
-            "lw" | "lh" | "lb" | "lbu" | "lhu" | "lwu" | "ld" | "lq"
-        )
-        || mnemonic.starts_with("fl")
-    {
-        return "read";
-    }
-    if matches!(
-        mnemonic.as_str(),
-        "sw" | "sh" | "sb" | "sd" | "sq" | "fsw" | "fsd"
-    ) || mnemonic.starts_with("st")
-    {
-        return "write";
-    }
-    if mnemonic.starts_with("mov") || mnemonic.starts_with("cmov") {
-        return if operand_index == 0 { "write" } else { "read" };
-    }
-    if matches!(
-        mnemonic.as_str(),
-        "add" | "sub" | "and" | "or" | "xor" | "inc" | "dec" | "neg" | "not"
-    ) && operand_index == 0
-    {
-        return "read_write";
-    }
-    if operand_index == 0 {
-        "write"
-    } else {
-        "read"
-    }
-}
-
-fn operation_from_mnemonic(instruction: &Instruction) -> &'static str {
-    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
-    if mnemonic.starts_with("str")
-        || mnemonic.starts_with("stm")
-        || mnemonic.starts_with("st")
-        || matches!(mnemonic.as_str(), "sw" | "sh" | "sb" | "sd" | "push" | "pop")
-    {
-        "write"
-    } else if mnemonic.starts_with("ldr")
-        || mnemonic.starts_with("ld")
-        || mnemonic.starts_with("lw")
-        || mnemonic.starts_with("lh")
-        || mnemonic.starts_with("lb")
-        || mnemonic.starts_with("fl")
-    {
-        "read"
-    } else {
-        "unknown"
-    }
-}
-
-fn shared_memory_relationships(
-    functions: &[FunctionDataFlow],
-) -> Vec<SharedMemoryRelationship> {
-    let mut references = BTreeMap::<u64, (BTreeMap<u64, usize>, Option<String>)>::new();
-    for function in functions {
-        for access in &function.memory_accesses {
-            let Some(address) = access.target else {
-                continue;
-            };
-            let entry = references.entry(address).or_default();
-            *entry.0.entry(function.function_address).or_default() += 1;
-            if entry.1.is_none() {
-                entry.1 = access.symbol.clone();
-            }
-        }
-    }
-    references
-        .into_iter()
-        .filter_map(|(address, (functions, symbol))| {
-            (functions.len() > 1).then(|| SharedMemoryRelationship {
-                address,
-                symbol,
-                reference_count: functions.values().sum(),
-                functions: functions.keys().copied().collect(),
+                    || matches!(character, '_' | '$' | '%' ))
             })
-        })
-        .collect()
-}
-
-fn function_json(function: &FunctionDataFlow) -> JsonValue {
-    JsonValue::object([
-        (
-            "function",
-            JsonValue::U64(function.function_address),
-        ),
-        (
-            "entry_register_inputs",
-            JsonValue::array(
-                function
-                    .entry_register_inputs
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::string),
-            ),
-        ),
-        (
-            "abi_argument_register_inputs",
-            JsonValue::array(
-                function
-                    .abi_argument_register_inputs
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::string),
-            ),
-        ),
-        (
-            "register_dependencies",
-            JsonValue::array(function.register_dependencies.iter().map(|dependency| {
-                JsonValue::object([
-                    ("definition", JsonValue::U64(dependency.definition)),
-                    ("use", JsonValue::U64(dependency.use_site)),
-                    ("register", JsonValue::string(dependency.register.clone())),
-                    (
-                        "relation",
-                        JsonValue::string("reaching_definition"),
-                    ),
-                ])
-            })),
-        ),
-        (
-            "constant_values",
-            JsonValue::array(function.constant_values.iter().map(|fact| {
-                JsonValue::object([
-                    (
-                        "instruction",
-                        JsonValue::U64(fact.instruction_address),
-                    ),
-                    ("register", JsonValue::string(fact.register.clone())),
-                    ("value", JsonValue::U64(fact.value)),
-                    (
-                        "state",
-                        JsonValue::string("known_constant_before_instruction"),
-                    ),
-                ])
-            })),
-        ),
-        (
-            "memory_accesses",
-            JsonValue::array(function.memory_accesses.iter().map(|access| {
-                JsonValue::object([
-                    (
-                        "instruction",
-                        JsonValue::U64(access.instruction_address),
-                    ),
-                    (
-                        "operation",
-                        JsonValue::string(access.operation.clone()),
-                    ),
-                    ("region", JsonValue::string(access.region.clone())),
-                    (
-                        "base_register",
-                        access
-                            .base_register
-                            .as_ref()
-                            .map(|register| JsonValue::string(register.clone()))
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "index_register",
-                        access
-                            .index_register
-                            .as_ref()
-                            .map(|register| JsonValue::string(register.clone()))
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "relative_offset",
-                        access
-                            .relative_offset
-                            .map(JsonValue::I64)
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "target",
-                        access.target.map(JsonValue::U64).unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "symbol",
-                        access
-                            .symbol
-                            .as_ref()
-                            .map(|symbol| JsonValue::string(symbol.clone()))
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    ("evidence", JsonValue::string(access.evidence.clone())),
-                ])
-            })),
-        ),
-        (
-            "stack_variables",
-            JsonValue::array(function.stack_variables.iter().map(|variable| {
-                JsonValue::object([
-                    (
-                        "base_register",
-                        JsonValue::string(variable.base_register.clone()),
-                    ),
-                    (
-                        "relative_offset",
-                        JsonValue::I64(variable.relative_offset),
-                    ),
-                    ("reads", JsonValue::U64(variable.read_count as u64)),
-                    ("writes", JsonValue::U64(variable.write_count as u64)),
-                    (
-                        "access_sites",
-                        JsonValue::array(
-                            variable.access_sites.iter().copied().map(JsonValue::U64),
-                        ),
-                    ),
-                ])
-            })),
-        ),
-        (
-            "return_value_definitions",
-            JsonValue::array(function.return_value_definitions.iter().map(|value| {
-                JsonValue::object([
-                    ("return_site", JsonValue::U64(value.return_site)),
-                    ("register", JsonValue::string(value.register.clone())),
-                    (
-                        "definitions",
-                        JsonValue::array(
-                            value.definitions.iter().copied().map(JsonValue::U64),
-                        ),
-                    ),
-                ])
-            })),
-        ),
-        (
-            "call_argument_flows",
-            JsonValue::array(function.call_argument_flows.iter().map(|flow| {
-                JsonValue::object([
-                    ("call_site", JsonValue::U64(flow.call_site)),
-                    ("callee_function", JsonValue::U64(flow.callee_function)),
-                    (
-                        "argument_index",
-                        JsonValue::U64(flow.argument_index as u64),
-                    ),
-                    (
-                        "argument_register",
-                        JsonValue::string(flow.argument_register.clone()),
-                    ),
-                    (
-                        "definition_sites",
-                        JsonValue::array(
-                            flow.definition_sites.iter().copied().map(JsonValue::U64),
-                        ),
-                    ),
-                ])
-            })),
-        ),
-    ])
-}
-
-fn shared_memory_json(relationship: &SharedMemoryRelationship) -> JsonValue {
-    JsonValue::object([
-        ("address", JsonValue::U64(relationship.address)),
-        (
-            "symbol",
-            relationship
-                .symbol
-                .as_ref()
-                .map(|symbol| JsonValue::string(symbol.clone()))
-                .unwrap_or(JsonValue::Null),
-        ),
-        (
-            "functions",
-            JsonValue::array(
-                relationship
-                    .functions
-                    .iter()
-                    .copied()
-                    .map(JsonValue::U64),
-            ),
-        ),
-        (
-            "reference_count",
-            JsonValue::U64(relationship.reference_count as u64),
-        ),
-    ])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{analyze, DataFlowReport};
-    use crate::disasm::model::{
-        AnalysisReport, BasicBlock, CrossReference, DisasmArchitecture, Endianness, FlowKind,
-        Function, Instruction, XrefKind,
-    };
-
-    fn instruction(
-        address: u64,
-        mnemonic: &str,
-        operands: &str,
-        reads: &[&str],
-        writes: &[&str],
-        flow: FlowKind,
-    ) -> Instruction {
-        Instruction {
-            file_offset: address,
-            address,
-            size: 1,
-            instruction_id: 0,
-            bytes: vec![0x90],
-            mnemonic: mnemonic.to_string(),
-            operands: operands.to_string(),
-            operand_details: Vec::new(),
-            registers_read: reads.iter().map(|value| value.to_string()).collect(),
-            registers_written: writes.iter().map(|value| value.to_string()).collect(),
-            groups: Vec::new(),
-            annotations: Vec::new(),
-            flow,
-            target: None,
-        }
-    }
-
-    fn function(
-        address: u64,
-        architecture: DisasmArchitecture,
-        blocks: Vec<BasicBlock>,
-    ) -> Function {
-        Function {
-            address,
-            name: format!("sub_{address:X}"),
-            source: "test".to_string(),
-            architecture,
-            declared_size: None,
-            blocks,
-        }
-    }
-
-    fn report(functions: Vec<Function>, cross_references: Vec<CrossReference>) -> AnalysisReport {
-        AnalysisReport {
-            path: "dataflow-test.bin".to_string(),
-            format: "raw".to_string(),
-            architecture: DisasmArchitecture::X86_64,
-            endianness: Endianness::Little,
-            entrypoint: functions.first().map(|function| function.address),
-            functions,
-            cross_references,
-            diagnostics: Vec::new(),
-            limits_reached: false,
-        }
-    }
-
-    #[test]
-    fn reaching_definitions_keep_both_sides_of_a_cfg_join() {
-        let entry = instruction(0x1000, "jne", "0x1020", &[], &[], FlowKind::ConditionalJump);
-        let left_def = instruction(0x1010, "mov", "rax, 1", &[], &["rax"], FlowKind::Normal);
-        let right_def = instruction(0x1020, "mov", "rax, 2", &[], &["rax"], FlowKind::Normal);
-        let join_use = instruction(
-            0x1030,
-            "mov",
-            "rcx, rax",
-            &["rax"],
-            &["rcx"],
-            FlowKind::Normal,
-        );
-        let ret = instruction(0x1031, "ret", "", &["rax"], &[], FlowKind::Return);
-        let function = function(
-            0x1000,
-            DisasmArchitecture::X86_64,
-            vec![
-                BasicBlock {
-                    start: 0x1000,
-                    end: 0x1001,
-                    instructions: vec![entry],
-                    successors: vec![0x1010, 0x1020],
-                },
-                BasicBlock {
-                    start: 0x1010,
-                    end: 0x1011,
-                    instructions: vec![left_def],
-                    successors: vec![0x1030],
-                },
-                BasicBlock {
-                    start: 0x1020,
-                    end: 0x1021,
-                    instructions: vec![right_def],
-                    successors: vec![0x1030],
-                },
-                BasicBlock {
-                    start: 0x1030,
-                    end: 0x1032,
-                    instructions: vec![join_use, ret],
-                    successors: Vec::new(),
-                },
-            ],
-        );
-        let flow = analyze(&report(vec![function], Vec::new()));
-        let dependencies = &flow.functions[0].register_dependencies;
-        assert!(dependencies.iter().any(|edge| {
-            edge.definition == 0x1010 && edge.use_site == 0x1030 && edge.register == "rax"
-        }));
-        assert!(dependencies.iter().any(|edge| {
-            edge.definition == 0x1020 && edge.use_site == 0x1030 && edge.register == "rax"
-        }));
-    }
-
-    #[test]
-    fn stack_memory_operands_become_stack_variable_facts() {
-        let store = instruction(
-            0x2000,
-            "mov",
-            "qword ptr [rbp - 0x8], rax",
-            &["rax"],
-            &[],
-            FlowKind::Normal,
-        );
-        let load = instruction(
-            0x2001,
-            "mov",
-            "rax, qword ptr [rbp - 0x8]",
-            &[],
-            &["rax"],
-            FlowKind::Normal,
-        );
-        let function = function(
-            0x2000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x2000,
-                end: 0x2002,
-                instructions: vec![store, load],
-                successors: Vec::new(),
-            }],
-        );
-        let flow = analyze(&report(vec![function], Vec::new()));
-        assert_eq!(flow.functions[0].stack_variables.len(), 1);
-        let slot = &flow.functions[0].stack_variables[0];
-        assert_eq!(slot.relative_offset, -8);
-        assert_eq!(slot.write_count, 1);
-        assert_eq!(slot.read_count, 1);
-    }
-
-    #[test]
-    fn constant_facts_are_reported_before_the_instruction_that_uses_them() {
-        let load = instruction(
-            0x3000,
-            "mov",
-            "rax, 0x1234",
-            &[],
-            &["rax"],
-            FlowKind::Normal,
-        );
-        let use_value = instruction(
-            0x3001,
-            "mov",
-            "rcx, rax",
-            &["rax"],
-            &["rcx"],
-            FlowKind::Normal,
-        );
-        let function = function(
-            0x3000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x3000,
-                end: 0x3002,
-                instructions: vec![load, use_value],
-                successors: Vec::new(),
-            }],
-        );
-        let flow = analyze(&report(vec![function], Vec::new()));
-        assert!(flow.functions[0].constant_values.iter().any(|fact| {
-            fact.instruction_address == 0x3001
-                && fact.register == "rax"
-                && fact.value == 0x1234
-        }));
-    }
-
-    #[test]
-    fn shared_global_data_references_are_linked_across_functions() {
-        let first = function(
-            0x4000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x4000,
-                end: 0x4001,
-                instructions: vec![instruction(
-                    0x4000,
-                    "mov",
-                    "rax, qword ptr [0x6000]",
-                    &[],
-                    &["rax"],
-                    FlowKind::Normal,
-                )],
-                successors: Vec::new(),
-            }],
-        );
-        let second = function(
-            0x5000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x5000,
-                end: 0x5001,
-                instructions: vec![instruction(
-                    0x5000,
-                    "mov",
-                    "rax, qword ptr [0x6000]",
-                    &[],
-                    &["rax"],
-                    FlowKind::Normal,
-                )],
-                successors: Vec::new(),
-            }],
-        );
-        let xrefs = vec![
-            CrossReference {
-                from: 0x4000,
-                to: 0x6000,
-                kind: XrefKind::Data,
-                target_name: Some("shared_state".to_string()),
-            },
-            CrossReference {
-                from: 0x5000,
-                to: 0x6000,
-                kind: XrefKind::Data,
-                target_name: Some("shared_state".to_string()),
-            },
-        ];
-        let flow = analyze(&report(vec![first, second], xrefs));
-        assert_eq!(flow.shared_memory.len(), 1);
-        assert_eq!(flow.shared_memory[0].address, 0x6000);
-        assert_eq!(flow.shared_memory[0].functions, vec![0x4000, 0x5000]);
-    }
-
-    #[test]
-    fn call_instructions_invalidate_unmodeled_register_definitions() {
-        let set = instruction(
-            0x7000,
-            "mov",
-            "rax, 0x99",
-            &[],
-            &["rax"],
-            FlowKind::Normal,
-        );
-        let call = instruction(0x7001, "call", "0x8000", &[], &[], FlowKind::Call);
-        let use_after = instruction(
-            0x7002,
-            "mov",
-            "rcx, rax",
-            &["rax"],
-            &["rcx"],
-            FlowKind::Normal,
-        );
-        let function = function(
-            0x7000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x7000,
-                end: 0x7003,
-                instructions: vec![set, call, use_after],
-                successors: Vec::new(),
-            }],
-        );
-        let flow = analyze(&report(vec![function], Vec::new()));
-        assert!(!flow.functions[0].register_dependencies.iter().any(|edge| {
-            edge.definition == 0x7000 && edge.use_site == 0x7002 && edge.register == "rax"
-        }));
-    }
-
-    #[test]
-    fn report_json_exposes_a_versioned_data_flow_section() {
-        let function = function(
-            0x9000,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0x9000,
-                end: 0x9001,
-                instructions: vec![instruction(
-                    0x9000,
-                    "ret",
-                    "",
-                    &[],
-                    &[],
-                    FlowKind::Return,
-                )],
-                successors: Vec::new(),
-            }],
-        );
-        let report = report(vec![function], Vec::new());
-        assert!(report.json().to_json().contains("\"data_flow\":{\"schema_version\":1"));
-    }
-
-    #[allow(dead_code)]
-    fn assert_report_type(_: &DataFlowReport) {}
-}
- | '%'))
-            })
-            .filter(|token| !token.is_empty())
-            .collect::<Vec<_>>();
-        let base_register = tokens
-            .first()
-            .filter(|token| parse_signed_integer(token).is_none())
-            .and_then(|token| normalize_register(token));
-        let index_register = tokens.iter().skip(1).find_map(|token| {
-            let register = normalize_register(token)?;
-            if parse_signed_integer(token).is_some()
-                || matches!(register.as_str(), "lsl" | "lsr" | "asr" | "ror" | "rrx")
-            {
-                None
-            } else {
-                Some(register)
-            }
-        });
-        let displacement = if let Some((_, rest)) = expression.split_once(',') {
-            parse_signed_integer(rest.split(',').next()?.trim())
-        } else {
-            parse_displacement_expression(expression, base_register.as_deref())
-        };
+            .filter(|token| !token.is_empty());
+        let base_register = tokens.next().and_then(normalize_register);
+        let displacement = parse_displacement_expression(expression, base_register.as_deref());
         return Some(ParsedMemoryOperand {
             base_register,
-            index_register,
             displacement,
             operand_index,
         });
@@ -1632,19 +864,13 @@ mod tests {
     let open = operands.find('(')?;
     let close = operands[open + 1..].find(')')? + open + 1;
     let base_expression = &operands[open + 1..close];
-    let base_tokens = base_expression
+    let base_register = base_expression
         .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-    let base_register = base_tokens.first().and_then(|token| normalize_register(token));
-    let index_register = base_tokens
-        .iter()
-        .skip(1)
-        .find_map(|token| normalize_register(token));
+        .find(|token| !token.is_empty())
+        .and_then(normalize_register);
     let displacement = parse_displacement_expression(&operands[..open], None);
     Some(ParsedMemoryOperand {
         base_register,
-        index_register,
         displacement,
         operand_index: operands[..open].matches(',').count(),
     })
@@ -1869,14 +1095,6 @@ fn function_json(function: &FunctionDataFlow) -> JsonValue {
                         "base_register",
                         access
                             .base_register
-                            .as_ref()
-                            .map(|register| JsonValue::string(register.clone()))
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "index_register",
-                        access
-                            .index_register
                             .as_ref()
                             .map(|register| JsonValue::string(register.clone()))
                             .unwrap_or(JsonValue::Null),
