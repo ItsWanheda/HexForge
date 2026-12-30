@@ -294,3 +294,66 @@ pub fn validate(
         findings,
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disasm::model::{DisasmArchitecture, Endianness};
+
+    fn empty_report() -> AnalysisReport {
+        AnalysisReport {
+            path: "d7-empty-fixture".into(),
+            format: "raw".into(),
+            architecture: DisasmArchitecture::X86_64,
+            endianness: Endianness::Little,
+            entrypoint: None,
+            functions: Vec::new(),
+            cross_references: Vec::new(),
+            diagnostics: Vec::new(),
+            limits_reached: false,
+        }
+    }
+
+    #[test]
+    fn empty_analysis_layers_validate_without_false_findings() {
+        let report = empty_report();
+        let data_flow = super::super::dataflow::analyze(&report);
+        let xrefs = super::super::xref::analyze(&report, &data_flow);
+        let confidence = super::super::confidence::analyze(&report, &data_flow, &xrefs);
+        let validation = validate(&report, &data_flow, &xrefs, &confidence);
+
+        assert!(validation.is_consistent());
+        assert_eq!(validation.summary.checked_functions, 0);
+        assert_eq!(validation.summary.checked_xrefs, 0);
+        assert_eq!(validation.summary.errors, 0);
+        assert!(validation.findings.is_empty());
+    }
+
+    #[test]
+    fn validation_json_exposes_versioned_consistency_and_counts() {
+        let report = empty_report();
+        let data_flow = super::super::dataflow::analyze(&report);
+        let xrefs = super::super::xref::analyze(&report, &data_flow);
+        let confidence = super::super::confidence::analyze(&report, &data_flow, &xrefs);
+        let validation = validate(&report, &data_flow, &xrefs, &confidence);
+        let json = validation.json().to_string();
+
+        assert!(json.contains("d7-cross-layer-v1"));
+        assert!(json.contains("\\\"is_consistent\\\":true"));
+        assert!(json.contains("\\\"checked_xrefs\\\":0"));
+    }
+
+    #[test]
+    fn validation_report_marks_resource_limited_analysis_as_partial() {
+        let mut report = empty_report();
+        report.limits_reached = true;
+        let data_flow = super::super::dataflow::analyze(&report);
+        let xrefs = super::super::xref::analyze(&report, &data_flow);
+        let confidence = super::super::confidence::analyze(&report, &data_flow, &xrefs);
+        let validation = validate(&report, &data_flow, &xrefs, &confidence);
+
+        assert!(validation.summary.truncated);
+        assert!(validation.is_consistent());
+    }
+}
