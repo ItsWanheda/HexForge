@@ -455,15 +455,35 @@ fn add_signed(base: u64, displacement: i64) -> Option<u64> {
     }
 }
 
+fn is_arm_condition_base(base: &str) -> bool {
+    let without_flag_update = base.strip_suffix('s').unwrap_or(base);
+    matches!(
+        base,
+        "b" | "bl" | "bal" | "bx" | "blx" | "bxj" | "bxns" | "blxns" | "cbz" | "cbnz"
+            | "tbb" | "tbh" | "eret"
+    ) || base.starts_with("rfe")
+        || base.starts_with("ldr")
+        || base.starts_with("ldm")
+        || base.starts_with("pop")
+        || matches!(
+            without_flag_update,
+            "adc" | "add" | "adr" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr" | "mov"
+                | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+        )
+}
+
 fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     const CONDITIONS: [&str; 16] = [
-        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
-        "le",
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
+        "gt", "le",
     ];
     CONDITIONS
         .iter()
-        .find_map(|condition| mnemonic.strip_suffix(*condition))
-        .filter(|base| !base.is_empty())
+        .find_map(|condition| {
+            mnemonic
+                .strip_suffix(*condition)
+                .filter(|base| is_arm_condition_base(base))
+        })
         .unwrap_or(mnemonic)
 }
 
@@ -551,6 +571,7 @@ fn classify_flow(
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
     ) {
         let arm_name = strip_arm_condition_suffix(&name);
+        let conditional_execution = arm_name != name;
         if matches!(arm_name, "bxj" | "eret")
             || arm_name.starts_with("rfe")
             || matches!(arm_name, "bxns" | "blxns")
@@ -560,8 +581,32 @@ fn classify_flow(
         if matches!(arm_name, "tbb" | "tbh") {
             return FlowKind::Jump;
         }
-        if arm_name == "bx" && (operand_text.contains("lr") || operand_text.contains("r14")) {
-            return FlowKind::Return;
+        if matches!(arm_name, "bl" | "blx") {
+            return FlowKind::Call;
+        }
+        if arm_name == "b" {
+            return if conditional_execution {
+                FlowKind::ConditionalJump
+            } else {
+                FlowKind::Jump
+            };
+        }
+        if matches!(arm_name, "cbz" | "cbnz") {
+            return FlowKind::ConditionalJump;
+        }
+        if arm_name == "bx" {
+            if operand_text.contains("lr") || operand_text.contains("r14") {
+                return if conditional_execution {
+                    FlowKind::ConditionalJump
+                } else {
+                    FlowKind::Return
+                };
+            }
+            return if conditional_execution {
+                FlowKind::ConditionalJump
+            } else {
+                FlowKind::Jump
+            };
         }
 
         let operands = operand_text.split(',').map(str::trim).collect::<Vec<_>>();
@@ -602,14 +647,26 @@ fn classify_flow(
                     .get(1)
                     .is_some_and(|source| matches!(*source, "lr" | "r14"))
             {
-                return FlowKind::Return;
+                return if conditional_execution {
+                    FlowKind::ConditionalJump
+                } else {
+                    FlowKind::Return
+                };
             }
             if arm_name.starts_with("pop")
                 || (arm_name.starts_with("ldm") && operand_text.contains("sp"))
             {
-                return FlowKind::Return;
+                return if conditional_execution {
+                    FlowKind::ConditionalJump
+                } else {
+                    FlowKind::Return
+                };
             }
-            return FlowKind::Jump;
+            return if conditional_execution {
+                FlowKind::ConditionalJump
+            } else {
+                FlowKind::Jump
+            };
         }
     }
     if architecture.is_mips()
@@ -870,7 +927,7 @@ mod tests {
         let thumb = DisasmArchitecture::Thumb;
         assert_eq!(
             classify_flow(arm, "bxeq", "r3", &["jump".to_string()]),
-            FlowKind::Jump
+            FlowKind::ConditionalJump
         );
         assert_eq!(
             classify_flow(arm, "blxne", "r3", &["call".to_string()]),
@@ -878,11 +935,11 @@ mod tests {
         );
         assert_eq!(
             classify_flow(arm, "ldrne", "pc, [r0]", &["jump".to_string()]),
-            FlowKind::Jump
+            FlowKind::ConditionalJump
         );
         assert_eq!(
             classify_flow(thumb, "popne", "{r4, pc}", &["jump".to_string()]),
-            FlowKind::Return
+            FlowKind::ConditionalJump
         );
         for mnemonic in ["bxns", "blxns", "rfeia", "rfedb", "eret"] {
             assert_eq!(
