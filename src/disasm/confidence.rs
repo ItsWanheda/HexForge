@@ -448,7 +448,7 @@ fn score_function(
     let mut corroborating_call_sites = BTreeSet::new();
     let mut callers = BTreeSet::new();
     let mut independent_callers = BTreeSet::new();
-    let mut heuristic_callers = BTreeSet::new();
+    let mut unanchored_callers = BTreeSet::new();
     for edge in &incoming {
         callers.extend(edge.source_functions.iter().copied());
         observed_call_sites.insert(edge.from);
@@ -497,14 +497,10 @@ fn score_function(
                 _ => {}
             }
         } else if source_site_is_valid {
-            if caller.source == "prologue-heuristic" {
-                heuristic_callers.insert(caller_address);
-            } else {
-                // A call-derived function can contain a valid call instruction,
-                // but its own discovery still depends on another call site.
-                // Keep it observable without treating it as independent evidence.
-                heuristic_callers.insert(caller_address);
-            }
+            // Heuristic, call-derived, and mismatched-entrypoint callers can
+            // contain valid call instructions without independently anchoring
+            // the caller function boundary.
+            unanchored_callers.insert(caller_address);
         }
     }
 
@@ -653,17 +649,17 @@ fn score_function(
             ),
         );
     }
-    if !heuristic_callers.is_empty() {
+    if !unanchored_callers.is_empty() {
         score.add(
-            "heuristic_only_incoming_callers",
+            "unanchored_incoming_callers",
             "caller_quality",
             EvidencePolarity::Limiting,
-            -(2 * heuristic_callers.len().min(3) as i16),
+            -(2 * unanchored_callers.len().min(3) as i16),
             6,
-            heuristic_callers.len(),
+            unanchored_callers.len(),
             format!(
                 "{} distinct heuristic or call-derived caller functions have decoded sites here; they are observed but not counted as independent corroboration",
-                heuristic_callers.len()
+                unanchored_callers.len()
             ),
         );
     }
@@ -1822,12 +1818,23 @@ mod tests {
             "prologue-heuristic",
             vec![instruction(0x2000, FlowKind::Call, Some(0x3000))],
         );
+        let caller_c = function(
+            0x2800,
+            "direct-call",
+            vec![instruction(0x2800, FlowKind::Call, Some(0x3000))],
+        );
         let callee = function(
             0x3000,
             "symbol",
             vec![instruction(0x3000, FlowKind::Return, None)],
         );
         let references = vec![
+            super::super::model::CrossReference {
+                from: 0x2800,
+                to: 0x3000,
+                kind: XrefKind::Call,
+                target_name: Some("fn_3000".to_string()),
+            },
             super::super::model::CrossReference {
                 from: 0x1000,
                 to: 0x3000,
@@ -1842,14 +1849,14 @@ mod tests {
             },
         ];
 
-        let output = confidence(&report(vec![caller_a, caller_b, callee], references));
+        let output = confidence(&report(vec![caller_a, caller_b, caller_c, callee], references));
         let finding = output.function(0x3000).unwrap();
-        assert_eq!(finding.incoming_call_site_count, 2);
+        assert_eq!(finding.incoming_call_site_count, 3);
         assert_eq!(finding.corroborating_call_site_count, 0);
-        assert_eq!(finding.observed_caller_count, 2);
+        assert_eq!(finding.observed_caller_count, 3);
         assert_eq!(finding.independent_caller_count, 0);
         assert!(finding.evidence.iter().any(|evidence| {
-            evidence.code == "heuristic_only_incoming_callers"
+            evidence.code == "unanchored_incoming_callers"
                 && evidence.polarity == EvidencePolarity::Limiting
         }));
         assert!(!finding.evidence.iter().any(|evidence| {
@@ -1944,6 +1951,45 @@ mod tests {
         let reference = output.reference(0x1000, 0x6000, XrefKind::Data).unwrap();
         assert!(!reference.evidence.iter().any(|evidence| {
             evidence.code == "instruction_flow_conflicts_with_reference_kind"
+        }));
+    }
+
+    #[test]
+    fn mismatched_entrypoint_sources_do_not_boost_reference_confidence() {
+        let caller = function(
+            0x1000,
+            "entry-point",
+            vec![instruction(0x1000, FlowKind::Call, Some(0x2000))],
+        );
+        let callee = function(
+            0x2000,
+            "entry-point",
+            vec![instruction(0x2000, FlowKind::Return, None)],
+        );
+        let mut input = report(
+            vec![caller, callee],
+            vec![super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x2000,
+                kind: XrefKind::Call,
+                target_name: None,
+            }],
+        );
+        input.entrypoint = Some(0x9000);
+        let output = confidence(&input);
+        let reference = output.reference(0x1000, 0x2000, XrefKind::Call).unwrap();
+
+        assert!(reference.evidence.iter().any(|evidence| {
+            evidence.code == "source_entrypoint_origin_mismatch"
+                && evidence.polarity == EvidencePolarity::Limiting
+        }));
+        assert!(reference.evidence.iter().any(|evidence| {
+            evidence.code == "target_function_entry_origin_mismatch"
+                && evidence.polarity == EvidencePolarity::Limiting
+        }));
+        assert!(!reference.evidence.iter().any(|evidence| {
+            evidence.code == "source_function_has_independent_origin"
+                || evidence.code == "target_function_has_authoritative_entry_origin"
         }));
     }
 
