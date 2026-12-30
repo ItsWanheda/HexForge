@@ -295,6 +295,15 @@ impl Workbench {
             .map_err(|error| WorkbenchError::Analysis(error.to_string()))?;
         let path = Path::new(&project.artifact().path);
         let result = self.analyze_path(path, &request)?;
+        let after = project
+            .verify_target()
+            .map_err(|error| WorkbenchError::Analysis(error.to_string()))?;
+        if !after.matches {
+            project.clear_analysis_snapshot();
+            return Err(WorkbenchError::Analysis(
+                "project target changed while analysis was running; the result was discarded".to_string(),
+            ));
+        }
         if let Some(report) = &result.disassembly {
             project
                 .set_analysis_snapshot(report, result.completed_passes.clone())
@@ -425,10 +434,67 @@ impl WorkbenchReport for AnalysisResult {
 #[cfg(test)]
 mod tests {
     use super::{AnalysisPass, AnalysisPipeline, AnalysisRequest, AnalysisResult, Workbench};
+    use crate::api::architecture::ImageMetadataArchitectureProvider;
     use crate::api::error::WorkbenchError;
+    use crate::api::loader::{ExecutableImageLoader, ImageLoadOptions, ImageLoader};
     use crate::api::report::WorkbenchReport;
+    use crate::api::model::ExecutableImage;
     use crate::disasm::model::DisasmArchitecture;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "hexforge-analysis-project-{}-{}",
+                std::process::id(),
+                NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct MutatingLoader {
+        target: PathBuf,
+    }
+
+    impl ImageLoader for MutatingLoader {
+        fn load_path(
+            &self,
+            path: &Path,
+            options: &ImageLoadOptions,
+        ) -> Result<ExecutableImage, WorkbenchError> {
+            let image = ExecutableImageLoader.load_path(path, options)?;
+            std::fs::write(&self.target, [0x90, 0xC3])
+                .map_err(|error| WorkbenchError::ImageLoad(error.to_string()))?;
+            Ok(image)
+        }
+
+        fn load_bytes(
+            &self,
+            source_name: &Path,
+            bytes: &[u8],
+            options: &ImageLoadOptions,
+        ) -> Result<ExecutableImage, WorkbenchError> {
+            ExecutableImageLoader.load_bytes(source_name, bytes, options)
+        }
+    }
 
     struct MarkerPass {
         id: &'static str,
@@ -539,6 +605,31 @@ mod tests {
         assert!(error
             .to_string()
             .contains("limits must all be greater than zero"));
+    }
+
+    #[test]
+    fn project_analysis_discards_snapshot_if_target_changes_during_loading() {
+        let directory = TestDirectory::new();
+        let target = directory.path("target.bin");
+        std::fs::write(&target, [0xC3]).unwrap();
+        let request = AnalysisRequest::raw(DisasmArchitecture::X86_64, 0x1000);
+        let mut project = crate::api::project::Project::create_for_file(
+            "concurrent target mutation",
+            &target,
+            crate::api::project::ProjectOptions::from_request(&request),
+        )
+        .unwrap();
+        let workbench = Workbench::new(
+            MutatingLoader {
+                target: target.clone(),
+            },
+            ImageMetadataArchitectureProvider,
+            AnalysisPipeline::standard(),
+        );
+
+        let error = workbench.analyze_project(&mut project).unwrap_err();
+        assert!(error.to_string().contains("changed while analysis was running"));
+        assert!(project.analysis_snapshot().is_none());
     }
 
     #[test]
