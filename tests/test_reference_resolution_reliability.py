@@ -231,7 +231,7 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
 
     def test_confidence_must_cover_every_resolved_edge(self) -> None:
         analysis = make_valid_analysis()
-        analysis["analysis_confidence"]["references"].pop()
+        analysis["analysis_confidence"]["references"].pop(0)
         analysis["analysis_confidence"]["summary"]["reference_count"] -= 1
         result = reference_resolution_metrics(analysis, "missing-confidence-edge")
         self.assertTrue(
@@ -266,19 +266,31 @@ class ReferenceResolutionMetricsTests(unittest.TestCase):
 
     def test_unknown_target_classification_is_counted_without_inventing_resolution(self) -> None:
         analysis = make_valid_analysis()
-        edge = analysis["cross_reference_analysis"]["edges"][3]
+        for edge in analysis["cross_reference_analysis"]["edges"]:
+            if edge["to"] == 0x5000:
+                edge["target_kind"] = "unknown"
+                edge["evidence"] = "dataflow_address_resolution"
         node = next(
             item for item in analysis["cross_reference_analysis"]["nodes"]
-            if item["address"] == edge["to"]
+            if item["address"] == 0x5000
         )
-        edge["target_kind"] = "unknown"
         node["kind"] = "unknown"
+        node["name"] = None
         for finding in analysis["analysis_confidence"]["references"]:
-            if finding["from"] == edge["from"] and finding["to"] == edge["to"]:
+            if finding["to"] == 0x5000:
                 finding["target_kind"] = "unknown"
+        for function in analysis["data_flow"]["functions"]:
+            for access in function["memory_accesses"]:
+                if access["target"] == 0x5000:
+                    access["symbol"] = None
+                    access["evidence"] = "constant_register"
+        for reference in analysis["cross_reference_analysis"]["shared_data_references"]:
+            reference["symbol"] = None
+        for reference in analysis["data_flow"]["shared_memory_relationships"]:
+            reference["symbol"] = None
         result = reference_resolution_metrics(analysis, "unknown-but-resolved-target")
         self.assertEqual(result["structural_issue_count"], 0)
-        self.assertEqual(result["unknown_target_reference_count"], 1)
+        self.assertEqual(result["unknown_target_reference_count"], 2)
         self.assertEqual(result["resolved_reference_count"], 5)
 
     def test_truncation_is_preserved_as_coverage_context(self) -> None:
