@@ -214,11 +214,6 @@ pub fn analyze(
         .collect::<Vec<_>>();
     function_findings.sort_by_key(|finding| finding.address);
 
-    let function_scores = function_findings
-        .iter()
-        .map(|finding| (finding.address, finding.score))
-        .collect::<BTreeMap<_, _>>();
-
     let function_map = report
         .functions
         .iter()
@@ -357,15 +352,17 @@ fn score_function(
         .collect::<Vec<_>>();
     let mut decoded_call_sites = BTreeSet::new();
     let mut propagated_call_sites = BTreeSet::new();
+    let mut all_call_sites = BTreeSet::new();
     let mut callers = BTreeSet::new();
     for edge in &incoming {
         callers.extend(edge.source_functions.iter().copied());
         match edge.evidence.as_str() {
             "constant_propagation" => {
-                decoded_call_sites.insert(edge.from);
+                all_call_sites.insert(edge.from);
                 propagated_call_sites.insert(edge.from);
             }
             "decoded_control_flow" => {
+                all_call_sites.insert(edge.from);
                 decoded_call_sites.insert(edge.from);
             }
             _ => {}
