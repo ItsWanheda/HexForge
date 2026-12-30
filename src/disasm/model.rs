@@ -390,8 +390,8 @@ pub struct Function {
 }
 
 impl Function {
-    /// A deterministic, source-based confidence score (0-100), not a probability.
-    /// Scores describe the strength of the boundary evidence available to this analyzer.
+    /// A source-origin prior retained for compatibility; it is not the D6
+    /// evidence-based confidence score. Use AnalysisReport::confidence_analysis().
     pub fn discovery_confidence_score(&self) -> u8 {
         match self.source.as_str() {
             "entry-point" => 100,
@@ -467,9 +467,12 @@ impl Function {
             ("address", JsonValue::U64(self.address)),
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
-            ("confidence", JsonValue::string(self.discovery_confidence())),
             (
-                "confidence_score",
+                "discovery_origin_prior",
+                JsonValue::string(self.discovery_confidence()),
+            ),
+            (
+                "discovery_origin_prior_score",
                 JsonValue::U64(u64::from(self.discovery_confidence_score())),
             ),
             (
@@ -635,16 +638,31 @@ impl AnalysisReport {
         super::xref::analyze(self, &data_flow)
     }
 
-    /// Build an interprocedural call graph from resolved call and import references.
+    /// Build a transparent D6 evidence-based confidence report.
+    pub fn confidence_analysis(&self) -> super::confidence::AnalysisConfidenceReport {
+        let data_flow = self.data_flow();
+        let cross_references = super::xref::analyze(self, &data_flow);
+        super::confidence::analyze(self, &data_flow, &cross_references)
+    }
+
+    /// Build an interprocedural call graph with D6 function-boundary confidence.
     pub fn call_graph(&self) -> super::callgraph::CallGraphReport {
-        let cross_references = self.cross_reference_analysis();
-        super::callgraph::analyze(self, &cross_references)
+        let data_flow = self.data_flow();
+        let cross_references = super::xref::analyze(self, &data_flow);
+        let confidence = super::confidence::analyze(self, &data_flow, &cross_references);
+        super::callgraph::analyze_with_confidence(self, &cross_references, &confidence)
     }
 
     pub fn json(&self) -> JsonValue {
         let data_flow = self.data_flow();
         let cross_reference_analysis = super::xref::analyze(self, &data_flow);
-        let call_graph = super::callgraph::analyze(self, &cross_reference_analysis);
+        let analysis_confidence =
+            super::confidence::analyze(self, &data_flow, &cross_reference_analysis);
+        let call_graph = super::callgraph::analyze_with_confidence(
+            self,
+            &cross_reference_analysis,
+            &analysis_confidence,
+        );
         JsonValue::object([
             ("schema_version", JsonValue::string("1")),
             ("command", JsonValue::string("disasm")),
@@ -682,6 +700,7 @@ impl AnalysisReport {
                 JsonValue::array(self.cross_references.iter().map(CrossReference::json)),
             ),
             ("cross_reference_analysis", cross_reference_analysis.json()),
+            ("analysis_confidence", analysis_confidence.json()),
             ("call_graph", call_graph.json()),
             ("data_flow", data_flow.json()),
             (
@@ -715,11 +734,19 @@ impl AnalysisReport {
         ));
         let data_flow = self.data_flow();
         let cross_reference_analysis = super::xref::analyze(self, &data_flow);
-        let call_graph = super::callgraph::analyze(self, &cross_reference_analysis);
+        let analysis_confidence =
+            super::confidence::analyze(self, &data_flow, &cross_reference_analysis);
+        let call_graph = super::callgraph::analyze_with_confidence(
+            self,
+            &cross_reference_analysis,
+            &analysis_confidence,
+        );
         output.push_str("\nData-flow intelligence\n");
         output.push_str(&data_flow.text_summary());
         output.push_str("\nCross-reference intelligence\n");
         output.push_str(&cross_reference_analysis.text_summary());
+        output.push_str("\nEvidence-based confidence\n");
+        output.push_str(&analysis_confidence.text_summary());
         output.push_str("\nCall-graph intelligence\n");
         output.push_str(&call_graph.text_summary());
         for function in &self.functions {
