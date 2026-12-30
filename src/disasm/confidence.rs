@@ -759,16 +759,19 @@ fn score_function(
         }
     }
 
-    let declared_extent_consistent = function.declared_size.map(|size| {
-        size > 0
-            && function
-                .address
-                .checked_add(size)
-                .is_some_and(|declared_end| {
-                    function
-                        .decoded_end_address()
-                        .is_some_and(|decoded_end| decoded_end <= declared_end)
-                })
+    let declared_extent_consistent = function.declared_size.and_then(|size| {
+        if size == 0 {
+            return Some(false);
+        }
+        let Some(declared_end) = function.address.checked_add(size) else {
+            return Some(false);
+        };
+        let Some(decoded_end) = function.decoded_end_address() else {
+            // No observed decoded extent means the declaration cannot yet be
+            // confirmed or contradicted.
+            return None;
+        };
+        Some(decoded_end <= declared_end)
     });
     if let Some(consistent) = declared_extent_consistent {
         if consistent {
@@ -1557,6 +1560,19 @@ mod tests {
         assert!(invalid_score.evidence.iter().any(|evidence| {
             evidence.code == "invalid_or_inconsistent_instructions"
                 || evidence.code == "declared_size_conflicts_with_decoded_extent"
+        }));
+    }
+
+    #[test]
+    fn missing_decoded_extent_does_not_contradict_declared_function_size() {
+        let mut candidate = function(0x4000, "symbol", Vec::new());
+        candidate.declared_size = Some(0x40);
+        let output = confidence(&report(vec![candidate], Vec::new()));
+        let finding = output.function(0x4000).unwrap();
+
+        assert_eq!(finding.declared_extent_consistent, None);
+        assert!(!finding.evidence.iter().any(|evidence| {
+            evidence.code == "declared_size_conflicts_with_decoded_extent"
         }));
     }
 
