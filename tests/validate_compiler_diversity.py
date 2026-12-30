@@ -209,8 +209,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
     totals = {
         "block_count": 0, "edge_count": 0, "instruction_count": 0,
         "reachable_block_count": 0, "unreachable_block_count": 0,
-        "dangling_successor_count": 0, "unresolved_indirect_branch_count": 0,
-        "unresolved_indirect_call_count": 0, "direct_control_transfer_count": 0,
+        "dangling_successor_count": 0, "unresolved_branch_target_count": 0,
+        "unresolved_call_target_count": 0, "direct_control_transfer_count": 0,
         "multi_successor_block_count": 0, "trap_instruction_count": 0,
         "unknown_edge_count": 0,
     }
@@ -410,8 +410,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
             "successor_targets_not_in_function_cfg_examples": dangling_examples,
             "flow_counts": dict(sorted(flow_counts.items())),
             "edge_kind_counts": dict(sorted(edge_counts.items())),
-            "unresolved_indirect_branch_count": unresolved_branches,
-            "unresolved_indirect_call_count": unresolved_calls,
+            "unresolved_branch_target_count": unresolved_branches,
+            "unresolved_call_target_count": unresolved_calls,
             "direct_control_transfer_count": direct_transfers,
             "multi_successor_dispatch_candidate_count": multi_successor,
             "trap_instruction_count": traps, "unknown_edge_count": unknown_edges,
@@ -423,8 +423,8 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         totals["reachable_block_count"] += len(reachable)
         totals["unreachable_block_count"] += len(unreachable)
         totals["dangling_successor_count"] += dangling_count
-        totals["unresolved_indirect_branch_count"] += unresolved_branches
-        totals["unresolved_indirect_call_count"] += unresolved_calls
+        totals["unresolved_branch_target_count"] += unresolved_branches
+        totals["unresolved_call_target_count"] += unresolved_calls
         totals["direct_control_transfer_count"] += direct_transfers
         totals["multi_successor_block_count"] += multi_successor
         totals["trap_instruction_count"] += traps
@@ -748,13 +748,13 @@ def main() -> int:
                     "unreachable_block_count_delta": (
                         current_cfg["unreachable_block_count"] - baseline_cfg["unreachable_block_count"]
                     ),
-                    "unresolved_indirect_branch_count_delta": (
-                        current_cfg["unresolved_indirect_branch_count"]
-                        - baseline_cfg["unresolved_indirect_branch_count"]
+                    "unresolved_branch_target_count_delta": (
+                        current_cfg["unresolved_branch_target_count"]
+                        - baseline_cfg["unresolved_branch_target_count"]
                     ),
-                    "unresolved_indirect_call_count_delta": (
-                        current_cfg["unresolved_indirect_call_count"]
-                        - baseline_cfg["unresolved_indirect_call_count"]
+                    "unresolved_call_target_count_delta": (
+                        current_cfg["unresolved_call_target_count"]
+                        - baseline_cfg["unresolved_call_target_count"]
                     ),
                     "multi_successor_block_count_delta": (
                         current_cfg["multi_successor_block_count"]
@@ -797,7 +797,7 @@ def main() -> int:
         "results": records,
         "interpretation": (
             "Each compiler/optimization profile is analyzed independently. CFG structural "
-            "invariants are checked; reachability gaps, unresolved indirect transfers, and "
+            "invariants are checked; reachability gaps, unresolved branch/call targets, and "
             "optimization-driven graph changes are reported without being treated as semantic "
             "failures. D7 consistency does not prove source-level control-flow equivalence."
         ),
