@@ -209,7 +209,12 @@ Every feature must include:
 - Adds 15 focused D9.7 regression cases and O0 compiler-profile deltas for direct-transfer/xref links, call-graph topology, recursion, reachability, unresolved calls, missing sites, and D7 findings/errors/warnings.
 - **Evidence boundary:** the validator measures internal report consistency; it does not establish source-level semantic correctness or whole-program completeness. D9.7 tests and compiler/optimization runs have not been executed in this implementation pass.
 
-### Remaining D9 sequence (planned)
-- **D9.8 — Regression corpus:** establish independently labelled cross-architecture/compiler fixtures and preserve reproducible regression cases.
+### D9.8 — Regression corpus (implemented; execution evidence pending)
+- Added a SHA-256-pinned, source-labelled C regression fixture and versioned manifest covering exported function symbols, one explicit closed-world direct-call edge, exported data symbols, and a NUL-terminated string.
+- Added a manifest/build/evaluation runner that records compiler provenance and binary hashes, builds only the declared O0/no-LTO profile, analyzes outputs statically, and computes only defensible precision/recall metrics. Function/data precision is withheld for non-closed-world inventories; call precision is restricted to explicitly closed-world source functions; truncated xrefs yield incomplete coverage.
+- Added 23 focused tests for manifest/path/hash integrity, label validation, symbol decoration, positive/negative call-edge cases, data/string labels, truncation, and malformed report handling.
+- **Evidence boundary:** implementation and tests are committed, but the tests and an actual compiler/HexForge run have not been executed in this pass. The current fixture is portable C with source-level labels, not a byte-exact machine-code corpus. No architecture/compiler is newly claimed as validated without a run report.
+
+### Remaining D9 sequence
 - **D9.9 — Performance and resource behavior:** measure runtime, memory, scaling, limits, and graceful partial-analysis behavior on bounded and adversarial inputs.
 - **D9.10 — Reliability reporting:** produce a consolidated report separating verified invariants, observed coverage, unresolved cases, unsupported configurations, and execution evidence.
