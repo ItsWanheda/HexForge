@@ -809,6 +809,13 @@ mod tests {
         assert_eq!(graph.import_edge_count, 1);
         assert_eq!(graph.callees_of(0x1000), vec![0x2000]);
         assert_eq!(graph.callers_of(0x2000), vec![0x1000, 0x3000]);
+        let caller_node = graph.nodes.iter().find(|node| node.address == 0x1000).unwrap();
+        let d6 = report.confidence_analysis();
+        assert_eq!(caller_node.confidence_score, d6.function(0x1000).map(|finding| finding.score));
+        assert_eq!(
+            caller_node.confidence_level.as_deref(),
+            d6.function(0x1000).map(|finding| finding.level.label())
+        );
         assert!(graph.nodes.iter().any(|node| {
             node.address == 0x5000
                 && node.kind == CallGraphNodeKind::Import
