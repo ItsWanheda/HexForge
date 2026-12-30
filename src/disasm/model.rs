@@ -537,6 +537,9 @@ impl CrossReference {
 pub struct DataSymbol {
     pub address: u64,
     pub name: String,
+    /// Byte length for bounded data objects such as recovered strings.
+    /// Import addresses and symbols without a known extent use None.
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
