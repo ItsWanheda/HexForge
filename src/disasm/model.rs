@@ -398,7 +398,7 @@ impl Function {
             "symbol" | "symbol-call" | "symbol-indirect-call" => 96,
             "user-entry" => 92,
             "cfg-constant-indirect-call" => 88,
-            "direct-call" | "indirect-register-call" => 82,
+            "direct-call" | "indirect-register-call" | "mips-r6-conditional-compact-call" => 82,
             "prologue-heuristic" => 42,
             _ => 0,
         }
@@ -421,7 +421,9 @@ impl Function {
                 vec!["symbol-backed function target", "decoded call reference"]
             }
             "user-entry" => vec!["explicit user-supplied entry address"],
-            "direct-call" => vec!["decoded direct call target"],
+            "direct-call" | "mips-r6-conditional-compact-call" => {
+                vec!["decoded direct/conditional compact-call target"]
+            }
             "indirect-register-call" => {
                 vec!["indirect call target resolved from tracked register constants"]
             }
