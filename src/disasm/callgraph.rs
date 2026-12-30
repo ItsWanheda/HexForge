@@ -224,13 +224,14 @@ impl CallGraphReport {
             ) {
                 continue;
             }
-            let target_kind = match reference.kind {
-                XrefKind::Import | _ if reference.target_kind == ReferenceNodeKind::Import => {
-                    CallGraphNodeKind::Import
-                }
-                XrefKind::Import => CallGraphNodeKind::Import,
-                _ if reference.target_function.is_some() => CallGraphNodeKind::Function,
-                _ => CallGraphNodeKind::UnresolvedTarget,
+            let target_kind = if reference.target_function.is_some() {
+                CallGraphNodeKind::Function
+            } else if reference.kind == XrefKind::Import
+                || reference.target_kind == ReferenceNodeKind::Import
+            {
+                CallGraphNodeKind::Import
+            } else {
+                CallGraphNodeKind::UnresolvedTarget
             };
 
             if target_kind != CallGraphNodeKind::Function {
@@ -814,9 +815,8 @@ mod tests {
         let xrefs = super::super::xref::analyze(&report, &data_flow);
         let graph = analyze(&report, &xrefs);
 
-        assert_eq!(graph.unresolved_call_sites.len(), 2);
+        assert_eq!(graph.unresolved_call_sites.len(), 1);
         assert!(graph.unresolved_call_sites.iter().any(|call| call.instruction_address == 0x4000));
-        assert!(graph.unresolved_call_sites.iter().any(|call| call.instruction_address == 0x1002));
         assert!(!graph.edges.iter().any(|edge| edge.from == 0x4000));
     }
 
