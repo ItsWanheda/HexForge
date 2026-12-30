@@ -84,17 +84,23 @@ def build_report(root: Path, corpus_path: Path | None,
     performance, performance_meta = load_json(performance_path, "performance")
 
     corpus_result = check_artifact(
-        corpus, corpus_meta, "d9.8-regression-corpus-v1", "corpus"
+        corpus, corpus_meta, "d9.8-independent-source-labels-v1", "corpus"
     )
     compiler_result = check_artifact(
-        compiler, compiler_meta, "d9-compiler-diversity-v1", "compiler"
+        compiler, compiler_meta, "d9-cross-layer-consistency-v1", "compiler"
     )
     performance_result = check_artifact(
         performance, performance_meta, "d9.9-performance-resource-v1", "performance"
     )
 
     corpus_summary = corpus.get("summary", {}) if corpus else {}
-    compiler_summary = compiler.get("summary", {}) if compiler else {}
+    compiler_summary = ({
+        "compiler_count": compiler.get("compiler_count"),
+        "profile_count": compiler.get("profile_count"),
+        "validated_profile_count": compiler.get("validated_profile_count"),
+        "unsupported_profile_count": compiler.get("unsupported_profile_count"),
+        "failed_profile_count": compiler.get("failed_profile_count"),
+    } if compiler else {})
     performance_summary = performance.get("summary", {}) if performance else {}
 
     # These are implementation records, not proof of executed behavior.
