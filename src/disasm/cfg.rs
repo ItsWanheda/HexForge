@@ -3129,6 +3129,31 @@ fn form_basic_blocks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn data_reference_into_string_extent_resolves_and_is_not_an_import() {
+        let symbols = vec![DataSymbol {
+            address: 0x5000,
+            name: "string:application configuration".to_string(),
+            size: Some(31),
+        }];
+        let reference = find_data_symbol_at(&symbols, 0x5008).unwrap();
+        assert_eq!(reference.address, 0x5000);
+        assert!(reference.name.starts_with("string:"));
+        assert!(find_import_symbol_at(&symbols, 0x5008).is_none());
+    }
+
+    #[test]
+    fn import_lookup_requires_exact_iat_address() {
+        let symbols = vec![DataSymbol {
+            address: 0x6000,
+            name: "KERNEL32.dll!CreateFileW".to_string(),
+            size: None,
+        }];
+        assert!(find_import_symbol_at(&symbols, 0x6000).is_some());
+        assert!(find_import_symbol_at(&symbols, 0x6001).is_none());
+    }
+
+
     use super::{
         analyze_image, build_function, form_basic_blocks, FunctionBuildContext, FunctionSeed,
     };
