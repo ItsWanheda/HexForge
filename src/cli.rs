@@ -98,13 +98,13 @@ pub enum Commands {
         #[arg(long, default_value_t = 0)]
         slice_index: usize,
         /// Maximum functions to analyze.
-        #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(usize).range(1..=16384))]
+        #[arg(long, default_value_t = 512)]
         max_functions: usize,
         /// Maximum basic blocks to retain.
-        #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(usize).range(1..=65536))]
+        #[arg(long, default_value_t = 8192)]
         max_blocks: usize,
         /// Maximum instructions to decode.
-        #[arg(long, default_value_t = 250000, value_parser = clap::value_parser!(usize).range(1..=2000000))]
+        #[arg(long, default_value_t = 250000)]
         max_instructions: usize,
         /// Decompilation backend: auto uses Ghidra when available, otherwise native.
         #[arg(long, value_enum, default_value = "auto")]

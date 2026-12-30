@@ -1,5 +1,6 @@
 //! CLI entry point for native and Ghidra-backed decompilation.
 
+use crate::api::{AnalysisRequest, ImageLoadOptions};
 use crate::api::{
     DecompileHints, GhidraDecompiler, IlStage, NativeDecompiler, Project, ProjectStore,
     PrototypeHint, Workbench,
@@ -7,7 +8,6 @@ use crate::api::{
 use crate::cli::{DecompileOutput, DecompilerEngineChoice, DisasmArch, Endian};
 use crate::disasm::model::AnalysisLimits;
 use crate::formats::model::Endianness;
-use crate::api::{AnalysisRequest, ImageLoadOptions};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,20 @@ pub struct DecompileOptions {
 }
 
 pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn Error>> {
-    let mut project = options.project.as_deref().map(ProjectStore::load).transpose()?;
+    if !(1..=16_384).contains(&options.max_functions) {
+        return Err("--max-functions must be between 1 and 16,384".into());
+    }
+    if !(1..=65_536).contains(&options.max_blocks) {
+        return Err("--max-blocks must be between 1 and 65,536".into());
+    }
+    if !(1..=2_000_000).contains(&options.max_instructions) {
+        return Err("--max-instructions must be between 1 and 2,000,000".into());
+    }
+    let mut project = options
+        .project
+        .as_deref()
+        .map(ProjectStore::load)
+        .transpose()?;
     let input = match (options.file, project.as_ref()) {
         (Some(file), Some(project)) => {
             let selected = std::fs::canonicalize(&file)?;
@@ -84,13 +97,17 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
     if let Some(project) = project.as_mut() {
         let after = project.verify_target()?;
         if !after.matches {
-            return Err("project target changed during analysis; decompilation was discarded".into());
+            return Err(
+                "project target changed during analysis; decompilation was discarded".into(),
+            );
         }
         if let Some(disassembly) = analysis.disassembly.as_ref() {
             project.set_analysis_snapshot(disassembly, analysis.completed_passes.clone())?;
         }
     }
-    let analysis_report = analysis.disassembly.as_ref()
+    let analysis_report = analysis
+        .disassembly
+        .as_ref()
         .ok_or("the selected analysis pipeline did not produce a disassembly report")?;
 
     let wants_il = !matches!(options.output, DecompileOutput::C);
@@ -99,7 +116,11 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
     }
 
     let hints = project.as_ref().map(project_hints).unwrap_or_default();
-    let selected_engine = if wants_il { DecompilerEngineChoice::Native } else { options.engine };
+    let selected_engine = if wants_il {
+        DecompilerEngineChoice::Native
+    } else {
+        options.engine
+    };
     let mut report = match selected_engine {
         DecompilerEngineChoice::Native => NativeDecompiler.decompile(analysis_report, &hints),
         DecompilerEngineChoice::Ghidra => {
@@ -112,27 +133,31 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
                 options.timeout_seconds,
             )?
         }
-        DecompilerEngineChoice::Auto => match GhidraDecompiler::discover(options.ghidra_headless.as_deref()) {
-            Ok(ghidra) => match ghidra.decompile(
-                &input,
-                analysis_report,
-                options.function_address,
-                request.limits.max_functions,
-                options.timeout_seconds,
-            ) {
-                Ok(report) => report,
+        DecompilerEngineChoice::Auto => {
+            match GhidraDecompiler::discover(options.ghidra_headless.as_deref()) {
+                Ok(ghidra) => match ghidra.decompile(
+                    &input,
+                    analysis_report,
+                    options.function_address,
+                    request.limits.max_functions,
+                    options.timeout_seconds,
+                ) {
+                    Ok(report) => report,
+                    Err(error) => {
+                        let mut report = NativeDecompiler.decompile(analysis_report, &hints);
+                        report.diagnostics.push(format!("automatic Ghidra decompilation failed; native IL was used instead: {error}"));
+                        report
+                    }
+                },
                 Err(error) => {
                     let mut report = NativeDecompiler.decompile(analysis_report, &hints);
-                    report.diagnostics.push(format!("automatic Ghidra decompilation failed; native IL was used instead: {error}"));
+                    report.diagnostics.push(format!(
+                        "Ghidra was not available; native IL was used instead: {error}"
+                    ));
                     report
                 }
-            },
-            Err(error) => {
-                let mut report = NativeDecompiler.decompile(analysis_report, &hints);
-                report.diagnostics.push(format!("Ghidra was not available; native IL was used instead: {error}"));
-                report
             }
-        },
+        }
     };
 
     if let Some(project) = project.as_mut() {
@@ -142,15 +167,21 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
         }
     }
     if let Some(address) = options.function_address {
-        report.functions.retain(|function| function.address == address);
+        report
+            .functions
+            .retain(|function| function.address == address);
         if report.functions.is_empty() {
-            return Err(format!("no decompilation result was produced for function 0x{address:X}").into());
+            return Err(
+                format!("no decompilation result was produced for function 0x{address:X}").into(),
+            );
         }
     }
 
     if let Some(project) = project.as_mut() {
         project.set_decompilation_snapshot(&report)?;
-        let project_path = options.project.as_deref()
+        let project_path = options
+            .project
+            .as_deref()
             .ok_or("internal error: project session has no storage path")?;
         ProjectStore::save(project_path, project)?;
     }
@@ -178,13 +209,18 @@ fn project_hints(project: &Project) -> DecompileHints {
         hints.labels.insert(label.address, label.name.clone());
     }
     for prototype in &project.annotations().prototypes {
-        hints.prototypes.insert(prototype.address, PrototypeHint {
-            calling_convention: prototype.calling_convention.clone(),
-            return_type: prototype.return_type.clone(),
-            parameters: prototype.parameters.iter().map(|parameter| {
-                (parameter.name.clone(), parameter.type_name.clone())
-            }).collect(),
-        });
+        hints.prototypes.insert(
+            prototype.address,
+            PrototypeHint {
+                calling_convention: prototype.calling_convention.clone(),
+                return_type: prototype.return_type.clone(),
+                parameters: prototype
+                    .parameters
+                    .iter()
+                    .map(|parameter| (parameter.name.clone(), parameter.type_name.clone()))
+                    .collect(),
+            },
+        );
     }
     hints
 }

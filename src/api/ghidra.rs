@@ -4,9 +4,7 @@
 //! image and exports decompiler C text; the original binary is never executed or
 //! modified. The adapter is optional and is not a build-time dependency.
 
-use crate::api::decompiler::{
-    DecompilationReport, DecompiledFunction, DECOMPILER_SCHEMA_VERSION,
-};
+use crate::api::decompiler::{DecompilationReport, DecompiledFunction, DECOMPILER_SCHEMA_VERSION};
 use crate::disasm::model::AnalysisReport;
 use std::env;
 use std::error::Error;
@@ -59,7 +57,9 @@ impl GhidraDecompiler {
             for name in names {
                 let candidate = directory.join(name);
                 if candidate.is_file() {
-                    return Ok(Self { headless: candidate });
+                    return Ok(Self {
+                        headless: candidate,
+                    });
                 }
             }
         }
@@ -121,25 +121,30 @@ impl GhidraDecompiler {
         let max_functions = max_functions.to_string();
         let timeout_arg = per_function_timeout;
 
-        let mut command = launcher_command(&self.headless, &[
-            workspace.path.as_os_str(),
-            OsStr::new("hexforge_tmp"),
-            OsStr::new("-import"),
-            path.as_os_str(),
-            OsStr::new("-overwrite"),
-            OsStr::new("-analysisTimeoutPerFile"),
-            OsStr::new(&timeout_seconds.to_string()),
-            OsStr::new("-scriptPath"),
-            script_directory.as_os_str(),
-            OsStr::new("-postScript"),
-            OsStr::new("HexForgeDecompile.java"),
-            output_path.as_os_str(),
-            OsStr::new(&requested_address),
-            OsStr::new(&max_functions),
-            OsStr::new(&timeout_arg),
-            OsStr::new("-deleteProject"),
-        ]);
-        command.stdout(Stdio::from(stdout_file)).stderr(Stdio::from(stderr_file));
+        let mut command = launcher_command(
+            &self.headless,
+            &[
+                workspace.path.as_os_str(),
+                OsStr::new("hexforge_tmp"),
+                OsStr::new("-import"),
+                path.as_os_str(),
+                OsStr::new("-overwrite"),
+                OsStr::new("-analysisTimeoutPerFile"),
+                OsStr::new(&timeout_seconds.to_string()),
+                OsStr::new("-scriptPath"),
+                script_directory.as_os_str(),
+                OsStr::new("-deleteProject"),
+                OsStr::new("-postScript"),
+                OsStr::new("HexForgeDecompile.java"),
+                output_path.as_os_str(),
+                OsStr::new(&requested_address),
+                OsStr::new(&max_functions),
+                OsStr::new(&timeout_arg),
+            ],
+        );
+        command
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file));
         let mut child = command.spawn().map_err(|error| {
             GhidraError(format!(
                 "could not launch Ghidra at '{}': {error}",
@@ -217,7 +222,11 @@ fn launcher_command(headless: &Path, arguments: &[&OsStr]) -> Command {
     #[cfg(windows)]
     {
         if matches!(
-            headless.extension().and_then(OsStr::to_str).map(str::to_ascii_lowercase).as_deref(),
+            headless
+                .extension()
+                .and_then(OsStr::to_str)
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
             Some("bat" | "cmd")
         ) {
             let mut line = cmd_quote(headless.as_os_str());
@@ -299,7 +308,9 @@ fn read_bounded(path: &Path, maximum: u64) -> Result<String, GhidraError> {
     }
     let file = File::open(path).map_err(io_error)?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(maximum + 1).read_to_end(&mut bytes).map_err(io_error)?;
+    file.take(maximum + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
     if bytes.len() as u64 > maximum {
         return Err(GhidraError(format!(
             "Ghidra output exceeded the {} byte limit",
@@ -331,10 +342,8 @@ impl TemporaryWorkspace {
     fn create() -> Result<Self, GhidraError> {
         for _ in 0..32 {
             let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
-            let path = env::temp_dir().join(format!(
-                "hexforge-ghidra-{}-{sequence}",
-                std::process::id()
-            ));
+            let path =
+                env::temp_dir().join(format!("hexforge-ghidra-{}-{sequence}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -368,28 +377,42 @@ fn parse_ghidra_output(text: &str) -> Result<Vec<DecompiledFunction>, GhidraErro
             let mut fields = header.splitn(2, '\t');
             let address_text = fields.next().unwrap_or_default();
             let name = fields.next().unwrap_or("sub_unknown").to_string();
-            let address = u64::from_str_radix(address_text.trim_start_matches("0x"), 16)
-                .map_err(|_| GhidraError(format!("Ghidra emitted an invalid function address: {address_text}")))?;
+            let address =
+                u64::from_str_radix(address_text.trim_start_matches("0x"), 16).map_err(|_| {
+                    GhidraError(format!(
+                        "Ghidra emitted an invalid function address: {address_text}"
+                    ))
+                })?;
             current = Some((address, name, String::new()));
             code.clear();
             in_code = false;
         } else if line == "HEXFORGE_CODE_BEGIN" {
             if current.is_none() || in_code {
-                return Err(GhidraError("Ghidra output had an unexpected code-begin marker".to_string()));
+                return Err(GhidraError(
+                    "Ghidra output had an unexpected code-begin marker".to_string(),
+                ));
             }
             in_code = true;
         } else if line == "HEXFORGE_CODE_END" {
             if current.is_none() || !in_code {
-                return Err(GhidraError("Ghidra output had an unexpected code-end marker".to_string()));
+                return Err(GhidraError(
+                    "Ghidra output had an unexpected code-end marker".to_string(),
+                ));
             }
             in_code = false;
         } else if line == "HEXFORGE_FUNCTION_END" {
             if in_code {
-                return Err(GhidraError("Ghidra function ended before its code block was closed".to_string()));
+                return Err(GhidraError(
+                    "Ghidra function ended before its code block was closed".to_string(),
+                ));
             }
             if let Some((address, name, _)) = current.take() {
                 let first_line = code.lines().next().unwrap_or_default().trim().to_string();
-                let signature = if first_line.contains('(') { first_line } else { format!("/* Ghidra function: {name} */") };
+                let signature = if first_line.contains('(') {
+                    first_line
+                } else {
+                    format!("/* Ghidra function: {name} */")
+                };
                 let pseudocode = format!("{}\n", code.trim_end());
                 functions.push(DecompiledFunction {
                     address,
@@ -404,7 +427,9 @@ fn parse_ghidra_output(text: &str) -> Result<Vec<DecompiledFunction>, GhidraErro
                     diagnostics: Vec::new(),
                 });
             } else {
-                return Err(GhidraError("Ghidra output had an unmatched function-end marker".to_string()));
+                return Err(GhidraError(
+                    "Ghidra output had an unmatched function-end marker".to_string(),
+                ));
             }
         } else if in_code {
             code.push_str(line);
@@ -412,7 +437,9 @@ fn parse_ghidra_output(text: &str) -> Result<Vec<DecompiledFunction>, GhidraErro
         }
     }
     if current.is_some() || in_code {
-        return Err(GhidraError("Ghidra output ended with incomplete function markers".to_string()));
+        return Err(GhidraError(
+            "Ghidra output ended with incomplete function markers".to_string(),
+        ));
     }
     Ok(functions)
 }
@@ -449,7 +476,8 @@ mod tests {
     fn rejects_incomplete_headless_output() {
         assert!(parse_ghidra_output(
             "HEXFORGE_FUNCTION_BEGIN\t401000\tentry\nHEXFORGE_CODE_BEGIN\nint entry(void) {}\n"
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[cfg(unix)]
@@ -524,8 +552,9 @@ mod tests {
 
     #[test]
     fn rejects_missing_explicit_launcher() {
-        assert!(GhidraDecompiler::discover(Some(std::path::Path::new(
-            "missing-ghidra-launcher"
-        ))).is_err());
+        assert!(
+            GhidraDecompiler::discover(Some(std::path::Path::new("missing-ghidra-launcher")))
+                .is_err()
+        );
     }
 }
