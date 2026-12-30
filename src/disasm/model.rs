@@ -654,6 +654,14 @@ impl AnalysisReport {
         super::confidence::analyze(self, &data_flow, &cross_references)
     }
 
+    /// Validate consistency between decoded instructions, data flow, xrefs and D6 confidence.
+    pub fn validation_report(&self) -> super::validation::AnalysisValidationReport {
+        let data_flow = self.data_flow();
+        let cross_references = super::xref::analyze(self, &data_flow);
+        let confidence = super::confidence::analyze(self, &data_flow, &cross_references);
+        super::validation::validate(self, &data_flow, &cross_references, &confidence)
+    }
+
     /// Build an interprocedural call graph with D6 function-boundary confidence.
     pub fn call_graph(&self) -> super::callgraph::CallGraphReport {
         let data_flow = self.data_flow();
@@ -710,6 +718,12 @@ impl AnalysisReport {
             ),
             ("cross_reference_analysis", cross_reference_analysis.json()),
             ("analysis_confidence", analysis_confidence.json()),
+            ("analysis_validation", super::validation::validate(
+                self,
+                &data_flow,
+                &cross_reference_analysis,
+                &analysis_confidence,
+            ).json()),
             ("call_graph", call_graph.json()),
             ("data_flow", data_flow.json()),
             (
