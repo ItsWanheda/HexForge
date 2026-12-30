@@ -206,6 +206,13 @@ class RegressionCorpusEvaluationTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["function_symbols"]["false_negatives"], ["g"])
 
+    def test_named_function_without_entry_address_is_not_a_true_positive(self) -> None:
+        self.analysis["functions"][0].pop("address")
+        result = corpus.evaluate_labels(self.analysis, self.fixture, self.binary)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["function_symbols"]["recall"], 0.5)
+        self.assertEqual(result["function_symbols"]["invalid_entry_addresses"], ["f"])
+
     def test_missing_expected_call_edge_fails(self) -> None:
         self.analysis["cross_reference_analysis"]["edges"] = []
         result = corpus.evaluate_labels(self.analysis, self.fixture, self.binary)
@@ -250,6 +257,7 @@ class RegressionCorpusEvaluationTests(unittest.TestCase):
         xrefs["nodes"] = []
         result = corpus.evaluate_labels(self.analysis, self.fixture, self.binary)
         self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["call_edges"]["precision"])
         self.assertIsNone(result["call_edges"]["recall"])
         self.assertEqual(result["call_edges"]["false_negatives"], [])
 
