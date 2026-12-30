@@ -2,29 +2,20 @@
 
 HexForge recovers function candidates from executable code regions without executing the input. Function identification is evidence-driven: symbol and entry metadata, decoded call targets, resolved indirect-call targets, and architecture-specific entry-pattern heuristics remain distinguishable in the report.
 
-## Discovery sources and confidence
+## Discovery origin and evidence confidence
 
 Every function report includes:
 
 - `discovery`: the source that produced the seed.
-- `confidence`: a categorical summary (`high`, `medium`, `low`, or `unknown`).
-- `confidence_score`: a deterministic 0-100 evidence-strength score. It is not a statistical probability.
-- `boundary_evidence`: human-readable evidence and limitations.
+- `discovery_origin_prior` and `discovery_origin_prior_score`: a legacy source-only prior retained to describe provenance. These are **not** the authoritative confidence result.
+- `boundary_evidence`: human-readable boundary evidence and limitations.
 - `boundary_end` and `recovered_size`: the maximum decoded instruction end and its distance from the function entry.
 
-The current score policy is:
+The authoritative confidence is the D6 `analysis_confidence.functions[]` finding. It combines source provenance with observed instruction validity, decoded sequence depth, basic-block/CFG consistency, declared-size agreement, incoming decoded call sites, independent caller count, and instruction ownership overlaps. Its evidence array identifies every supporting, contradicting, or limiting observation and the points actually applied.
 
-| Discovery source | Score | Category |
-| --- | ---: | --- |
-| Format entry point | 100 | High |
-| Function symbol or symbol-backed call target | 96 | High |
-| Explicit user entry | 92 | High |
-| CFG-constant-resolved indirect call | 88 | High |
-| Decoded direct or register-resolved indirect call | 82 | High |
-| Architecture-specific prologue heuristic | 42 | Low |
-| Unclassified source | 0 | Unknown |
+A source label alone cannot produce a high D6 score. For example, an entry-point or symbol seed with no valid decoded body remains less certain than a function with consistent decoding and independent call-site corroboration. A prologue-only candidate remains low-confidence unless independent evidence corroborates it.
 
-Scores encode evidence provenance, not correctness guarantees. A symbol can be stale, a call target can be a thunk, and a user-supplied entry can be wrong. Consumers should retain the source and evidence alongside the score.
+Scores are deterministic 0-100 evidence-strength indices, not statistical probabilities. See [Analysis Confidence](CALL_GRAPH_INTELLIGENCE.md) only for the adjacent graph details; D6's scoring method is specified in `ANALYSIS_CONFIDENCE.md`.
 
 ## Heuristic recovery
 
