@@ -12,11 +12,12 @@ The Rust API is:
 - \`AnalysisConfidenceReport::function(address)\` — looks up one recovered function's boundary finding.
 - \`AnalysisConfidenceReport::reference(from, to, kind)\` — looks up a resolved reference finding.
 - \`AnalysisConfidenceReport::json()\` and \`text_summary()\` — structured and concise report representations.
+- \`AnalysisConfidenceReport::text_details(max_findings_per_kind)\` — bounded per-function/per-reference evidence detail, including requested/applied weights and cap suppression.
 
 The top-level disassembly JSON adds \`analysis_confidence\`. It includes:
 
 - \`methodology_version\` and \`score_semantics\`.
-- \`summary\`: high/medium/low/unknown counts, mean scores by finding class, unresolved-target counts, instruction coverage counts, and a partial-analysis indicator.
+- \`summary\`: high/medium/low/unknown counts across all findings, total and resolved reference counts, mean scores for scored findings, unresolved-target counts, instruction coverage counts, and a partial-analysis indicator. \`reference_unknown\` includes unresolved flow and memory targets; \`mean_reference_score\` averages only resolved references with numeric scores.
 - \`functions\`: one finding per recovered function, including score, level, observed/invalid instruction counts, incoming call-site count, distinct caller count, declared-size agreement, and evidence.
 - \`references\`: one finding per resolved xref plus explicit unknown records for unresolved control-flow and memory targets.
 
