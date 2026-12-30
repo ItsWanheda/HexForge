@@ -705,12 +705,18 @@ fn lower_to_mlil(
         .iter()
         .map(|block| {
             let mut compare: Option<(String, String, bool)> = None;
+            let mut constants = BTreeMap::<String, i128>::new();
             let instructions = block
                 .instructions
                 .iter()
                 .map(|instruction| {
-                    let expression =
-                        |operand: &IlOperand| operand.expression(variables, architecture);
+                    let expression = |operand: &IlOperand| {
+                        operand
+                            .variable_key(architecture)
+                            .and_then(|key| constants.get(&key).copied())
+                            .map(format_immediate)
+                            .unwrap_or_else(|| operand.expression(variables, architecture))
+                    };
                     let operation = match &instruction.operation {
                         LlilOperation::Assign {
                             destination,
@@ -742,8 +748,31 @@ fn lower_to_mlil(
                             left,
                             right,
                         } => {
-                            let value =
-                                format!("{} {} {}", expression(left), operator, expression(right));
+                            let value = match (
+                                operand_constant(left, &constants, architecture),
+                                operand_constant(right, &constants, architecture),
+                            ) {
+                                (Some(left_value), Some(right_value)) => fold_binary(
+                                    operator,
+                                    left_value,
+                                    right_value,
+                                )
+                                .map(format_immediate)
+                                .unwrap_or_else(|| {
+                                    format!(
+                                        "{} {} {}",
+                                        expression(left),
+                                        operator,
+                                        expression(right)
+                                    )
+                                }),
+                                _ => format!(
+                                    "{} {} {}",
+                                    expression(left),
+                                    operator,
+                                    expression(right)
+                                ),
+                            };
                             if let Some(key) = destination.variable_key(architecture) {
                                 let name = variables
                                     .get(&key)
@@ -817,6 +846,11 @@ fn lower_to_mlil(
                             },
                         },
                     };
+                    update_constant_environment(
+                        &mut constants,
+                        &instruction.operation,
+                        architecture,
+                    );
                     MlilInstruction {
                         address: instruction.address,
                         operation,
@@ -835,6 +869,107 @@ fn lower_to_mlil(
         address: low.address,
         variables: variables.values().cloned().collect(),
         blocks,
+    }
+}
+
+fn operand_constant(
+    operand: &IlOperand,
+    constants: &BTreeMap<String, i128>,
+    architecture: DisasmArchitecture,
+) -> Option<i128> {
+    match operand {
+        IlOperand::Immediate { value } => Some(*value),
+        _ => operand
+            .variable_key(architecture)
+            .and_then(|key| constants.get(&key).copied()),
+    }
+}
+
+fn fold_binary(operator: &str, left: i128, right: i128) -> Option<i128> {
+    match operator {
+        "+" => left.checked_add(right),
+        "-" => left.checked_sub(right),
+        "*" => left.checked_mul(right),
+        "&" => Some(left & right),
+        "|" => Some(left | right),
+        "^" => Some(left ^ right),
+        "<<" => u32::try_from(right).ok().and_then(|shift| left.checked_shl(shift)),
+        ">>" => u32::try_from(right).ok().and_then(|shift| left.checked_shr(shift)),
+        _ => None,
+    }
+}
+
+fn update_constant_environment(
+    constants: &mut BTreeMap<String, i128>,
+    operation: &LlilOperation,
+    architecture: DisasmArchitecture,
+) {
+    match operation {
+        LlilOperation::Assign { destination, source } => {
+            if let Some(key) = destination.variable_key(architecture) {
+                if let Some(value) = operand_constant(source, constants, architecture) {
+                    constants.insert(key, value);
+                } else {
+                    constants.remove(&key);
+                }
+            } else {
+                // Memory writes may alias stack slots, so discard all local facts.
+                constants.clear();
+            }
+        }
+        LlilOperation::Binary {
+            destination,
+            operator,
+            left,
+            right,
+        } => {
+            if let Some(key) = destination.variable_key(architecture) {
+                let value = operand_constant(left, constants, architecture)
+                    .zip(operand_constant(right, constants, architecture))
+                    .and_then(|(left, right)| fold_binary(operator, left, right));
+                if let Some(value) = value {
+                    constants.insert(key, value);
+                } else {
+                    constants.remove(&key);
+                }
+            } else {
+                constants.clear();
+            }
+        }
+        LlilOperation::Unary {
+            destination,
+            operator,
+            value,
+        } => {
+            if let Some(key) = destination.variable_key(architecture) {
+                let result = operand_constant(value, constants, architecture).and_then(|value| {
+                    match operator.as_str() {
+                        "-" => value.checked_neg(),
+                        "!" => Some(!value),
+                        _ => None,
+                    }
+                });
+                if let Some(result) = result {
+                    constants.insert(key, result);
+                } else {
+                    constants.remove(&key);
+                }
+            } else {
+                constants.clear();
+            }
+        }
+        LlilOperation::Call { .. }
+        | LlilOperation::Push { .. }
+        | LlilOperation::Pop { .. }
+        | LlilOperation::Opaque { .. } => {
+            // Unknown instructions and calls can change registers or memory.
+            constants.clear();
+        }
+        LlilOperation::Compare { .. }
+        | LlilOperation::Branch { .. }
+        | LlilOperation::ConditionalBranch { .. }
+        | LlilOperation::Return
+        | LlilOperation::StackAdjust { .. } => {}
     }
 }
 
@@ -1879,6 +2014,48 @@ mod tests {
         assert!(function.pseudocode.contains("if ("));
         assert!(function.pseudocode.contains("goto loc_1010"));
         assert!(!report.complete);
+    }
+
+    #[test]
+    fn block_local_constants_are_folded_into_mlil_and_branch_conditions() {
+        let mut input = report();
+        input.functions[0].blocks[0].instructions = vec![
+            instruction(0x1000, "mov", "eax, 2", FlowKind::Normal, None, &[], &["eax"]),
+            instruction(0x1001, "add", "eax, 3", FlowKind::Normal, None, &["eax"], &["eax"]),
+            instruction(0x1002, "cmp", "eax, 5", FlowKind::Normal, None, &["eax"], &[]),
+            instruction(0x1003, "jne", "0x1010", FlowKind::ConditionalJump, Some(0x1010), &[], &[]),
+            instruction(0x1004, "ret", "", FlowKind::Return, None, &["eax"], &[]),
+        ];
+        let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
+        let function = &result.functions[0];
+        let block = &function.mlil.as_ref().unwrap().blocks[0];
+        assert!(matches!(
+            &block.instructions[1].operation,
+            MlilOperation::Assign { expression, .. } if expression == "5"
+        ));
+        assert!(matches!(
+            &block.instructions[2].operation,
+            MlilOperation::Compare { expression } if expression == "5 ? 5"
+        ));
+        assert!(function.pseudocode.contains("reg_rax = 5;"));
+        assert!(function.pseudocode.contains("if ((5 != 5))"));
+    }
+
+    #[test]
+    fn opaque_instructions_invalidate_block_local_constant_facts() {
+        let mut input = report();
+        input.functions[0].blocks[0].instructions = vec![
+            instruction(0x1000, "mov", "eax, 2", FlowKind::Normal, None, &[], &["eax"]),
+            instruction(0x1001, "cpuid", "", FlowKind::Normal, None, &[], &[]),
+            instruction(0x1002, "add", "eax, 1", FlowKind::Normal, None, &["eax"], &["eax"]),
+            instruction(0x1003, "ret", "", FlowKind::Return, None, &["eax"], &[]),
+        ];
+        let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
+        let block = &result.functions[0].mlil.as_ref().unwrap().blocks[0];
+        assert!(matches!(
+            &block.instructions[2].operation,
+            MlilOperation::Assign { expression, .. } if expression == "reg_rax + 1"
+        ));
     }
 
     #[test]
