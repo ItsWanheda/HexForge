@@ -6,6 +6,7 @@ pub mod model;
 pub mod xref;
 pub mod callgraph;
 pub mod confidence;
+pub mod validation;
 
 use self::cfg::analyze_image;
 use self::image::{load_image, ImageOptions};
