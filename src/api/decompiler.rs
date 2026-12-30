@@ -844,7 +844,7 @@ fn lower_to_hlil(
     has_return_value: bool,
     architecture: DisasmArchitecture,
 ) -> HighLevelFunction {
-    let blocks = middle
+    let blocks: Vec<HlilBlock> = middle
         .blocks
         .iter()
         .map(|block| {
@@ -962,7 +962,10 @@ fn recover_structured_regions(blocks: &[HlilBlock]) -> Vec<StructuredControlRegi
         if header.successors.len() != 2 || header.successor_kinds.len() != 2 {
             continue;
         }
-        let taken = header.successor_kinds.iter().position(|kind| kind == "conditional_taken");
+        let taken = header
+            .successor_kinds
+            .iter()
+            .position(|kind| kind == "conditional_taken");
         let fallthrough = header
             .successor_kinds
             .iter()
@@ -987,8 +990,9 @@ fn recover_structured_regions(blocks: &[HlilBlock]) -> Vec<StructuredControlRegi
         let fallthrough_path = linear_path(fallthrough_start, &block_by_address);
         let mut common = None;
         for (taken_position, taken_address) in taken_path.iter().enumerate() {
-            if let Some(fallthrough_position) =
-                fallthrough_path.iter().position(|address| address == taken_address)
+            if let Some(fallthrough_position) = fallthrough_path
+                .iter()
+                .position(|address| address == taken_address)
             {
                 let score = taken_position + fallthrough_position;
                 if common.is_none_or(|(best_score, _, _, _)| score < best_score) {
@@ -1064,11 +1068,7 @@ fn linear_path(start: u64, blocks: &BTreeMap<u64, &HlilBlock>) -> Vec<u64> {
     path
 }
 
-fn region_is_linear(
-    addresses: &[u64],
-    join: u64,
-    blocks: &BTreeMap<u64, &HlilBlock>,
-) -> bool {
+fn region_is_linear(addresses: &[u64], join: u64, blocks: &BTreeMap<u64, &HlilBlock>) -> bool {
     addresses.iter().enumerate().all(|(index, address)| {
         let Some(block) = blocks.get(address) else {
             return false;
@@ -1080,9 +1080,11 @@ fn region_is_linear(
         if block.successors[0] != expected {
             return false;
         }
-        block.statements.iter().filter(|statement| statement.kind == "branch").all(|statement| {
-            statement.text == format!("goto loc_{expected:X};")
-        })
+        block
+            .statements
+            .iter()
+            .filter(|statement| statement.kind == "branch")
+            .all(|statement| statement.text == format!("goto loc_{expected:X};"))
     })
 }
 
@@ -1093,7 +1095,12 @@ fn parse_rendered_condition(text: &str) -> Option<String> {
     (!condition.is_empty()).then(|| condition.to_string())
 }
 
-fn render_region_body(output: &mut String, addresses: &[u64], join: u64, function: &HighLevelFunction) {
+fn render_region_body(
+    output: &mut String,
+    addresses: &[u64],
+    join: u64,
+    function: &HighLevelFunction,
+) {
     for address in addresses {
         if let Some(block) = function.blocks.iter().find(|block| block.start == *address) {
             render_statements(output, block, Some(join), false, "        ");
@@ -1154,7 +1161,13 @@ fn render_high_level(function: &HighLevelFunction) -> String {
     let structured_arms: BTreeSet<u64> = function
         .control_flow
         .iter()
-        .flat_map(|region| region.taken_blocks.iter().chain(&region.fallthrough_blocks).copied())
+        .flat_map(|region| {
+            region
+                .taken_blocks
+                .iter()
+                .chain(&region.fallthrough_blocks)
+                .copied()
+        })
         .collect();
 
     for block in &function.blocks {
@@ -1167,7 +1180,12 @@ fn render_high_level(function: &HighLevelFunction) -> String {
             output.push_str(&format!("    if ({}) {{\n", region.condition));
             render_region_body(&mut output, &region.taken_blocks, region.join, function);
             output.push_str("    } else {\n");
-            render_region_body(&mut output, &region.fallthrough_blocks, region.join, function);
+            render_region_body(
+                &mut output,
+                &region.fallthrough_blocks,
+                region.join,
+                function,
+            );
             output.push_str("    }\n");
             continue;
         }
@@ -1823,8 +1841,24 @@ mod tests {
             start: 0x1000,
             end: 0x1002,
             instructions: vec![
-                instruction(0x1000, "cmp", "eax, 0", FlowKind::Normal, None, &["eax"], &[]),
-                instruction(0x1001, "jne", "0x1010", FlowKind::ConditionalJump, Some(0x1010), &[], &[]),
+                instruction(
+                    0x1000,
+                    "cmp",
+                    "eax, 0",
+                    FlowKind::Normal,
+                    None,
+                    &["eax"],
+                    &[],
+                ),
+                instruction(
+                    0x1001,
+                    "jne",
+                    "0x1010",
+                    FlowKind::ConditionalJump,
+                    Some(0x1010),
+                    &[],
+                    &[],
+                ),
             ],
             successors: vec![0x1010, 0x1005],
         };
@@ -1832,8 +1866,24 @@ mod tests {
             start: 0x1010,
             end: 0x1012,
             instructions: vec![
-                instruction(0x1010, "mov", "eax, 1", FlowKind::Normal, None, &[], &["eax"]),
-                instruction(0x1011, "jmp", "0x1020", FlowKind::Jump, Some(0x1020), &[], &[]),
+                instruction(
+                    0x1010,
+                    "mov",
+                    "eax, 1",
+                    FlowKind::Normal,
+                    None,
+                    &[],
+                    &["eax"],
+                ),
+                instruction(
+                    0x1011,
+                    "jmp",
+                    "0x1020",
+                    FlowKind::Jump,
+                    Some(0x1020),
+                    &[],
+                    &[],
+                ),
             ],
             successors: vec![0x1020],
         };
@@ -1841,15 +1891,39 @@ mod tests {
             start: 0x1005,
             end: 0x1007,
             instructions: vec![
-                instruction(0x1005, "mov", "eax, 0", FlowKind::Normal, None, &[], &["eax"]),
-                instruction(0x1006, "jmp", "0x1020", FlowKind::Jump, Some(0x1020), &[], &[]),
+                instruction(
+                    0x1005,
+                    "mov",
+                    "eax, 0",
+                    FlowKind::Normal,
+                    None,
+                    &[],
+                    &["eax"],
+                ),
+                instruction(
+                    0x1006,
+                    "jmp",
+                    "0x1020",
+                    FlowKind::Jump,
+                    Some(0x1020),
+                    &[],
+                    &[],
+                ),
             ],
             successors: vec![0x1020],
         };
         let join = BasicBlock {
             start: 0x1020,
             end: 0x1021,
-            instructions: vec![instruction(0x1020, "ret", "", FlowKind::Return, None, &["eax"], &[])],
+            instructions: vec![instruction(
+                0x1020,
+                "ret",
+                "",
+                FlowKind::Return,
+                None,
+                &["eax"],
+                &[],
+            )],
             successors: Vec::new(),
         };
         input.functions[0].blocks = vec![header, taken, fallthrough, join];
