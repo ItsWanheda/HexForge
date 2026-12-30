@@ -82,7 +82,13 @@ pub struct FunctionConfidence {
     pub level: ConfidenceLevel,
     pub observed_instruction_count: usize,
     pub invalid_instruction_count: usize,
+    /// All unique call/tail-call sites that point at this function entry.
     pub incoming_call_site_count: usize,
+    /// Unique sites whose source function origin and decoded instruction were corroborated.
+    pub corroborating_call_site_count: usize,
+    /// All distinct recovered functions containing an incoming site.
+    pub observed_caller_count: usize,
+    /// Distinct non-heuristic caller functions with a valid decoded site.
     pub independent_caller_count: usize,
     pub declared_extent_consistent: Option<bool>,
     pub evidence: Vec<ConfidenceEvidence>,
@@ -271,6 +277,12 @@ pub fn analyze(
         }
     }
 
+    let function_map = report
+        .functions
+        .iter()
+        .map(|function| (function.address, function))
+        .collect::<BTreeMap<_, _>>();
+
     let mut function_findings = report
         .functions
         .iter()
@@ -280,17 +292,13 @@ pub fn analyze(
                 function,
                 xrefs,
                 &instruction_owners,
+                &function_map,
                 data_flow.truncated,
             )
         })
         .collect::<Vec<_>>();
     function_findings.sort_by_key(|finding| finding.address);
 
-    let function_map = report
-        .functions
-        .iter()
-        .map(|function| (function.address, function))
-        .collect::<BTreeMap<_, _>>();
     let mut reference_findings = xrefs
         .edges
         .iter()
@@ -422,6 +430,7 @@ fn score_function(
     function: &Function,
     xrefs: &CrossReferenceReport,
     instruction_owners: &BTreeMap<u64, BTreeSet<u64>>,
+    function_map: &BTreeMap<u64, &Function>,
     data_flow_truncated: bool,
 ) -> FunctionConfidence {
     let mut score = ScoreAccumulator::default();
@@ -435,20 +444,62 @@ fn score_function(
         .collect::<Vec<_>>();
     let mut decoded_call_sites = BTreeSet::new();
     let mut propagated_call_sites = BTreeSet::new();
-    let mut all_call_sites = BTreeSet::new();
+    let mut observed_call_sites = BTreeSet::new();
+    let mut corroborating_call_sites = BTreeSet::new();
     let mut callers = BTreeSet::new();
+    let mut independent_callers = BTreeSet::new();
+    let mut heuristic_callers = BTreeSet::new();
     for edge in &incoming {
         callers.extend(edge.source_functions.iter().copied());
-        match edge.evidence.as_str() {
-            "constant_propagation" => {
-                all_call_sites.insert(edge.from);
-                propagated_call_sites.insert(edge.from);
+        observed_call_sites.insert(edge.from);
+
+        // A call site only corroborates the target boundary when it belongs to
+        // exactly one recovered caller with a non-heuristic origin and its own
+        // decoded instruction agrees with the xref kind.
+        if edge.source_functions.len() != 1 {
+            continue;
+        }
+        let caller_address = edge.source_functions[0];
+        let Some(caller) = function_map.get(&caller_address).copied() else {
+            continue;
+        };
+        let source_is_anchored = match caller.source.as_str() {
+            "entry-point" => report.entrypoint == Some(caller.address),
+            "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry"
+            | "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call"
+            | "mips-r6-conditional-compact-call" => true,
+            _ => false,
+        };
+        let source_instruction = caller
+            .blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+            .find(|instruction| instruction.address == edge.from);
+        let source_site_is_valid = source_instruction.is_some_and(|instruction| {
+            instruction.size > 0
+                && instruction.bytes.len() == usize::from(instruction.size)
+                && match edge.kind {
+                    XrefKind::Call => instruction.flow == FlowKind::Call,
+                    XrefKind::TailCall => {
+                        matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+                    }
+                    _ => false,
+                }
+        });
+        if source_is_anchored && source_site_is_valid {
+            corroborating_call_sites.insert(edge.from);
+            independent_callers.insert(caller_address);
+            match edge.evidence.as_str() {
+                "constant_propagation" => {
+                    propagated_call_sites.insert(edge.from);
+                }
+                "decoded_control_flow" => {
+                    decoded_call_sites.insert(edge.from);
+                }
+                _ => {}
             }
-            "decoded_control_flow" => {
-                all_call_sites.insert(edge.from);
-                decoded_call_sites.insert(edge.from);
-            }
-            _ => {}
+        } else if caller.source == "prologue-heuristic" && source_site_is_valid {
+            heuristic_callers.insert(caller_address);
         }
     }
 
@@ -583,15 +634,32 @@ fn score_function(
             ),
         );
     }
-    if !callers.is_empty() {
+    if !independent_callers.is_empty() {
         score.add(
             "independent_callers",
             "caller_diversity",
             EvidencePolarity::Supporting,
-            callers.len().min(3) as i16 * 2,
+            independent_callers.len().min(3) as i16 * 2,
             6,
-            callers.len(),
-            format!("{} distinct recovered caller functions reference this entry", callers.len()),
+            independent_callers.len(),
+            format!(
+                "{} distinct non-heuristic caller functions with valid decoded call sites reference this entry",
+                independent_callers.len()
+            ),
+        );
+    }
+    if !heuristic_callers.is_empty() {
+        score.add(
+            "heuristic_only_incoming_callers",
+            "caller_quality",
+            EvidencePolarity::Limiting,
+            -(2 * heuristic_callers.len().min(3) as i16),
+            6,
+            heuristic_callers.len(),
+            format!(
+                "{} distinct prologue-heuristic caller functions have decoded sites here; they are observed but not counted as independent corroboration",
+                heuristic_callers.len()
+            ),
         );
     }
 
@@ -893,8 +961,10 @@ fn score_function(
         level: ConfidenceLevel::from_score(score_value, !evidence.is_empty()),
         observed_instruction_count: instruction_count,
         invalid_instruction_count: invalid_count,
-        incoming_call_site_count: all_call_sites.len(),
-        independent_caller_count: callers.len(),
+        incoming_call_site_count: observed_call_sites.len(),
+        corroborating_call_site_count: corroborating_call_sites.len(),
+        observed_caller_count: callers.len(),
+        independent_caller_count: independent_callers.len(),
         declared_extent_consistent,
         evidence,
     }
@@ -1317,6 +1387,8 @@ fn function_confidence_json(finding: &FunctionConfidence) -> JsonValue {
         ("observed_instruction_count", JsonValue::U64(finding.observed_instruction_count as u64)),
         ("invalid_instruction_count", JsonValue::U64(finding.invalid_instruction_count as u64)),
         ("incoming_call_site_count", JsonValue::U64(finding.incoming_call_site_count as u64)),
+        ("corroborating_call_site_count", JsonValue::U64(finding.corroborating_call_site_count as u64)),
+        ("observed_caller_count", JsonValue::U64(finding.observed_caller_count as u64)),
         ("independent_caller_count", JsonValue::U64(finding.independent_caller_count as u64)),
         (
             "declared_extent_consistent",
