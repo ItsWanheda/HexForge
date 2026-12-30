@@ -270,9 +270,9 @@ mod tests{
         CalibrationObservation{id:id.into(),kind:FindingKind::FunctionBoundary,score,ground_truth:truth,architecture:None,provenance:None}
     }
     #[test]fn ranking_metrics_are_deterministic_and_scores_are_not_probabilities(){
-        let mut data=Vec::new();for i in 0..12{data.push(item(&format!("p{i}"),Some(80+i),GroundTruth::Correct));data.push(item(&format!("n{i}"),Some(i),GroundTruth::Incorrect));}
+        let mut data=Vec::new();for i in 0..12{data.push(item(&format!("p{i}"),Some(80+i),GroundTruth::Correct));let mut negative=item(&format!("n{i}"),Some(i),GroundTruth::Incorrect);negative.kind=FindingKind::Reference;data.push(negative);}
         let r=evaluate("balanced",&data);assert_eq!(r.evaluation_status,"reviewable_not_calibrated");
-        assert_eq!(r.roc_auc,Some(1.0));assert_eq!(r.average_precision,Some(1.0));assert_eq!(r.scored_count,24);
+        assert_eq!(r.roc_auc,Some(1.0));assert_eq!(r.average_precision,Some(1.0));assert_eq!(r.scored_count,24);assert_eq!(r.by_kind[0].total_count,12);assert_eq!(r.by_kind[1].total_count,12);
         assert!(r.json().to_json().contains("not a probability"));
     }
     #[test]fn unknown_scores_are_counted_but_not_ranked(){
