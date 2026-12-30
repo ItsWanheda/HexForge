@@ -5,6 +5,7 @@ pub mod image;
 pub mod model;
 pub mod xref;
 pub mod callgraph;
+pub mod confidence;
 
 use self::cfg::analyze_image;
 use self::image::{load_image, ImageOptions};
