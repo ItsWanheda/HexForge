@@ -1742,6 +1742,8 @@ mod tests {
         let output = confidence(&report(vec![caller_a, caller_b, callee], refs));
         let finding = output.function(0x3000).unwrap();
         assert_eq!(finding.incoming_call_site_count, 9);
+        assert_eq!(finding.corroborating_call_site_count, 9);
+        assert_eq!(finding.observed_caller_count, 2);
         assert_eq!(finding.independent_caller_count, 2);
         let call_site_points = finding
             .evidence
@@ -1758,6 +1760,54 @@ mod tests {
         assert_eq!(call_site_points, 14);
         assert_eq!(seed_points, 4);
         assert_eq!(call_site_points + seed_points, 18);
+    }
+
+    #[test]
+    fn prologue_only_callers_are_observed_but_do_not_corroborate_a_target() {
+        let caller_a = function(
+            0x1000,
+            "prologue-heuristic",
+            vec![instruction(0x1000, FlowKind::Call, Some(0x3000))],
+        );
+        let caller_b = function(
+            0x2000,
+            "prologue-heuristic",
+            vec![instruction(0x2000, FlowKind::Call, Some(0x3000))],
+        );
+        let callee = function(
+            0x3000,
+            "symbol",
+            vec![instruction(0x3000, FlowKind::Return, None)],
+        );
+        let references = vec![
+            super::super::model::CrossReference {
+                from: 0x1000,
+                to: 0x3000,
+                kind: XrefKind::Call,
+                target_name: Some("fn_3000".to_string()),
+            },
+            super::super::model::CrossReference {
+                from: 0x2000,
+                to: 0x3000,
+                kind: XrefKind::Call,
+                target_name: Some("fn_3000".to_string()),
+            },
+        ];
+
+        let output = confidence(&report(vec![caller_a, caller_b, callee], references));
+        let finding = output.function(0x3000).unwrap();
+        assert_eq!(finding.incoming_call_site_count, 2);
+        assert_eq!(finding.corroborating_call_site_count, 0);
+        assert_eq!(finding.observed_caller_count, 2);
+        assert_eq!(finding.independent_caller_count, 0);
+        assert!(finding.evidence.iter().any(|evidence| {
+            evidence.code == "heuristic_only_incoming_callers"
+                && evidence.polarity == EvidencePolarity::Limiting
+        }));
+        assert!(!finding.evidence.iter().any(|evidence| {
+            evidence.code == "incoming_call_site_corroboration"
+                || evidence.code == "independent_callers"
+        }));
     }
 
     #[test]
