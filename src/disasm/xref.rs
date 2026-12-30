@@ -335,16 +335,23 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
                 continue;
             };
             let key = (access.instruction_address, target, XrefKind::Data);
-            edge_map.entry(key).or_insert_with(|| {
-                (
-                    access.symbol.clone(),
-                    if access.symbol.is_some() {
-                        "dataflow_symbol_resolution".to_string()
-                    } else {
-                        "dataflow_address_resolution".to_string()
-                    },
-                )
-            });
+            edge_map
+                .entry(key)
+                .and_modify(|(name, _evidence)| {
+                    if name.is_none() {
+                        *name = access.symbol.clone();
+                    }
+                })
+                .or_insert_with(|| {
+                    (
+                        access.symbol.clone(),
+                        if access.symbol.is_some() {
+                            "dataflow_symbol_resolution".to_string()
+                        } else {
+                            "dataflow_address_resolution".to_string()
+                        },
+                    )
+                });
             instruction_functions
                 .entry(access.instruction_address)
                 .or_default()
@@ -1020,6 +1027,24 @@ mod tests {
         assert_eq!(xrefs.constant_uses[0].value, 0x3000);
         assert_eq!(xrefs.shared_data_references.len(), 1);
         assert_eq!(xrefs.shared_data_references[0].functions, vec![0x1000, 0x2000]);
+    }
+
+    #[test]
+    fn does_not_treat_a_data_operand_reference_as_a_resolved_call_target() {
+        let mut report = fixture();
+        report.cross_references.push(super::super::model::CrossReference {
+            from: 0x1010,
+            to: 0x6000,
+            kind: XrefKind::Data,
+            target_name: None,
+        });
+        let data_flow = report.data_flow();
+        let xrefs = analyze(&report, &data_flow);
+
+        assert!(xrefs
+            .unresolved_control_flow
+            .iter()
+            .any(|item| item.instruction_address == 0x1010));
     }
 
     #[test]
