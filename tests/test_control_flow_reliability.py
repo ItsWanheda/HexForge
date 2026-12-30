@@ -86,8 +86,8 @@ class ControlFlowMetricsTests(unittest.TestCase):
         ]
         result = control_flow_metrics(make_analysis(blocks), "indirect-cfg")
         self.assertEqual(result["structural_issue_count"], 0)
-        self.assertEqual(result["unresolved_indirect_call_count"], 1)
-        self.assertEqual(result["unresolved_indirect_branch_count"], 1)
+        self.assertEqual(result["unresolved_call_target_count"], 1)
+        self.assertEqual(result["unresolved_branch_target_count"], 1)
         self.assertEqual(result["trap_instruction_count"], 1)
         self.assertEqual(result["call_graph"]["tail_call_edge_count"], 1)
         self.assertEqual(result["call_graph"]["unresolved_call_site_count"], 1)
