@@ -1,6 +1,6 @@
 # D6 — Evidence-Based Analysis Confidence
 
-HexForge D6 assigns transparent evidence-strength scores to recovered function boundaries and resolved cross-references. The report is deterministic and explainable: every nonzero contribution names the observation, its polarity, the points actually applied, and the number of observations represented.
+HexForge D6 assigns transparent evidence-strength scores to recovered function boundaries and resolved cross-references. The report is deterministic and explainable: every nonzero contribution names the observation, its polarity, the requested points, points actually applied after correlation caps, whether the cap limited the contribution, and the number of observations represented.
 
 **A score is not a probability.** A score of 80 does not mean an 80% chance of correctness. It is an evidence-strength index under methodology version \`d6-evidence-v1\`. Unknown targets do not receive fabricated numeric scores.
 
