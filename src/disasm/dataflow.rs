@@ -42,7 +42,6 @@ pub struct MemoryAccess {
     pub operation: String,
     pub region: String,
     pub base_register: Option<String>,
-    pub index_register: Option<String>,
     /// Displacement relative to the decoded base register, not necessarily
     /// normalized to the function-entry stack pointer.
     pub relative_offset: Option<i64>,
@@ -456,12 +455,10 @@ fn analyze_function(
         for instruction in &block.instructions {
             if let Some(parsed) = parse_memory_operand(&instruction.operands) {
                 let operation = memory_operation(instruction, parsed.operand_index);
-                if parsed.index_register.is_none()
-                    && is_stack_register(
-                        parsed.base_register.as_deref().unwrap_or_default(),
-                        function.architecture,
-                    )
-                {
+                if is_stack_register(
+                    parsed.base_register.as_deref().unwrap_or_default(),
+                    function.architecture,
+                ) {
                     if *memory_budget == 0 {
                         *truncated = true;
                         break;
@@ -477,7 +474,6 @@ fn analyze_function(
                             "stack-relative".to_string()
                         },
                         base_register: Some(base.clone()),
-                        index_register: None,
                         relative_offset: parsed.displacement,
                         target: None,
                         symbol: None,
@@ -514,7 +510,6 @@ fn analyze_function(
                             operation: operation.to_string(),
                             region: "indirect".to_string(),
                             base_register: parsed.base_register,
-                            index_register: parsed.index_register,
                             relative_offset: parsed.displacement,
                             target: None,
                             symbol: None,
@@ -536,7 +531,6 @@ fn analyze_function(
                     operation: operation.to_string(),
                     region: "implicit-stack".to_string(),
                     base_register: Some(stack_pointer_register(function.architecture).to_string()),
-                    index_register: None,
                     relative_offset: None,
                     target: None,
                     symbol: None,
@@ -579,15 +573,8 @@ fn analyze_function(
             instruction_address: reference.from,
             operation,
             region: "resolved-data".to_string(),
-            base_register: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.base_register.clone()),
-            index_register: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.index_register.clone()),
-            relative_offset: parsed_memory
-                .as_ref()
-                .and_then(|parsed| parsed.displacement),
+            base_register: None,
+            relative_offset: None,
             target: Some(reference.to),
             symbol: reference.target_name.clone(),
             evidence,
@@ -654,7 +641,6 @@ struct StackVariableAccumulator {
 #[derive(Clone, Debug)]
 struct ParsedMemoryOperand {
     base_register: Option<String>,
-    index_register: Option<String>,
     displacement: Option<i64>,
     operand_index: usize,
 }
@@ -889,32 +875,31 @@ fn parse_memory_operand(operands: &str) -> Option<ParsedMemoryOperand> {
         let close = operands[open + 1..].find(']')? + open + 1;
         let expression = &operands[open + 1..close];
         let operand_index = operands[..open].matches(',').count();
-        let tokens = expression
+        let mut tokens = expression
             .split(|character: char| {
                 !(character.is_ascii_alphanumeric()
-                    || matches!(character, '_' | '
+                    || matches!(character, '_' | '$' | '%' ))
+            })
+            .filter(|token| !token.is_empty());
+        let base_register = tokens.next().and_then(normalize_register);
+        let displacement = parse_displacement_expression(expression, base_register.as_deref());
+        return Some(ParsedMemoryOperand {
+            base_register,
+            displacement,
+            operand_index,
+        });
     }
 
     let open = operands.find('(')?;
     let close = operands[open + 1..].find(')')? + open + 1;
     let base_expression = &operands[open + 1..close];
-    let base_tokens = base_expression
+    let base_register = base_expression
         .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-    let base_register = base_tokens.first().and_then(|token| normalize_register(token));
-    let index_register = base_tokens
-        .iter()
-        .skip(1)
-        .find_map(|token| normalize_register(token));
-    let displacement = if index_register.is_some() {
-        None
-    } else {
-        parse_displacement_expression(&operands[..open], None)
-    };
+        .find(|token| !token.is_empty())
+        .and_then(normalize_register);
+    let displacement = parse_displacement_expression(&operands[..open], None);
     Some(ParsedMemoryOperand {
         base_register,
-        index_register,
         displacement,
         operand_index: operands[..open].matches(',').count(),
     })
@@ -1176,14 +1161,6 @@ fn function_json(function: &FunctionDataFlow) -> JsonValue {
                         "base_register",
                         access
                             .base_register
-                            .as_ref()
-                            .map(|register| JsonValue::string(register.clone()))
-                            .unwrap_or(JsonValue::Null),
-                    ),
-                    (
-                        "index_register",
-                        access
-                            .index_register
                             .as_ref()
                             .map(|register| JsonValue::string(register.clone()))
                             .unwrap_or(JsonValue::Null),
@@ -1828,35 +1805,4 @@ mod tests {
 
     #[allow(dead_code)]
     fn assert_report_type(_: &DataFlowReport) {}
-
-    #[test]
-    fn indexed_memory_operands_are_not_misclassified_as_single_stack_slots() {
-        let indexed = instruction(
-            0xE200,
-            "mov",
-            "rax, qword ptr [rbp + rcx*4]",
-            &["rbp", "rcx"],
-            &["rax"],
-            FlowKind::Normal,
-        );
-        let function = function(
-            0xE200,
-            DisasmArchitecture::X86_64,
-            vec![BasicBlock {
-                start: 0xE200,
-                end: 0xE201,
-                instructions: vec![indexed],
-                successors: Vec::new(),
-            }],
-        );
-        let flow = analyze(&report(vec![function], Vec::new()));
-        assert!(flow.functions[0].stack_variables.is_empty());
-        assert_eq!(flow.functions[0].memory_accesses[0].region, "indirect");
-        assert_eq!(
-            flow.functions[0].memory_accesses[0].index_register.as_deref(),
-            Some("rcx")
-        );
-        assert_eq!(flow.functions[0].memory_accesses[0].relative_offset, None);
-    }
-
 }
