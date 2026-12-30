@@ -750,6 +750,12 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         return Err("ELF contains no file-backed executable PT_LOAD segment".to_string());
     }
     let mut warnings = Vec::new();
+    if architecture == DisasmArchitecture::Mips64R6 {
+        warnings.push(
+            "Capstone 0.14 exposes MIPS32R6 but not MIPS64R6 mode; MIPS64R6 is decoded with the MIPS64 backend, so unrecognized Release 6 compact encodings remain unresolved rather than being inferred"
+                .to_string(),
+        );
+    }
     if symbols.is_empty() {
         warnings.push("no named STT_FUNC symbols were found; entry/call targets are used for function discovery".to_string());
     }

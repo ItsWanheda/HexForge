@@ -449,7 +449,9 @@ fn mips_delay_slot_successors(
         match instruction.flow {
             FlowKind::ConditionalJump => {
                 successors.extend(instruction.target);
-                successors.extend(slot.next_address());
+                if !is_mips_branch_likely(instruction) {
+                    successors.extend(slot.next_address());
+                }
             }
             FlowKind::Jump => successors.extend(instruction.target),
             FlowKind::Return => {}
@@ -1133,6 +1135,21 @@ struct FunctionBuildContext<'a> {
     image_architecture: DisasmArchitecture,
 }
 
+fn mips_r6_compact_forbidden_slot_is_cti(
+    decoder: &dyn DisassemblyBackend,
+    region: &CodeRegion,
+    branch: &super::model::Instruction,
+) -> Option<bool> {
+    let next_address = branch.next_address()?;
+    let next_offset = usize::try_from(next_address.checked_sub(region.virtual_address)?).ok()?;
+    let next_file_offset = region.file_offset.checked_add(next_offset as u64)?;
+    let next_bytes = region.bytes.get(next_offset..)?;
+    let decoded = decoder
+        .decode_one(next_bytes, next_file_offset, next_address)
+        .ok()??;
+    Some(decoded.instruction.flow != FlowKind::Normal)
+}
+
 fn build_function(
     context: &FunctionBuildContext<'_>,
     seed: &FunctionSeed,
@@ -1223,32 +1240,26 @@ fn build_function(
                 );
             }
             if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
-                result.diagnostics.push(format!(
-                    "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
-                    instruction.mnemonic
-                ));
-                instruction.annotations.push(
-                    "instruction appears in a MIPS delay slot; control-transfer semantics are unpredictable"
-                        .to_string(),
-                );
+                if current_architecture.is_mips_r6() {
+                    result.diagnostics.push(format!(
+                        "MIPS Release 6 control-transfer or trapping instruction '{}' at 0x{address:X} occupies a delay slot and raises Reserved Instruction",
+                        instruction.mnemonic
+                    ));
+                    instruction.annotations.push(
+                        "MIPS Release 6 reserved-instruction exception in a delay slot".to_string(),
+                    );
+                } else {
+                    result.diagnostics.push(format!(
+                        "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
+                        instruction.mnemonic
+                    ));
+                    instruction.annotations.push(
+                        "instruction appears in a MIPS delay slot; control-transfer semantics are unpredictable"
+                            .to_string(),
+                    );
+                }
                 instruction.flow = FlowKind::Invalid;
                 instruction.target = None;
-            }
-            if current_architecture.is_mips_r6()
-                && instruction.flow != FlowKind::Normal
-                && address >= 4
-            {
-                let previous_address = address - 4;
-                if let Some(previous) = result.instructions.get_mut(&previous_address) {
-                    if is_mips_compact_conditional_branch(previous) {
-                        previous.annotations.push(
-                            "MIPS Release 6 compact-branch forbidden-slot fallthrough".to_string(),
-                        );
-                        result.diagnostics.push(format!(
-                            "MIPS Release 6 compact conditional branch at 0x{previous_address:X} has a control-transfer instruction at 0x{address:X} in its forbidden slot; the not-taken path raises Reserved Instruction"
-                        ));
-                    }
-                }
             }
             let mut data_references = decoded.data_references.clone();
             if let Some(target) = resolve_indirect_memory_data_reference(
@@ -1435,7 +1446,26 @@ fn build_function(
                                 .to_string(),
                         );
                     }
-                    if !schedule_mips_delay_slot(
+                    let forbidden_slot_cti = current_architecture.is_mips_r6()
+                        && is_mips_compact_conditional_branch(&instruction)
+                        && next
+                            .and_then(|_| {
+                                mips_r6_compact_forbidden_slot_is_cti(
+                                    *decoder,
+                                    region,
+                                    &instruction,
+                                )
+                            })
+                            .unwrap_or(false);
+                    if forbidden_slot_cti {
+                        instruction.annotations.push(
+                            "MIPS Release 6 compact-branch forbidden-slot fallthrough".to_string(),
+                        );
+                        result.diagnostics.push(format!(
+                            "MIPS Release 6 compact conditional branch at 0x{address:X} has a control-transfer instruction at 0x{:X} in its forbidden slot; the not-taken path raises Reserved Instruction",
+                            next.unwrap_or_default()
+                        ));
+                    } else if !schedule_mips_delay_slot(
                         &instruction,
                         &mut DelaySlotSchedule {
                             architecture: current_architecture,
@@ -2104,9 +2134,17 @@ fn form_basic_blocks(
                             successors.push(target);
                         }
                     }
-                    if let Some(next) = last.next_address() {
-                        if instructions.contains_key(&next) {
-                            successors.push(next);
+                    let forbidden_slot = architecture.is_mips_r6()
+                        && is_mips_compact_conditional_branch(last)
+                        && last.annotations.iter().any(|annotation| {
+                            annotation
+                                == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+                        });
+                    if !forbidden_slot {
+                        if let Some(next) = last.next_address() {
+                            if instructions.contains_key(&next) {
+                                successors.push(next);
+                            }
                         }
                     }
                 }

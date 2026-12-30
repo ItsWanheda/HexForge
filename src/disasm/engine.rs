@@ -59,8 +59,11 @@ impl Decoder {
             DisasmArchitecture::Aarch64 => {
                 Capstone::new_raw(Arch::ARM64, Mode::Arm, NO_EXTRA_MODE, Some(endian))
             }
-            DisasmArchitecture::Mips32 | DisasmArchitecture::Mips32R6 => {
+            DisasmArchitecture::Mips32 => {
                 Capstone::new_raw(Arch::MIPS, Mode::Mips32, NO_EXTRA_MODE, Some(endian))
+            }
+            DisasmArchitecture::Mips32R6 => {
+                Capstone::new_raw(Arch::MIPS, Mode::Mips32R6, NO_EXTRA_MODE, Some(endian))
             }
             DisasmArchitecture::Mips64 | DisasmArchitecture::Mips64R6 => {
                 Capstone::new_raw(Arch::MIPS, Mode::Mips64, NO_EXTRA_MODE, Some(endian))
