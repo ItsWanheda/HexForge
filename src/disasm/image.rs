@@ -2102,7 +2102,7 @@ mod string_scanner_tests {
     #[test]
     fn rejects_short_control_only_and_unterminated_oversized_runs() {
         let mut bytes = b"abc\0\0\0\0".to_vec();
-        bytes.extend(std::iter::repeat_n(b'A', MAX_STRING_BYTES + 32));
+        bytes.extend(std::iter::repeat(b'A').take(MAX_STRING_BYTES + 32));
         let symbols = scan_string_symbols(&bytes, 0x8000, 100);
         assert!(symbols.is_empty());
     }
