@@ -105,6 +105,23 @@ class BenchmarkMathTests(unittest.TestCase):
         self.assertEqual(result["status"], "timeout")
         self.assertGreaterEqual(result["elapsed_seconds"], 0.1)
 
+    def test_json_shape_metrics_capture_cfg_and_graph_counts(self):
+        output = json.dumps({
+            "function_count": 1,
+            "functions": [{"blocks": [{"instructions": [{}, {}]}]}],
+            "cross_reference_analysis": {"node_count": 3, "edge_count": 2},
+            "call_graph": {"node_count": 2, "edge_count": 1},
+        })
+        result = bench.json_shape_metrics(output)
+        self.assertEqual(result["function_count"], 1)
+        self.assertEqual(result["block_count"], 1)
+        self.assertEqual(result["instruction_count"], 2)
+        self.assertEqual(result["xref_edge_count"], 2)
+        self.assertEqual(result["call_graph_edge_count"], 1)
+
+    def test_json_shape_metrics_reject_invalid_json(self):
+        self.assertIsNone(bench.json_shape_metrics("{broken"))
+
     def test_baseline_comparison_detects_candidate(self):
         key = "a" * 64
         current = {"methodology": bench.METHODOLOGY, "records": [{
