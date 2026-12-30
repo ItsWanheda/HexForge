@@ -35,7 +35,7 @@ impl ConfidenceLevel {
         } else {
             match score {
                 80..=100 => Self::High,
-                55..=79 => Self::Medium,
+                50..=79 => Self::Medium,
                 _ => Self::Low,
             }
         }
@@ -391,13 +391,22 @@ fn score_function(
         ),
         "symbol-call" | "symbol-indirect-call" => {
             score.add(
-                "symbol_backed_call_seed",
+                "symbol_backed_function_seed",
                 "origin",
                 EvidencePolarity::Supporting,
                 28,
                 34,
                 1,
-                "function seed combines parsed symbol metadata with a call-derived target",
+                "function seed is backed by parsed function-symbol metadata",
+            );
+            score.add(
+                "call_derived_symbol_seed",
+                "call_corroboration",
+                EvidencePolarity::Supporting,
+                4,
+                18,
+                1,
+                "the symbol-backed function was also reached through a decoded call reference",
             );
         }
         "user-entry" => score.add(
@@ -411,21 +420,21 @@ fn score_function(
         ),
         "direct-call" | "mips-r6-conditional-compact-call" => score.add(
             "decoded_call_seed",
-            "origin",
+            "call_corroboration",
             EvidencePolarity::Supporting,
-            20,
-            24,
+            6,
+            18,
             1,
-            "function was seeded from a decoded direct call target",
+            "function was seeded from a decoded direct call target; grouped with its call-site evidence to limit double counting",
         ),
         "indirect-register-call" | "cfg-constant-indirect-call" => score.add(
             "constant_resolved_call_seed",
-            "origin",
+            "call_corroboration",
             EvidencePolarity::Supporting,
-            15,
-            24,
+            4,
+            18,
             1,
-            "function was seeded from an indirect call target resolved by register/CFG constant analysis",
+            "function was seeded from a register/CFG constant-resolved indirect call; grouped with call-site evidence to limit double counting",
         ),
         "prologue-heuristic" => {
             score.add(
@@ -458,30 +467,27 @@ fn score_function(
         ),
     }
 
-    if !decoded_call_sites.is_empty() {
+    if !decoded_call_sites.is_empty() || !propagated_call_sites.is_empty() {
+        let direct_points = if decoded_call_sites.is_empty() {
+            0
+        } else {
+            6 + decoded_call_sites.len().saturating_sub(1).min(4) as i16 * 2
+        };
+        let constant_points = if propagated_call_sites.is_empty() {
+            0
+        } else {
+            4 + propagated_call_sites.len().saturating_sub(1).min(2) as i16 * 2
+        };
         score.add(
-            "incoming_decoded_call_sites",
+            "incoming_call_site_corroboration",
             "call_corroboration",
             EvidencePolarity::Supporting,
-            6 + decoded_call_sites.len().saturating_sub(1).min(4) as i16 * 2,
-            14,
+            direct_points + constant_points,
+            18,
             decoded_call_sites.len(),
             format!(
-                "{} distinct decoded call/tail-call sites resolve to this exact function entry",
-                decoded_call_sites.len()
-            ),
-        );
-    }
-    if !propagated_call_sites.is_empty() {
-        score.add(
-            "incoming_constant_resolved_call_sites",
-            "call_corroboration",
-            EvidencePolarity::Supporting,
-            4 + propagated_call_sites.len().saturating_sub(1).min(2) as i16 * 2,
-            8,
-            propagated_call_sites.len(),
-            format!(
-                "{} distinct call sites resolve here through tracked register constants",
+                "{} decoded direct and {} constant-resolved call sites reach this exact function entry",
+                decoded_call_sites.len().saturating_sub(propagated_call_sites.len()),
                 propagated_call_sites.len()
             ),
         );
@@ -1255,7 +1261,7 @@ mod tests {
         assert!(callee_score.score >= 55);
         assert!(callee_score.incoming_call_site_count > 0);
         assert!(callee_score.evidence.iter().any(|evidence| evidence.code == "validated_instruction_bytes"));
-        assert!(callee_score.evidence.iter().any(|evidence| evidence.code == "incoming_decoded_call_sites"));
+        assert!(callee_score.evidence.iter().any(|evidence| evidence.code == "incoming_call_site_corroboration"));
     }
 
     #[test]
@@ -1359,7 +1365,7 @@ mod tests {
             .filter(|evidence| evidence.code == "incoming_decoded_call_sites")
             .map(|evidence| evidence.points)
             .sum::<i16>();
-        assert!(call_points <= 14);
+        assert!(call_points <= 18);
     }
 
     #[test]
