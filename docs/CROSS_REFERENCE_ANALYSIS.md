@@ -36,9 +36,11 @@ The results are stable-sorted by address and relationship kind. The per-address 
 
 The \`evidence\` field distinguishes ordinary decoded control-flow edges, decoded memory references, import-thunk references, and relationships resolved by constant propagation or data-flow memory analysis. It describes provenance, not a numeric confidence score.
 
-A target name supplied by the parser is retained. Import nodes are identified from import relationships or import-style names. A string node is recognized only when upstream symbol metadata explicitly labels the target with the \`string:\` prefix or supplies a quoted literal name.
+A target name supplied by the parser is retained. Import nodes are identified from import relationships or import-style names. String nodes are now backed by bounded extraction from mapped file bytes rather than requiring pre-existing symbol metadata.
 
-HexForge does not currently recover arbitrary string literals from non-executable sections or unstructured raw input as part of this phase. When no string/data symbol metadata is available, a reference remains an address-level data edge rather than being assigned guessed text. Likewise, unresolved indirect control flow is not converted into a synthetic edge.
+The image loader recovers printable ASCII/UTF-8 and UTF-16 little-/big-endian strings from raw input regions, non-executable PE sections, allocated non-executable ELF PROGBITS sections, and file-backed non-executable Mach-O sections. Each recovered string carries its virtual start address and byte extent. A decoded data reference anywhere inside that extent is associated with the same string node, while the actual referenced address is preserved on the edge.
+
+String recovery is deliberately bounded: at least four printable characters, at most 4 KiB per string, up to 8,192 candidates per image, and at most 64 MiB scanned per mapped section/region. Invalid encodings, control-heavy data, zero-fill sections, and unmapped non-allocatable ELF tables are not promoted to strings. UTF-16 surrogate-pair sequences and encodings outside the supported forms are not currently decoded. These are explicit parser limits, not grounds for inventing a string name. Unresolved indirect control flow remains an unresolved record and is never converted into a synthetic edge.
 
 ## Resource limits and caveats
 
