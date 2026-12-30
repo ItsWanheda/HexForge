@@ -1078,8 +1078,8 @@ fn normalize_pointer_value(value: u64, architecture: DisasmArchitecture) -> u64 
 
 fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     const CONDITIONS: [&str; 16] = [
-        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
-        "gt", "le",
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
+        "le",
     ];
     CONDITIONS
         .iter()
@@ -1612,9 +1612,8 @@ fn build_function(
                 instruction_architecture,
                 DisasmArchitecture::Arm | DisasmArchitecture::Thumb
             ) {
-                let mnemonic = strip_arm_condition_suffix(
-                    &instruction.mnemonic.to_ascii_lowercase(),
-                );
+                let mnemonic =
+                    strip_arm_condition_suffix(&instruction.mnemonic.to_ascii_lowercase());
                 if mnemonic == "bxj" {
                     result.diagnostics.push(format!(
                         "BXJ at 0x{address:X} transfers to Jazelle state, which HexForge does not decode"

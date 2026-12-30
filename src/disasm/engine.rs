@@ -457,8 +457,8 @@ fn add_signed(base: u64, displacement: i64) -> Option<u64> {
 
 fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     const CONDITIONS: [&str; 16] = [
-        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
-        "gt", "le",
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
+        "le",
     ];
     CONDITIONS
         .iter()
@@ -551,7 +551,8 @@ fn classify_flow(
         DisasmArchitecture::Arm | DisasmArchitecture::Thumb
     ) {
         let arm_name = strip_arm_condition_suffix(&name);
-        if matches!(arm_name, "bxj" | "eret") || arm_name.starts_with("rfe")
+        if matches!(arm_name, "bxj" | "eret")
+            || arm_name.starts_with("rfe")
             || matches!(arm_name, "bxns" | "blxns")
         {
             return FlowKind::Invalid;
@@ -566,8 +567,8 @@ fn classify_flow(
         let operands = operand_text.split(',').map(str::trim).collect::<Vec<_>>();
         let destination = operands.first().copied().unwrap_or_default();
         let writes_pc = matches!(destination, "pc" | "r15" | "{pc}" | "{r15}");
-        let loads_pc =
-            (arm_name.starts_with("ldr") || arm_name.starts_with("ldm")) && operand_text.contains("pc");
+        let loads_pc = (arm_name.starts_with("ldr") || arm_name.starts_with("ldm"))
+            && operand_text.contains("pc");
         let exception_return = writes_pc
             && arm_name.ends_with('s')
             && matches!(
