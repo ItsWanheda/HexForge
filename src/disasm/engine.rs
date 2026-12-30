@@ -1041,6 +1041,34 @@ mod tests {
     }
 
     #[test]
+    fn initializes_every_declared_architecture_mode_in_both_endiannesses() {
+        let architectures = [
+            DisasmArchitecture::X86_16,
+            DisasmArchitecture::X86_32,
+            DisasmArchitecture::X86_64,
+            DisasmArchitecture::Arm,
+            DisasmArchitecture::Thumb,
+            DisasmArchitecture::Aarch64,
+            DisasmArchitecture::Mips32,
+            DisasmArchitecture::Mips64,
+            DisasmArchitecture::Mips32R6,
+            DisasmArchitecture::Mips64R6,
+            DisasmArchitecture::PowerPc32,
+            DisasmArchitecture::PowerPc64,
+            DisasmArchitecture::RiscV32,
+            DisasmArchitecture::RiscV64,
+        ];
+
+        for architecture in architectures {
+            for endianness in [Endianness::Little, Endianness::Big] {
+                Decoder::new(architecture, endianness).unwrap_or_else(|error| {
+                    panic!("decoder initialization failed for {} ({endianness:?}): {error}", architecture.label())
+                });
+            }
+        }
+    }
+
+    #[test]
     fn decodes_x86_64_instructions_and_direct_branches() {
         let decoder = Decoder::new(DisasmArchitecture::X86_64, Endianness::Little).unwrap();
         let bytes = [0x55, 0x48, 0x89, 0xE5, 0xE8, 0xF7, 0x0F, 0x00, 0x00, 0xC3];
