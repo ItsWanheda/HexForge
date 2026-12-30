@@ -1094,324 +1094,250 @@ fn build_function(
 
     loop {
         while let Some(address) = worklist.pop_front() {
-        if decoded_count >= instruction_budget {
-            result.diagnostics.push(format!(
-                "instruction budget exhausted while analyzing '{}'",
-                seed.name
-            ));
-            result.limits_reached = true;
-            break;
-        }
-        if result.instructions.contains_key(&address) {
-            continue;
-        }
-        if declared_end.is_some_and(|end| address >= end) {
-            continue;
-        }
-        let Some(region) = find_region(regions, address) else {
-            continue;
-        };
-        let Some(offset) = usize::try_from(address - region.virtual_address).ok() else {
-            result.diagnostics.push(format!(
-                "virtual offset for 0x{address:X} does not fit this platform"
-            ));
-            continue;
-        };
-        let Some(file_offset) = region.file_offset.checked_add(offset as u64) else {
-            result
-                .diagnostics
-                .push(format!("file offset for 0x{address:X} overflows"));
-            continue;
-        };
-        let Some(bytes) = region.bytes.get(offset..) else {
-            result.diagnostics.push(format!(
-                "code bytes for 0x{address:X} are outside region '{}'",
-                region.name
-            ));
-            continue;
-        };
-        let decoded: Option<DecodedInstruction> =
-            match decoder.decode_one(bytes, file_offset, address) {
-                Ok(value) => value,
-                Err(error) => {
-                    result
-                        .diagnostics
-                        .push(format!("{} at 0x{address:X}", error));
-                    result.invalid_decode = true;
-                    continue;
-                }
+            if decoded_count >= instruction_budget {
+                result.diagnostics.push(format!(
+                    "instruction budget exhausted while analyzing '{}'",
+                    seed.name
+                ));
+                result.limits_reached = true;
+                break;
+            }
+            if result.instructions.contains_key(&address) {
+                continue;
+            }
+            if declared_end.is_some_and(|end| address >= end) {
+                continue;
+            }
+            let Some(region) = find_region(regions, address) else {
+                continue;
             };
-        let Some(decoded) = decoded else {
-            result.diagnostics.push(format!(
-                "invalid or unsupported instruction bytes at 0x{address:X}; decoding stopped on this path"
-            ));
-            result.invalid_decode = true;
-            continue;
-        };
-        let mut instruction = decoded.instruction;
-        let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
-        if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
-            result.diagnostics.push(format!(
-                "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
-                instruction.mnemonic
-            ));
-            instruction.annotations.push(
-                "instruction appears in a MIPS delay slot; control-transfer semantics are unpredictable"
-                    .to_string(),
-            );
-            instruction.flow = FlowKind::Invalid;
-            instruction.target = None;
-        }
-        let mut data_references = decoded.data_references.clone();
-        if let Some(target) = resolve_indirect_memory_data_reference(
-            &instruction,
-            &result.instructions,
-            current_architecture,
-        ) {
-            data_references.push(target);
-            data_references.sort_unstable();
-            data_references.dedup();
-        }
-        let mut inferred_indirect_target = false;
-        if instruction.target.is_none()
-            && matches!(
-                instruction.flow,
-                FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
-            )
-        {
-            if let Some(raw_target) = resolve_indirect_register_target(
+            let Some(offset) = usize::try_from(address - region.virtual_address).ok() else {
+                result.diagnostics.push(format!(
+                    "virtual offset for 0x{address:X} does not fit this platform"
+                ));
+                continue;
+            };
+            let Some(file_offset) = region.file_offset.checked_add(offset as u64) else {
+                result
+                    .diagnostics
+                    .push(format!("file offset for 0x{address:X} overflows"));
+                continue;
+            };
+            let Some(bytes) = region.bytes.get(offset..) else {
+                result.diagnostics.push(format!(
+                    "code bytes for 0x{address:X} are outside region '{}'",
+                    region.name
+                ));
+                continue;
+            };
+            let decoded: Option<DecodedInstruction> =
+                match decoder.decode_one(bytes, file_offset, address) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        result
+                            .diagnostics
+                            .push(format!("{} at 0x{address:X}", error));
+                        result.invalid_decode = true;
+                        continue;
+                    }
+                };
+            let Some(decoded) = decoded else {
+                result.diagnostics.push(format!(
+                    "invalid or unsupported instruction bytes at 0x{address:X}; decoding stopped on this path"
+                ));
+                result.invalid_decode = true;
+                continue;
+            };
+            let mut instruction = decoded.instruction;
+            let delay_slot_fallthrough = mips_delay_slot_fallthrough.remove(&address);
+            if delay_slot_fallthrough.is_some() && instruction.flow != FlowKind::Normal {
+                result.diagnostics.push(format!(
+                    "control-transfer or trapping instruction '{}' at 0x{address:X} occupies a MIPS delay slot; successor recovery stopped for this path",
+                    instruction.mnemonic
+                ));
+                instruction.annotations.push(
+                    "instruction appears in a MIPS delay slot; control-transfer semantics are unpredictable"
+                        .to_string(),
+                );
+                instruction.flow = FlowKind::Invalid;
+                instruction.target = None;
+            }
+            let mut data_references = decoded.data_references.clone();
+            if let Some(target) = resolve_indirect_memory_data_reference(
                 &instruction,
                 &result.instructions,
                 current_architecture,
             ) {
-                let target = normalize_code_target(raw_target, current_architecture);
-                let target_is_current_function = target >= seed.address
-                    && (declared_end.is_some_and(|end| target < end)
-                        || result.instructions.contains_key(&target));
-                let admissible = find_region(regions, target).is_some()
-                    && (instruction.flow == FlowKind::Call
-                        || known_function_starts.contains(&target)
-                        || target_is_current_function);
-                if admissible {
-                    instruction.target = Some(target);
-                    inferred_indirect_target = true;
+                data_references.push(target);
+                data_references.sort_unstable();
+                data_references.dedup();
+            }
+            let mut inferred_indirect_target = false;
+            if instruction.target.is_none()
+                && matches!(
+                    instruction.flow,
+                    FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+                )
+            {
+                if let Some(raw_target) = resolve_indirect_register_target(
+                    &instruction,
+                    &result.instructions,
+                    current_architecture,
+                ) {
+                    let target = normalize_code_target(raw_target, current_architecture);
+                    let target_is_current_function = target >= seed.address
+                        && (declared_end.is_some_and(|end| target < end)
+                            || result.instructions.contains_key(&target));
+                    let admissible = find_region(regions, target).is_some()
+                        && (instruction.flow == FlowKind::Call
+                            || known_function_starts.contains(&target)
+                            || target_is_current_function);
+                    if admissible {
+                        instruction.target = Some(target);
+                        inferred_indirect_target = true;
+                    }
                 }
             }
-        }
-        let next = instruction.next_address();
-        decoded_count = decoded_count.saturating_add(1);
+            let next = instruction.next_address();
+            decoded_count = decoded_count.saturating_add(1);
 
-        for target in &data_references {
-            let symbol = data_symbols.iter().find(|symbol| symbol.address == *target);
-            result.cross_references.push(CrossReference {
-                from: address,
-                to: *target,
-                kind: XrefKind::Data,
-                target_name: symbol.map(|symbol| symbol.name.clone()),
-            });
-            if let Some(symbol) = symbol {
-                instruction
-                    .annotations
-                    .push(format!("memory reference -> {}", symbol.name));
-            } else {
-                instruction
-                    .annotations
-                    .push(format!("memory reference -> 0x{target:X}"));
+            for target in &data_references {
+                let symbol = data_symbols.iter().find(|symbol| symbol.address == *target);
+                result.cross_references.push(CrossReference {
+                    from: address,
+                    to: *target,
+                    kind: XrefKind::Data,
+                    target_name: symbol.map(|symbol| symbol.name.clone()),
+                });
+                if let Some(symbol) = symbol {
+                    instruction
+                        .annotations
+                        .push(format!("memory reference -> {}", symbol.name));
+                } else {
+                    instruction
+                        .annotations
+                        .push(format!("memory reference -> 0x{target:X}"));
+                }
             }
-        }
 
-        match instruction.flow {
-            FlowKind::Call => {
-                if let Some(raw_target) = instruction.target {
-                    let symbol = symbols.iter().find(|symbol| {
-                        symbol.address == raw_target
-                            || symbol.address
-                                == normalize_code_target(raw_target, current_architecture)
-                    });
-                    let target = symbol
-                        .map(|symbol| symbol.address)
-                        .unwrap_or_else(|| normalize_code_target(raw_target, current_architecture));
-                    let target_architecture = symbol
-                        .and_then(|symbol| symbol.architecture)
-                        .or_else(|| {
-                            (matches!(
-                                current_architecture,
-                                DisasmArchitecture::Arm | DisasmArchitecture::Thumb
-                            ) && raw_target & 1 != 0)
-                                .then_some(DisasmArchitecture::Thumb)
-                        })
-                        .unwrap_or(current_architecture);
-                    instruction.target = Some(target);
-                    result.cross_references.push(CrossReference {
-                        from: address,
-                        to: target,
-                        kind: XrefKind::Call,
-                        target_name: symbols
-                            .iter()
-                            .find(|symbol| symbol.address == target)
-                            .map(|symbol| symbol.name.clone()),
-                    });
-                    if inferred_indirect_target {
-                        instruction.annotations.push(format!(
-                            "indirect call target inferred from straight-line register constants -> 0x{target:X}"
-                        ));
-                    } else if let Some(symbol) = symbol {
-                        instruction
-                            .annotations
-                            .push(format!("calls {}", symbol.name));
-                    } else {
-                        instruction
-                            .annotations
-                            .push(format!("call target -> 0x{target:X}"));
-                    }
-                    if find_region(regions, target).is_some() && call_targets.insert(target) {
-                        result.call_seeds.push(FunctionSeed {
-                            address: target,
-                            name: symbol
-                                .map(|symbol| symbol.name.clone())
-                                .unwrap_or_else(|| format!("sub_{target:X}")),
-                            source: if symbol.is_some() {
-                                "symbol-call".to_string()
-                            } else if inferred_indirect_target {
-                                "indirect-register-call".to_string()
-                            } else {
-                                "direct-call".to_string()
-                            },
-                            declared_size: symbol.and_then(|symbol| symbol.size),
-                            architecture: Some(target_architecture),
+            match instruction.flow {
+                FlowKind::Call => {
+                    if let Some(raw_target) = instruction.target {
+                        let symbol = symbols.iter().find(|symbol| {
+                            symbol.address == raw_target
+                                || symbol.address
+                                    == normalize_code_target(raw_target, current_architecture)
                         });
-                    }
-                } else if let Some(import) = data_references
-                    .iter()
-                    .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
-                {
-                    result.cross_references.push(CrossReference {
-                        from: address,
-                        to: import.address,
-                        kind: XrefKind::Import,
-                        target_name: Some(import.name.clone()),
-                    });
-                    instruction
-                        .annotations
-                        .push(format!("calls imported {}", import.name));
-                } else {
-                    instruction
-                        .annotations
-                        .push("indirect call target pending CFG constant propagation".to_string());
-                }
-                if !schedule_mips_delay_slot(
-                    FlowKind::Call,
-                    next,
-                    &mut DelaySlotSchedule {
-                        architecture: current_architecture,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        current_function: seed.address,
-                        worklist: &mut worklist,
-                        scheduled: &mut scheduled,
-                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
-                    },
-                ) {
-                    schedule(
-                        next,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        seed.address,
-                        &mut worklist,
-                        &mut scheduled,
-                    );
-                }
-            }
-            FlowKind::ConditionalJump => {
-                if let Some(raw_target) = instruction.target {
-                    let target = normalize_code_target(raw_target, current_architecture);
-                    instruction.target = Some(target);
-                    result.cross_references.push(CrossReference {
-                        from: address,
-                        to: target,
-                        kind: XrefKind::Branch,
-                        target_name: None,
-                    });
-                    instruction.annotations.push(if inferred_indirect_target {
-                        format!("indirect conditional branch target inferred -> 0x{target:X}")
-                    } else {
-                        format!("branch target -> 0x{target:X}")
-                    });
-                    schedule(
-                        Some(target),
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        seed.address,
-                        &mut worklist,
-                        &mut scheduled,
-                    );
-                } else {
-                    instruction.annotations.push(
-                        "conditional branch target pending CFG constant propagation".to_string(),
-                    );
-                }
-                if !schedule_mips_delay_slot(
-                    FlowKind::ConditionalJump,
-                    next,
-                    &mut DelaySlotSchedule {
-                        architecture: current_architecture,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        current_function: seed.address,
-                        worklist: &mut worklist,
-                        scheduled: &mut scheduled,
-                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
-                    },
-                ) {
-                    schedule(
-                        next,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        seed.address,
-                        &mut worklist,
-                        &mut scheduled,
-                    );
-                }
-            }
-            FlowKind::Jump => {
-                if let Some(raw_target) = instruction.target {
-                    let target = normalize_code_target(raw_target, current_architecture);
-                    instruction.target = Some(target);
-                    let is_tail_call =
-                        target != seed.address && known_function_starts.contains(&target);
-                    result.cross_references.push(CrossReference {
-                        from: address,
-                        to: target,
-                        kind: if is_tail_call {
-                            XrefKind::TailCall
+                        let target = symbol
+                            .map(|symbol| symbol.address)
+                            .unwrap_or_else(|| normalize_code_target(raw_target, current_architecture));
+                        let target_architecture = symbol
+                            .and_then(|symbol| symbol.architecture)
+                            .or_else(|| {
+                                (matches!(
+                                    current_architecture,
+                                    DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+                                ) && raw_target & 1 != 0)
+                                    .then_some(DisasmArchitecture::Thumb)
+                            })
+                            .unwrap_or(current_architecture);
+                        instruction.target = Some(target);
+                        result.cross_references.push(CrossReference {
+                            from: address,
+                            to: target,
+                            kind: XrefKind::Call,
+                            target_name: symbols
+                                .iter()
+                                .find(|symbol| symbol.address == target)
+                                .map(|symbol| symbol.name.clone()),
+                        });
+                        if inferred_indirect_target {
+                            instruction.annotations.push(format!(
+                                "indirect call target inferred from straight-line register constants -> 0x{target:X}"
+                            ));
+                        } else if let Some(symbol) = symbol {
+                            instruction
+                                .annotations
+                                .push(format!("calls {}", symbol.name));
                         } else {
-                            XrefKind::Branch
-                        },
-                        target_name: symbols
-                            .iter()
-                            .find(|symbol| symbol.address == target)
-                            .map(|symbol| symbol.name.clone()),
-                    });
-                    if is_tail_call {
+                            instruction
+                                .annotations
+                                .push(format!("call target -> 0x{target:X}"));
+                        }
+                        if find_region(regions, target).is_some() && call_targets.insert(target) {
+                            result.call_seeds.push(FunctionSeed {
+                                address: target,
+                                name: symbol
+                                    .map(|symbol| symbol.name.clone())
+                                    .unwrap_or_else(|| format!("sub_{target:X}")),
+                                source: if symbol.is_some() {
+                                    "symbol-call".to_string()
+                                } else if inferred_indirect_target {
+                                    "indirect-register-call".to_string()
+                                } else {
+                                    "direct-call".to_string()
+                                },
+                                declared_size: symbol.and_then(|symbol| symbol.size),
+                                architecture: Some(target_architecture),
+                            });
+                        }
+                    } else if let Some(import) = data_references
+                        .iter()
+                        .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
+                    {
+                        result.cross_references.push(CrossReference {
+                            from: address,
+                            to: import.address,
+                            kind: XrefKind::Import,
+                            target_name: Some(import.name.clone()),
+                        });
                         instruction
                             .annotations
-                            .push(format!("tail call -> 0x{target:X}"));
-                        if inferred_indirect_target {
-                            instruction.annotations.push(
-                                "indirect tail-call target inferred from straight-line register constants"
-                                    .to_string(),
-                            );
-                        }
+                            .push(format!("calls imported {}", import.name));
                     } else {
+                        instruction
+                            .annotations
+                            .push("indirect call target pending CFG constant propagation".to_string());
+                    }
+                    if !schedule_mips_delay_slot(
+                        FlowKind::Call,
+                        next,
+                        &mut DelaySlotSchedule {
+                            architecture: current_architecture,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                        },
+                    ) {
+                        schedule(
+                            next,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
+                }
+                FlowKind::ConditionalJump => {
+                    if let Some(raw_target) = instruction.target {
+                        let target = normalize_code_target(raw_target, current_architecture);
+                        instruction.target = Some(target);
+                        result.cross_references.push(CrossReference {
+                            from: address,
+                            to: target,
+                            kind: XrefKind::Branch,
+                            target_name: None,
+                        });
                         instruction.annotations.push(if inferred_indirect_target {
-                            format!("indirect branch target inferred -> 0x{target:X}")
+                            format!("indirect conditional branch target inferred -> 0x{target:X}")
                         } else {
-                            format!("jump target -> 0x{target:X}")
+                            format!("branch target -> 0x{target:X}")
                         });
                         schedule(
                             Some(target),
@@ -1422,291 +1348,365 @@ fn build_function(
                             &mut worklist,
                             &mut scheduled,
                         );
+                    } else {
+                        instruction.annotations.push(
+                            "conditional branch target pending CFG constant propagation".to_string(),
+                        );
                     }
-                } else if let Some(import) = data_references
-                    .iter()
-                    .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
-                {
-                    result.cross_references.push(CrossReference {
-                        from: address,
-                        to: import.address,
-                        kind: XrefKind::TailCall,
-                        target_name: Some(import.name.clone()),
-                    });
-                    instruction.annotations.push(format!(
-                        "indirect tail call through imported {}",
-                        import.name
-                    ));
-                } else {
-                    instruction
-                        .annotations
-                        .push("indirect jump target pending CFG constant propagation".to_string());
-                }
-                schedule_mips_delay_slot(
-                    FlowKind::Jump,
-                    next,
-                    &mut DelaySlotSchedule {
-                        architecture: current_architecture,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        current_function: seed.address,
-                        worklist: &mut worklist,
-                        scheduled: &mut scheduled,
-                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
-                    },
-                );
-            }
-            FlowKind::Normal => {
-                if delay_slot_fallthrough != Some(false) {
-                    schedule(
+                    if !schedule_mips_delay_slot(
+                        FlowKind::ConditionalJump,
                         next,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        seed.address,
-                        &mut worklist,
-                        &mut scheduled,
+                        &mut DelaySlotSchedule {
+                            architecture: current_architecture,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                        },
+                    ) {
+                        schedule(
+                            next,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
+                }
+                FlowKind::Jump => {
+                    if let Some(raw_target) = instruction.target {
+                        let target = normalize_code_target(raw_target, current_architecture);
+                        instruction.target = Some(target);
+                        let is_tail_call =
+                            target != seed.address && known_function_starts.contains(&target);
+                        result.cross_references.push(CrossReference {
+                            from: address,
+                            to: target,
+                            kind: if is_tail_call {
+                                XrefKind::TailCall
+                            } else {
+                                XrefKind::Branch
+                            },
+                            target_name: symbols
+                                .iter()
+                                .find(|symbol| symbol.address == target)
+                                .map(|symbol| symbol.name.clone()),
+                        });
+                        if is_tail_call {
+                            instruction
+                                .annotations
+                                .push(format!("tail call -> 0x{target:X}"));
+                            if inferred_indirect_target {
+                                instruction.annotations.push(
+                                    "indirect tail-call target inferred from straight-line register constants"
+                                        .to_string(),
+                                );
+                            }
+                        } else {
+                            instruction.annotations.push(if inferred_indirect_target {
+                                format!("indirect branch target inferred -> 0x{target:X}")
+                            } else {
+                                format!("jump target -> 0x{target:X}")
+                            });
+                            schedule(
+                                Some(target),
+                                regions,
+                                declared_end,
+                                known_function_starts,
+                                seed.address,
+                                &mut worklist,
+                                &mut scheduled,
+                            );
+                        }
+                    } else if let Some(import) = data_references
+                        .iter()
+                        .find_map(|target| data_symbols.iter().find(|symbol| symbol.address == *target))
+                    {
+                        result.cross_references.push(CrossReference {
+                            from: address,
+                            to: import.address,
+                            kind: XrefKind::TailCall,
+                            target_name: Some(import.name.clone()),
+                        });
+                        instruction.annotations.push(format!(
+                            "indirect tail call through imported {}",
+                            import.name
+                        ));
+                    } else {
+                        instruction
+                            .annotations
+                            .push("indirect jump target pending CFG constant propagation".to_string());
+                    }
+                    schedule_mips_delay_slot(
+                        FlowKind::Jump,
+                        next,
+                        &mut DelaySlotSchedule {
+                            architecture: current_architecture,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                        },
                     );
                 }
+                FlowKind::Normal => {
+                    if delay_slot_fallthrough != Some(false) {
+                        schedule(
+                            next,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            seed.address,
+                            &mut worklist,
+                            &mut scheduled,
+                        );
+                    }
+                }
+                FlowKind::Return => {
+                    schedule_mips_delay_slot(
+                        FlowKind::Return,
+                        next,
+                        &mut DelaySlotSchedule {
+                            architecture: current_architecture,
+                            regions,
+                            declared_end,
+                            known_function_starts,
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
+                        },
+                    );
+                }
+                FlowKind::Trap | FlowKind::Invalid => {}
             }
-            FlowKind::Return => {
-                schedule_mips_delay_slot(
-                    FlowKind::Return,
-                    next,
-                    &mut DelaySlotSchedule {
-                        architecture: current_architecture,
-                        regions,
-                        declared_end,
-                        known_function_starts,
-                        current_function: seed.address,
-                        worklist: &mut worklist,
-                        scheduled: &mut scheduled,
-                        fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
-                    },
-                );
+            result.instructions.insert(address, instruction);
+            if scheduled.len() > instruction_budget.saturating_mul(2).max(64) {
+                result.diagnostics.push(format!(
+                    "control-flow worklist safety cap reached while analyzing '{}'",
+                    seed.name
+                ));
+                result.limits_reached = true;
+                break;
             }
-            FlowKind::Trap | FlowKind::Invalid => {}
         }
-        result.instructions.insert(address, instruction);
-        if scheduled.len() > instruction_budget.saturating_mul(2).max(64) {
+
+        let (incoming_constants, dataflow_limited) =
+            propagate_register_constants(&result.instructions, seed.address, current_architecture);
+        if dataflow_limited {
             result.diagnostics.push(format!(
-                "control-flow worklist safety cap reached while analyzing '{}'",
+                "register-constant dataflow budget exhausted while analyzing '{}'; unresolved indirect targets remain low-confidence",
                 seed.name
             ));
             result.limits_reached = true;
-            break;
-        }
-    }
-
-    let (incoming_constants, dataflow_limited) =
-        propagate_register_constants(&result.instructions, seed.address, current_architecture);
-    if dataflow_limited {
-        result.diagnostics.push(format!(
-            "register-constant dataflow budget exhausted while analyzing '{}'; unresolved indirect targets remain low-confidence",
-            seed.name
-        ));
-        result.limits_reached = true;
-    }
-
-    let instruction_addresses = result.instructions.keys().copied().collect::<Vec<_>>();
-    for address in instruction_addresses {
-        let Some(mut instruction) = result.instructions.remove(&address) else {
-            continue;
-        };
-        let constants = incoming_constants
-            .get(&address)
-            .cloned()
-            .unwrap_or_default();
-
-        if let Some(target) = resolve_indirect_memory_data_reference_from_constants(
-            &instruction,
-            &constants,
-            current_architecture,
-        ) {
-            if !result.cross_references.iter().any(|reference| {
-                reference.from == address
-                    && reference.to == target
-                    && reference.kind == XrefKind::Data
-            }) {
-                let symbol = data_symbols.iter().find(|symbol| symbol.address == target);
-                result.cross_references.push(CrossReference {
-                    from: address,
-                    to: target,
-                    kind: XrefKind::Data,
-                    target_name: symbol.map(|symbol| symbol.name.clone()),
-                });
-                instruction.annotations.push(match symbol {
-                    Some(symbol) => {
-                        format!("memory reference inferred across CFG -> {}", symbol.name)
-                    }
-                    None => format!("memory reference inferred across CFG -> 0x{target:X}"),
-                });
-            }
         }
 
-        if instruction.target.is_none()
-            && matches!(
-                instruction.flow,
-                FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
-            )
-        {
-            if let Some(raw_target) = resolve_indirect_register_target_from_constants(
+        let instruction_addresses = result.instructions.keys().copied().collect::<Vec<_>>();
+        for address in instruction_addresses {
+            let Some(mut instruction) = result.instructions.remove(&address) else {
+                continue;
+            };
+            let constants = incoming_constants
+                .get(&address)
+                .cloned()
+                .unwrap_or_default();
+
+            if let Some(target) = resolve_indirect_memory_data_reference_from_constants(
                 &instruction,
                 &constants,
                 current_architecture,
             ) {
-                let target = normalize_code_target(raw_target, current_architecture);
-                let current_function_target = is_recoverable_internal_target(
-                    target,
-                    address,
-                    seed.address,
-                    declared_end,
-                    known_function_starts,
-                    regions,
-                );
-                let admissible = find_region(regions, target).is_some()
-                    && match instruction.flow {
-                        FlowKind::Call => true,
-                        FlowKind::ConditionalJump => current_function_target,
-                        FlowKind::Jump => {
-                            known_function_starts.contains(&target) || current_function_target
-                        }
-                        _ => false,
-                    };
-
-                if admissible {
-                    instruction.target = Some(target);
-                    instruction.annotations.retain(|annotation| {
-                        !annotation.contains("pending CFG constant propagation")
+                if !result.cross_references.iter().any(|reference| {
+                    reference.from == address
+                        && reference.to == target
+                        && reference.kind == XrefKind::Data
+                }) {
+                    let symbol = data_symbols.iter().find(|symbol| symbol.address == target);
+                    result.cross_references.push(CrossReference {
+                        from: address,
+                        to: target,
+                        kind: XrefKind::Data,
+                        target_name: symbol.map(|symbol| symbol.name.clone()),
                     });
-                    match instruction.flow {
-                        FlowKind::Call => {
-                            let symbol = symbols.iter().find(|symbol| symbol.address == target);
-                            result.cross_references.push(CrossReference {
-                                from: address,
-                                to: target,
-                                kind: XrefKind::Call,
-                                target_name: symbol.map(|symbol| symbol.name.clone()),
-                            });
-                            instruction.annotations.push(format!(
-                                "indirect call target inferred by CFG constant propagation -> 0x{target:X}"
-                            ));
-                            if call_targets.insert(target) {
-                                result.call_seeds.push(FunctionSeed {
-                                    address: target,
-                                    name: symbol
-                                        .map(|symbol| symbol.name.clone())
-                                        .unwrap_or_else(|| format!("sub_{target:X}")),
-                                    source: if symbol.is_some() {
-                                        "symbol-indirect-call".to_string()
+                    instruction.annotations.push(match symbol {
+                        Some(symbol) => {
+                            format!("memory reference inferred across CFG -> {}", symbol.name)
+                        }
+                        None => format!("memory reference inferred across CFG -> 0x{target:X}"),
+                    });
+                }
+            }
+
+            if instruction.target.is_none()
+                && matches!(
+                    instruction.flow,
+                    FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+                )
+            {
+                if let Some(raw_target) = resolve_indirect_register_target_from_constants(
+                    &instruction,
+                    &constants,
+                    current_architecture,
+                ) {
+                    let target = normalize_code_target(raw_target, current_architecture);
+                    let current_function_target = is_recoverable_internal_target(
+                        target,
+                        address,
+                        seed.address,
+                        declared_end,
+                        known_function_starts,
+                        regions,
+                    );
+                    let admissible = find_region(regions, target).is_some()
+                        && match instruction.flow {
+                            FlowKind::Call => true,
+                            FlowKind::ConditionalJump => current_function_target,
+                            FlowKind::Jump => {
+                                known_function_starts.contains(&target) || current_function_target
+                            }
+                            _ => false,
+                        };
+
+                    if admissible {
+                        instruction.target = Some(target);
+                        instruction.annotations.retain(|annotation| {
+                            !annotation.contains("pending CFG constant propagation")
+                        });
+                        match instruction.flow {
+                            FlowKind::Call => {
+                                let symbol = symbols.iter().find(|symbol| symbol.address == target);
+                                result.cross_references.push(CrossReference {
+                                    from: address,
+                                    to: target,
+                                    kind: XrefKind::Call,
+                                    target_name: symbol.map(|symbol| symbol.name.clone()),
+                                });
+                                instruction.annotations.push(format!(
+                                    "indirect call target inferred by CFG constant propagation -> 0x{target:X}"
+                                ));
+                                if call_targets.insert(target) {
+                                    result.call_seeds.push(FunctionSeed {
+                                        address: target,
+                                        name: symbol
+                                            .map(|symbol| symbol.name.clone())
+                                            .unwrap_or_else(|| format!("sub_{target:X}")),
+                                        source: if symbol.is_some() {
+                                            "symbol-indirect-call".to_string()
+                                        } else {
+                                            "cfg-constant-indirect-call".to_string()
+                                        },
+                                        declared_size: symbol.and_then(|symbol| symbol.size),
+                                        architecture: symbol
+                                            .and_then(|symbol| symbol.architecture)
+                                            .or(Some(current_architecture)),
+                                    });
+                                }
+                            }
+                            FlowKind::ConditionalJump => {
+                                result.cross_references.push(CrossReference {
+                                    from: address,
+                                    to: target,
+                                    kind: XrefKind::Branch,
+                                    target_name: None,
+                                });
+                                instruction.annotations.push(format!(
+                                    "indirect conditional branch target inferred by CFG constant propagation -> 0x{target:X}"
+                                ));
+                            }
+                            FlowKind::Jump => {
+                                let is_tail_call =
+                                    target != seed.address && known_function_starts.contains(&target);
+                                result.cross_references.push(CrossReference {
+                                    from: address,
+                                    to: target,
+                                    kind: if is_tail_call {
+                                        XrefKind::TailCall
                                     } else {
-                                        "cfg-constant-indirect-call".to_string()
+                                        XrefKind::Branch
                                     },
-                                    declared_size: symbol.and_then(|symbol| symbol.size),
-                                    architecture: symbol
-                                        .and_then(|symbol| symbol.architecture)
-                                        .or(Some(current_architecture)),
+                                    target_name: symbols
+                                        .iter()
+                                        .find(|symbol| symbol.address == target)
+                                        .map(|symbol| symbol.name.clone()),
+                                });
+                                instruction.annotations.push(if is_tail_call {
+                                    format!("indirect tail-call target inferred by CFG constant propagation -> 0x{target:X}")
+                                } else {
+                                    format!("indirect branch target inferred by CFG constant propagation -> 0x{target:X}")
                                 });
                             }
+                            _ => {}
+                        }
+                        if current_function_target
+                            && matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
+                        {
+                            schedule(
+                                Some(target),
+                                regions,
+                                declared_end,
+                                known_function_starts,
+                                seed.address,
+                                &mut worklist,
+                                &mut scheduled,
+                            );
+                        }
+                    }
+                }
+            }
+
+            if instruction.target.is_none() {
+                let import_reference = result.cross_references.iter().any(|reference| {
+                    reference.from == address
+                        && matches!(reference.kind, XrefKind::Import | XrefKind::TailCall)
+                });
+                if !import_reference {
+                    match instruction.flow {
+                        FlowKind::Call => {
+                            result.diagnostics.push(format!(
+                                "indirect call at 0x{address:X}; target unresolved after CFG constant propagation"
+                            ));
+                            instruction.annotations.retain(|annotation| {
+                                !annotation.contains("pending CFG constant propagation")
+                            });
+                            instruction
+                                .annotations
+                                .push("indirect call target unresolved".to_string());
                         }
                         FlowKind::ConditionalJump => {
-                            result.cross_references.push(CrossReference {
-                                from: address,
-                                to: target,
-                                kind: XrefKind::Branch,
-                                target_name: None,
-                            });
-                            instruction.annotations.push(format!(
-                                "indirect conditional branch target inferred by CFG constant propagation -> 0x{target:X}"
+                            result.diagnostics.push(format!(
+                                "indirect conditional branch at 0x{address:X}; target unresolved after CFG constant propagation"
                             ));
+                            instruction.annotations.retain(|annotation| {
+                                !annotation.contains("pending CFG constant propagation")
+                            });
+                            instruction
+                                .annotations
+                                .push("conditional branch target unresolved".to_string());
                         }
                         FlowKind::Jump => {
-                            let is_tail_call =
-                                target != seed.address && known_function_starts.contains(&target);
-                            result.cross_references.push(CrossReference {
-                                from: address,
-                                to: target,
-                                kind: if is_tail_call {
-                                    XrefKind::TailCall
-                                } else {
-                                    XrefKind::Branch
-                                },
-                                target_name: symbols
-                                    .iter()
-                                    .find(|symbol| symbol.address == target)
-                                    .map(|symbol| symbol.name.clone()),
+                            result.diagnostics.push(format!(
+                                "indirect jump at 0x{address:X}; target unresolved after CFG constant propagation"
+                            ));
+                            instruction.annotations.retain(|annotation| {
+                                !annotation.contains("pending CFG constant propagation")
                             });
-                            instruction.annotations.push(if is_tail_call {
-                                format!("indirect tail-call target inferred by CFG constant propagation -> 0x{target:X}")
-                            } else {
-                                format!("indirect branch target inferred by CFG constant propagation -> 0x{target:X}")
-                            });
+                            instruction
+                                .annotations
+                                .push("indirect jump target unresolved".to_string());
                         }
                         _ => {}
                     }
-                    if current_function_target
-                        && matches!(instruction.flow, FlowKind::Jump | FlowKind::ConditionalJump)
-                    {
-                        schedule(
-                            Some(target),
-                            regions,
-                            declared_end,
-                            known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
-                    }
                 }
             }
-        }
-
-        if instruction.target.is_none() {
-            let import_reference = result.cross_references.iter().any(|reference| {
-                reference.from == address
-                    && matches!(reference.kind, XrefKind::Import | XrefKind::TailCall)
-            });
-            if !import_reference {
-                match instruction.flow {
-                    FlowKind::Call => {
-                        result.diagnostics.push(format!(
-                            "indirect call at 0x{address:X}; target unresolved after CFG constant propagation"
-                        ));
-                        instruction.annotations.retain(|annotation| {
-                            !annotation.contains("pending CFG constant propagation")
-                        });
-                        instruction
-                            .annotations
-                            .push("indirect call target unresolved".to_string());
-                    }
-                    FlowKind::ConditionalJump => {
-                        result.diagnostics.push(format!(
-                            "indirect conditional branch at 0x{address:X}; target unresolved after CFG constant propagation"
-                        ));
-                        instruction.annotations.retain(|annotation| {
-                            !annotation.contains("pending CFG constant propagation")
-                        });
-                        instruction
-                            .annotations
-                            .push("conditional branch target unresolved".to_string());
-                    }
-                    FlowKind::Jump => {
-                        result.diagnostics.push(format!(
-                            "indirect jump at 0x{address:X}; target unresolved after CFG constant propagation"
-                        ));
-                        instruction.annotations.retain(|annotation| {
-                            !annotation.contains("pending CFG constant propagation")
-                        });
-                        instruction
-                            .annotations
-                            .push("indirect jump target unresolved".to_string());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        result.instructions.insert(address, instruction);
+            result.instructions.insert(address, instruction);
     }
 
         if worklist.is_empty() || result.limits_reached {
