@@ -1984,6 +1984,8 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         "xref_edge_count": len(xref_edges),
         "call_graph_node_count": len(graph_node_by_address),
         "call_graph_edge_count": len(graph_edges),
+        "call_graph_function_edge_count": expected_count_fields["function_edge_count"],
+        "call_graph_import_edge_count": expected_count_fields["import_edge_count"],
         "call_graph_expected_edge_count": len(expected_call_graph_edges),
         "call_graph_missing_site_count": missing_call_graph_edges,
         "call_graph_component_count": len(graph_components),
