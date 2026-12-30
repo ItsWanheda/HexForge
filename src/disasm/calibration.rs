@@ -30,7 +30,10 @@ impl FindingKind {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub enum GroundTruth { Correct, Incorrect }
+pub enum GroundTruth {
+    Correct,
+    Incorrect,
+}
 
 impl GroundTruth {
     fn is_correct(self) -> bool {
@@ -123,7 +126,10 @@ impl CalibrationDataset {
         let dataset: Self = serde_json::from_str(input)
             .map_err(|error| format!("invalid calibration dataset: {error}"))?;
         if dataset.schema_version != "1" {
-            return Err(format!("unsupported calibration schema_version '{}'; expected '1'", dataset.schema_version));
+            return Err(format!(
+                "unsupported calibration schema_version '{}'; expected '1'",
+                dataset.schema_version
+            ));
         }
         if dataset.dataset_id.trim().is_empty() {
             return Err("calibration dataset_id must not be empty".to_string());
@@ -143,7 +149,10 @@ impl CalibrationDataset {
                 ));
             }
             if !ids.insert(observation.id.as_str()) {
-                return Err(format!("duplicate calibration observation id '{}'", observation.id));
+                return Err(format!(
+                    "duplicate calibration observation id '{}'",
+                    observation.id
+                ));
             }
         }
         Ok(dataset)
@@ -180,21 +189,34 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
         .iter()
         .filter(|(_, correct)| !*correct)
         .collect::<Vec<_>>();
-    let by_kind = [FindingKind::FunctionBoundary, FindingKind::Reference].into_iter()
+    let by_kind = [FindingKind::FunctionBoundary, FindingKind::Reference]
+        .into_iter()
         .map(|kind| {
-            let selected = observations.iter().filter(|item| item.kind == kind).collect::<Vec<_>>();
-            let kind_scored = selected.iter()
-                .filter_map(|item| item.score.map(|score| (score, item.ground_truth.is_correct())))
+            let selected = observations
+                .iter()
+                .filter(|item| item.kind == kind)
+                .collect::<Vec<_>>();
+            let kind_scored = selected
+                .iter()
+                .filter_map(|item| {
+                    item.score
+                        .filter(|score| *score <= 100)
+                        .map(|score| (score, item.ground_truth.is_correct()))
+                })
                 .collect::<Vec<_>>();
             FindingKindReport {
                 kind,
                 total_count: selected.len(),
                 scored_count: kind_scored.len(),
-                correct_count: selected.iter().filter(|item| item.ground_truth.is_correct()).count(),
+                correct_count: selected
+                    .iter()
+                    .filter(|item| item.ground_truth.is_correct())
+                    .count(),
                 roc_auc: roc_auc(&kind_scored),
                 average_precision: average_precision(&kind_scored),
             }
-        }).collect::<Vec<_>>();
+        })
+        .collect::<Vec<_>>();
     let bands = [(0, 19), (20, 39), (40, 59), (60, 79), (80, 100)]
         .into_iter()
         .map(|(lower, upper)| score_band(&scored, lower, upper))
@@ -211,30 +233,52 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
         && positives >= MIN_PER_CLASS_FOR_REVIEW
         && negatives >= MIN_PER_CLASS_FOR_REVIEW;
     let mut limitations = vec![
-        "D6 scores are evidence-strength indices, not probabilities; no probability calibration is claimed.".to_string(),
-        "Ground-truth labels must be established independently of the D6 score and analysis output being evaluated.".to_string(),
-        "Metrics describe this dataset only; use a separate held-out corpus before changing score weights or thresholds.".to_string(),
+        "D6 scores are evidence-strength indices, not probabilities; no probability calibration is claimed."
+            .to_string(),
+        "Ground-truth labels must be established independently of the D6 score and analysis output being evaluated."
+            .to_string(),
+        "Metrics describe this dataset only; use a separate held-out corpus before changing score weights or thresholds."
+            .to_string(),
     ];
     if scored.len() < MIN_TOTAL_FOR_REVIEW {
-        limitations.push(format!("Only {} scored observations; at least {} are required for a reviewable corpus.",scored.len(),MIN_TOTAL_FOR_REVIEW));
+        limitations.push(format!(
+            "Only {} scored observations; at least {} are required for a reviewable corpus.",
+            scored.len(),
+            MIN_TOTAL_FOR_REVIEW
+        ));
     }
     if positives < MIN_PER_CLASS_FOR_REVIEW || negatives < MIN_PER_CLASS_FOR_REVIEW {
-        limitations.push(format!("Scored class counts are insufficient ({} correct, {} incorrect); at least {} in each class are required.",positives,negatives,MIN_PER_CLASS_FOR_REVIEW));
+        limitations.push(format!(
+            "Scored class counts are insufficient ({} correct, {} incorrect); at least {} in each class are required.",
+            positives,
+            negatives,
+            MIN_PER_CLASS_FOR_REVIEW
+        ));
     }
-    if scored.is_empty() { limitations.push("No numeric scores are available; ranking metrics are undefined.".to_string()); }
+    if scored.is_empty() {
+        limitations.push(
+            "No numeric scores are available; ranking metrics are undefined.".to_string(),
+        );
+    }
     CalibrationReport {
-        methodology_version:"d8-ground-truth-evaluation-v1", dataset_id:dataset_id.to_string(),
-        total_count:observations.len(), scored_count:scored.len(),
+        methodology_version: "d8-ground-truth-evaluation-v1",
+        dataset_id: dataset_id.to_string(),
+        total_count: observations.len(),
+        scored_count: scored.len(),
         unscored_count:observations.len().saturating_sub(scored.len()),
-        correct_count, incorrect_count, roc_auc:roc_auc(&scored), average_precision:average_precision(&scored),
-        mean_score_correct:mean_score(&correct_scores), mean_score_incorrect:mean_score(&incorrect_scores),
+        correct_count,
+        incorrect_count,
+        roc_auc: roc_auc(&scored),
+        average_precision: average_precision(&scored),
+        mean_score_correct: mean_score(&correct_scores),
+        mean_score_incorrect: mean_score(&incorrect_scores),
         score_bands: bands,
         thresholds: [50, 80]
             .into_iter()
             .map(|threshold| threshold_metrics(&scored, threshold))
             .collect(),
         by_kind,
-        monotonicity_violations:violations,
+        monotonicity_violations: violations,
         evaluation_status: if adequate {
             "reviewable_not_calibrated"
         } else {
@@ -331,6 +375,7 @@ impl CalibrationReport {
 fn opt(value: Option<f64>) -> JsonValue {
     value.map(JsonValue::F64).unwrap_or(JsonValue::Null)
 }
+
 fn mean_score(items: &[&(u8, bool)]) -> Option<f64> {
     if items.is_empty() {
         None
@@ -338,6 +383,7 @@ fn mean_score(items: &[&(u8, bool)]) -> Option<f64> {
         Some(items.iter().map(|(score, _)| f64::from(*score)).sum::<f64>() / items.len() as f64)
     }
 }
+
 fn roc_auc(items: &[(u8, bool)]) -> Option<f64> {
     let positives = items.iter().filter(|(_, correct)| *correct).count();
     let negatives = items.len().saturating_sub(positives);
@@ -356,6 +402,7 @@ fn roc_auc(items: &[(u8, bool)]) -> Option<f64> {
     }
     Some(wins / (positives * negatives) as f64)
 }
+
 fn average_precision(items: &[(u8, bool)]) -> Option<f64> {
     let positives = items.iter().filter(|(_, correct)| *correct).count();
     if positives == 0 || positives == items.len() || items.is_empty() {
@@ -381,6 +428,7 @@ fn average_precision(items: &[(u8, bool)]) -> Option<f64> {
     }
     Some(area)
 }
+
 fn score_band(items: &[(u8, bool)], lower: u8, upper: u8) -> ScoreBand {
     let selected = items
         .iter()
@@ -399,6 +447,7 @@ fn score_band(items: &[(u8, bool)], lower: u8, upper: u8) -> ScoreBand {
         wilson_95_high: high,
     }
 }
+
 fn wilson(successes: usize, total: usize) -> (Option<f64>, Option<f64>, Option<f64>) {
     if total == 0 {
         return (None, None, None);
@@ -418,6 +467,7 @@ fn wilson(successes: usize, total: usize) -> (Option<f64>, Option<f64>, Option<f
         Some((center + margin).min(1.0)),
     )
 }
+
 fn threshold_metrics(items: &[(u8, bool)], threshold: u8) -> ThresholdMetrics {
     let (mut true_positive, mut false_positive, mut true_negative, mut false_negative) =
         (0, 0, 0, 0);
@@ -446,6 +496,7 @@ fn threshold_metrics(items: &[(u8, bool)], threshold: u8) -> ThresholdMetrics {
         f1,
     }
 }
+
 
 fn ratio(numerator: usize, denominator: usize) -> Option<f64> {
     (denominator > 0).then_some(numerator as f64 / denominator as f64)
