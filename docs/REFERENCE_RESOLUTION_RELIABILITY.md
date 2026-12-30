@@ -108,4 +108,4 @@ Repeat --compiler for additional locally available compilers. Use --include-lto 
 
 ## Execution status
 
-D9.6 implementation, documentation, fixture expansion, and 14 regression cases have been added to the feature branch. The targeted unit tests and compiler/optimization matrix have **not** been executed in this implementation pass. No compiler or optimization profile is newly claimed as empirically validated.
+D9.6 implementation, documentation, fixture expansion, and 15 regression cases have been added to the feature branch. The targeted unit tests and compiler/optimization matrix have **not** been executed in this implementation pass. No compiler or optimization profile is newly claimed as empirically validated.
