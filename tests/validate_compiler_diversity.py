@@ -121,6 +121,67 @@ def json_command(hexforge: Path, arguments: list[str], description: str) -> dict
     return value
 
 
+def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
+    functions = analysis.get("functions")
+    if not isinstance(functions, list):
+        raise RuntimeError(f"{binary_name}: disassembly omitted the function inventory")
+
+    origin_counts: dict[str, int] = {}
+    malformed: list[dict] = []
+    intervals: list[tuple[int, int, str]] = []
+    for index, function in enumerate(functions):
+        if not isinstance(function, dict):
+            malformed.append({"index": index, "reason": "function record is not an object"})
+            continue
+        origin = function.get("discovery")
+        if isinstance(origin, str) and origin:
+            origin_counts[origin] = origin_counts.get(origin, 0) + 1
+        else:
+            origin_counts["unknown"] = origin_counts.get("unknown", 0) + 1
+        address = function.get("address")
+        end = function.get("boundary_end")
+        recovered_size = function.get("recovered_size")
+        if not isinstance(address, int) or address < 0:
+            malformed.append({"index": index, "reason": "missing or invalid start address"})
+            continue
+        if not isinstance(end, int) or end < address:
+            malformed.append({"index": index, "address": address, "reason": "missing or invalid decoded extent"})
+            continue
+        if recovered_size != end - address:
+            malformed.append({
+                "index": index, "address": address,
+                "reason": "recovered_size does not equal boundary_end - address",
+            })
+        intervals.append((address, end, str(function.get("name") or f"sub_{address:x}")))
+
+    intervals.sort()
+    overlaps: list[dict] = []
+    for left_index, (left_start, left_end, left_name) in enumerate(intervals):
+        for right_start, right_end, right_name in intervals[left_index + 1:]:
+            if right_start >= left_end:
+                break
+            if min(left_end, right_end) > max(left_start, right_start):
+                overlaps.append({
+                    "left": left_name, "right": right_name,
+                    "overlap_start": max(left_start, right_start),
+                    "overlap_end": min(left_end, right_end),
+                })
+
+    return {
+        "function_record_count": len(functions),
+        "discovery_origin_counts": dict(sorted(origin_counts.items())),
+        "missing_or_invalid_boundary_count": len(malformed),
+        "boundary_record_issues": malformed,
+        "overlap_count": len(overlaps),
+        "overlapping_observed_extents": overlaps,
+        "interpretation": (
+            "Overlapping decoded extents are surfaced for review, not automatically rejected: "
+            "tail sharing, alternate entries, aliases, and imperfect extent recovery can explain "
+            "overlap. Discovery origin is provenance, not proof of a true function boundary."
+        ),
+    }
+
+
 def validate_binary(hexforge: Path, binary: Path) -> dict:
     structure = json_command(
         hexforge, ["structure", str(binary)], f"structure {binary.name}"
@@ -145,6 +206,13 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         raise RuntimeError(f"{binary.name}: no instructions were decoded")
     if analysis.get("function_count", 0) < 1:
         raise RuntimeError(f"{binary.name}: no functions were identified")
+
+    boundaries = function_boundary_metrics(analysis, binary.name)
+    if boundaries["missing_or_invalid_boundary_count"]:
+        raise RuntimeError(
+            f"{binary.name}: malformed recovered function boundary records: "
+            f"{json.dumps(boundaries['boundary_record_issues'], sort_keys=True)}"
+        )
 
     validation = analysis.get("analysis_validation")
     if not isinstance(validation, dict):
@@ -172,6 +240,7 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         "architecture": analysis["architecture"],
         "function_count": analysis["function_count"],
         "instruction_count": analysis["instruction_count"],
+        "function_boundaries": boundaries,
         "d7": {
             "methodology_version": validation["methodology_version"],
             "is_consistent": validation["is_consistent"],
@@ -277,7 +346,7 @@ def main() -> int:
                 "compiler_version": compiler_version(compiler, kind),
                 "target": compiler_target(compiler, kind),
                 "optimization": optimization, "lto": lto, "profile": profile,
-                "command": command, "source_sha256": sha256(source),
+                "command": None, "source_sha256": sha256(source),
             }
             try:
                 if kind == "msvc" and optimization in {"Os", "Oz"}:
@@ -327,8 +396,17 @@ def main() -> int:
                 continue
             current = item["analysis"]
             reference = baseline["analysis"]
+            current_boundaries = current["function_boundaries"]
+            baseline_boundaries = reference["function_boundaries"]
             item["comparison"] = {
                 "baseline_profile": "O0",
+                "boundary_record_count_delta": (
+                    current_boundaries["function_record_count"]
+                    - baseline_boundaries["function_record_count"]
+                ),
+                "discovery_origin_counts": current_boundaries["discovery_origin_counts"],
+                "overlap_count": current_boundaries["overlap_count"],
+                "boundary_issue_count": current_boundaries["missing_or_invalid_boundary_count"],
                 "function_count_delta": current["function_count"] - reference["function_count"],
                 "instruction_count_delta": current["instruction_count"] - reference["instruction_count"],
                 "architecture_unchanged": current["architecture"] == reference["architecture"],
@@ -342,7 +420,7 @@ def main() -> int:
 
     report = {
         "schema_version": 1,
-        "methodology": "d9-optimization-resilience-v1",
+        "methodology": "d9-function-boundary-reliability-v1",
         "source": str(source.relative_to(repository)),
         "source_sha256": sha256(source),
         "hexforge": str(hexforge),
