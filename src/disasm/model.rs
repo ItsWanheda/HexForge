@@ -469,6 +469,13 @@ impl Function {
             ("address", JsonValue::U64(self.address)),
             ("name", JsonValue::string(self.name.clone())),
             ("discovery", JsonValue::string(self.source.clone())),
+            // Deprecated D3 JSON aliases retained for output compatibility.
+            // These are source-origin priors, not the D6 evidence confidence.
+            ("confidence", JsonValue::string(self.discovery_confidence())),
+            (
+                "confidence_score",
+                JsonValue::U64(u64::from(self.discovery_confidence_score())),
+            ),
             (
                 "discovery_origin_prior",
                 JsonValue::string(self.discovery_confidence()),
@@ -1117,6 +1124,8 @@ mod tests {
         assert_eq!(function.discovery_confidence_score(), 88);
         assert_eq!(function.discovery_confidence(), "high");
         let json = function.json().to_json();
+        assert!(json.contains("\"confidence\":\"high\""));
+        assert!(json.contains("\"confidence_score\":100"));
         assert!(json.contains("\"discovery_origin_prior\":\"high\""));
         assert!(json.contains("all incoming paths agreed on the target register value"));
     }
