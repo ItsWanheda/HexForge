@@ -436,6 +436,45 @@ fn read_halfword(bytes: &[u8], endianness: Endianness) -> Option<u16> {
     })
 }
 
+fn has_mips_independent_entry_to_slot(
+    instructions: &BTreeMap<u64, super::model::Instruction>,
+    slot_address: u64,
+    architecture: DisasmArchitecture,
+) -> bool {
+    instructions.values().any(|predecessor| {
+        if predecessor.address == slot_address {
+            return false;
+        }
+
+        let next = predecessor.next_address();
+        let has_sequential_entry = next == Some(slot_address)
+            && !has_mips_delay_slot(architecture, predecessor)
+            && matches!(
+                predecessor.flow,
+                FlowKind::Normal | FlowKind::Call | FlowKind::ConditionalJump
+            );
+        if has_sequential_entry {
+            return true;
+        }
+
+        if !matches!(
+            predecessor.flow,
+            FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
+        ) || predecessor.target != Some(slot_address)
+        {
+            return false;
+        }
+
+        // A transfer can independently reach the shared slot only after its
+        // own delay slot has completed normally. A CTI/trap in that slot makes
+        // the predecessor path invalid or architecturally unpredictable.
+        !has_mips_delay_slot(architecture, predecessor)
+            || next
+                .and_then(|address| instructions.get(&address))
+                .is_some_and(|delay_slot| delay_slot.flow == FlowKind::Normal)
+    })
+}
+
 fn mips_delay_slot_successors(
     instructions: &BTreeMap<u64, super::model::Instruction>,
     architecture: DisasmArchitecture,
@@ -481,15 +520,8 @@ fn mips_delay_slot_successors(
 
     let shared_slots = successors_by_slot.keys().copied().collect::<Vec<_>>();
     for slot_address in shared_slots {
-        let has_independent_predecessor = instructions.values().any(|predecessor| {
-            (predecessor.next_address() == Some(slot_address)
-                && !is_mips_branch_likely(predecessor))
-                || (predecessor.target == Some(slot_address)
-                    && matches!(
-                        predecessor.flow,
-                        FlowKind::Call | FlowKind::Jump | FlowKind::ConditionalJump
-                    ))
-        });
+        let has_independent_predecessor =
+            has_mips_independent_entry_to_slot(instructions, slot_address, architecture);
         if has_independent_predecessor {
             if let Some(fallthrough) = instructions
                 .get(&slot_address)
@@ -2895,12 +2927,7 @@ fn form_basic_blocks(
 
         let shared_branch_likely_slot = branch_likely_targets.contains_key(&leader);
         let has_independent_predecessor = shared_branch_likely_slot
-            && instructions.values().any(|predecessor| {
-                predecessor.address != leader
-                    && !is_mips_branch_likely(predecessor)
-                    && (predecessor.next_address() == Some(leader)
-                        || predecessor.target == Some(leader))
-            });
+            && has_mips_independent_entry_to_slot(instructions, leader, architecture);
         if has_independent_predecessor {
             if let Some(slot) = block_instructions.last_mut() {
                 slot.annotations
@@ -4307,13 +4334,15 @@ mod tests {
         let mut independent_branch = instruction(0x5FF0, FlowKind::ConditionalJump, Some(0x6004));
         independent_branch.size = 4;
         independent_branch.mnemonic = "beq".to_string();
-        let mut independent_delay = instruction(0x5FF4, FlowKind::Return, None);
+        let mut independent_delay = instruction(0x5FF4, FlowKind::Normal, None);
         independent_delay.size = 4;
         let mut branch_likely = instruction(0x6000, FlowKind::ConditionalJump, Some(0x6020));
         branch_likely.size = 4;
         branch_likely.mnemonic = "beql".to_string();
         let mut shared_slot = instruction(0x6004, FlowKind::Normal, None);
         shared_slot.size = 4;
+        let mut independent_fallthrough = instruction(0x6008, FlowKind::Return, None);
+        independent_fallthrough.size = 4;
         let mut taken_target = instruction(0x6020, FlowKind::Return, None);
         taken_target.size = 4;
         let instructions = BTreeMap::from([
@@ -4321,6 +4350,7 @@ mod tests {
             (0x5FF4, independent_delay),
             (0x6000, branch_likely),
             (0x6004, shared_slot),
+            (0x6008, independent_fallthrough),
             (0x6020, taken_target),
         ]);
 
@@ -4329,6 +4359,43 @@ mod tests {
         assert_eq!(shared.successors, vec![0x6008, 0x6020]);
         assert_eq!(shared.edge_kind(0x6020), "branch_likely_taken");
         assert_eq!(shared.edge_kind(0x6008), "fallthrough");
+    }
+
+    #[test]
+    fn branch_likely_shared_slot_ignores_invalid_independent_delay_slot_entries() {
+        let mut invalid_predecessor =
+            instruction(0x5FE8, FlowKind::ConditionalJump, Some(0x6004));
+        invalid_predecessor.size = 4;
+        invalid_predecessor.mnemonic = "beq".to_string();
+        let mut invalid_delay_slot = instruction(0x5FEC, FlowKind::Return, None);
+        invalid_delay_slot.size = 4;
+        let mut branch_likely = instruction(0x6000, FlowKind::ConditionalJump, Some(0x6020));
+        branch_likely.size = 4;
+        branch_likely.mnemonic = "beql".to_string();
+        let mut shared_slot = instruction(0x6004, FlowKind::Normal, None);
+        shared_slot.size = 4;
+        let mut independent_fallthrough = instruction(0x6008, FlowKind::Return, None);
+        independent_fallthrough.size = 4;
+        let mut taken_target = instruction(0x6020, FlowKind::Return, None);
+        taken_target.size = 4;
+        let instructions = BTreeMap::from([
+            (0x5FE8, invalid_predecessor),
+            (0x5FEC, invalid_delay_slot),
+            (0x6000, branch_likely),
+            (0x6004, shared_slot),
+            (0x6008, independent_fallthrough),
+            (0x6020, taken_target),
+        ]);
+
+        let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
+        let shared = blocks.iter().find(|block| block.start == 0x6004).unwrap();
+        assert_eq!(shared.successors, vec![0x6020]);
+        assert!(!blocks
+            .iter()
+            .find(|block| block.start == 0x6008)
+            .unwrap()
+            .instructions
+            .is_empty());
     }
 
     #[test]
