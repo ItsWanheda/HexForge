@@ -1566,6 +1566,28 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
                         (owner, target, kind, callgraph_target_kind), set()
                     ).add(source)
 
+    direct_control_flow_target_count = 0
+    direct_control_flow_target_missing_xref_count = 0
+    for instruction_address, instruction in instruction_records.items():
+        flow = instruction.get("flow")
+        target = instruction.get("target")
+        if not address(target):
+            continue
+        if flow == "call":
+            allowed_kinds = {"call", "import"}
+        elif flow in {"jump", "conditional_jump"}:
+            allowed_kinds = {"branch", "tail_call"}
+        else:
+            continue
+        direct_control_flow_target_count += 1
+        if not any(
+            (instruction_address, target, kind) in xref_keys
+            for kind in allowed_kinds
+        ):
+            direct_control_flow_target_missing_xref_count += 1
+            if xrefs.get("truncated") is not True:
+                issue("decoded direct control-flow target has no matching xref edge", instruction_address)
+
     for relationship in xref_relationships:
         if not isinstance(relationship, dict):
             issue("xref function relationship is not an object")
@@ -1982,6 +2004,8 @@ def cross_layer_consistency_metrics(analysis: dict, binary_name: str) -> dict:
         "dataflow_fact_counts": dataflow_instruction_fact_count,
         "xref_node_count": len(xref_nodes),
         "xref_edge_count": len(xref_edges),
+        "direct_control_flow_target_count": direct_control_flow_target_count,
+        "direct_control_flow_target_missing_xref_count": direct_control_flow_target_missing_xref_count,
         "call_graph_node_count": len(graph_node_by_address),
         "call_graph_edge_count": len(graph_edges),
         "call_graph_function_edge_count": expected_count_fields["function_edge_count"],
@@ -2323,6 +2347,14 @@ def main() -> int:
             baseline_layers = reference["cross_layer_consistency"]
             item["comparison"]["cross_layer_consistency"] = {
                 "baseline_profile": "O0",
+                "direct_control_flow_target_count_delta": (
+                    current_layers["direct_control_flow_target_count"]
+                    - baseline_layers["direct_control_flow_target_count"]
+                ),
+                "direct_control_flow_target_missing_xref_count_delta": (
+                    current_layers["direct_control_flow_target_missing_xref_count"]
+                    - baseline_layers["direct_control_flow_target_missing_xref_count"]
+                ),
                 "call_graph_function_edge_count_delta": (
                     current_layers["call_graph_function_edge_count"]
                     - baseline_layers["call_graph_function_edge_count"]
