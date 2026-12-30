@@ -180,11 +180,11 @@ Every feature must include:
 ### D9.5 — control-flow reliability (implemented; execution evidence pending)
 - Added structured CFG integrity and reliability metrics to the compiler/optimization matrix, using the existing JSON serializer's function/block/instruction/edge schema and call-graph schema.
 - Validates block/function counts, instruction extents and ordering, entry instruction presence, unique block starts and successors, and exact typed-edge/successor correspondence.
-- Records reachability, unreachable blocks, non-local successor targets, unresolved indirect branches and calls, direct transfers, flow/edge kind distributions, multi-successor dispatch candidates, traps, tail-call edges, unresolved call sites, and both analysis-level limit state and call-graph truncation. Cross-checks CFG totals against top-level analysis counts.
+- Records reachability, unreachable blocks, non-local successor targets, unresolved branch and call targets, direct transfers, flow/edge kind distributions, multi-successor dispatch candidates, traps, tail-call edges, unresolved call sites, and both analysis-level limit state and call-graph truncation. Cross-checks CFG totals against top-level analysis counts.
 - Adds regression tests for valid and malformed CFGs, branch/call/trap evidence, unreachable blocks, external successors, multi-successor candidates, and non-string flow values.
 - Extends the native source fixture with loop/conditional flow, a wider switch, and a tail-call candidate. The compiler may lower these constructs differently; source patterns are not treated as expected machine-level edges.
 - Compares aggregate CFG metrics against O0 without assuming stable function identities or treating optimization-driven graph changes as defects. MIPS-specific typed delay-slot edge labels are preserved as observed categories.
-- **Evidence boundary:** no independent CFG ground-truth labels are present. Tests and compiler matrices have not been executed in this implementation pass. The current CFG schema counts trap instructions but does not model language exception/landing-pad edges separately; switch classification remains heuristic; unresolved indirect transfers remain unresolved rather than guessed.
+- **Evidence boundary:** no independent CFG ground-truth labels are present. Tests and compiler matrices have not been executed in this implementation pass. The current CFG schema counts trap instructions but does not model language exception/landing-pad edges separately; switch classification remains heuristic; unresolved branch/call targets remain unresolved rather than guessed.
 
 
 ### Remaining D9 sequence (planned)
