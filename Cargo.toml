@@ -1,0 +1,32 @@
+[package]
+name = "hexforge"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.87"
+description = "A Rust binary inspection, reverse-engineering, static attack-surface, comparison, and controlled editing workbench."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/ItsWanheda/HexForge"
+homepage = "https://github.com/ItsWanheda/HexForge"
+documentation = "https://github.com/ItsWanheda/HexForge/tree/v0.2.0/docs"
+keywords = ["hex", "binary", "reverse-engineering", "cli", "inspection"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+crc32fast = "1.4"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+serde_json = "1"
+capstone = { version = "0.14", features = ["full", "support_all_archs"] }
+sha2 = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+
+[[bench]]
+name = "binary_engine"
+harness = false

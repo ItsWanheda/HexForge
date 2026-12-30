@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="510" viewBox="0 0 1100 510" role="img" aria-labelledby="title desc">
+  <title id="title">HexForge terminal preview</title>
+  <desc id="desc">Illustrative terminal output for inspecting a sample PNG structure.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1100" y2="510" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B1220"/>
+      <stop offset="1" stop-color="#111827"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1098" height="508" rx="18" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
+  <path d="M1 62h1098" stroke="#334155" stroke-width="2"/>
+  <circle cx="34" cy="32" r="7" fill="#F87171"/>
+  <circle cx="58" cy="32" r="7" fill="#FBBF24"/>
+  <circle cx="82" cy="32" r="7" fill="#34D399"/>
+  <text x="550" y="38" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" text-anchor="middle">HexForge · structure report · illustrative preview</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18">
+    <text x="38" y="108" fill="#7DD3FC">$</text>
+    <text x="62" y="108" fill="#E2E8F0">hexforge structure sample.png</text>
+    <text x="38" y="151" fill="#E2E8F0">HexForge - File Structure Detection</text>
+    <text x="38" y="181" fill="#CBD5E1">File: sample.png</text>
+    <text x="38" y="226" fill="#38BDF8">PNG</text>
+    <text x="62" y="260" fill="#94A3B8">signature:</text>
+    <text x="236" y="260" fill="#E2E8F0">PNG signature found</text>
+    <text x="62" y="291" fill="#94A3B8">width:</text>
+    <text x="236" y="291" fill="#E2E8F0">640 pixels</text>
+    <text x="62" y="322" fill="#94A3B8">height:</text>
+    <text x="236" y="322" fill="#E2E8F0">480 pixels</text>
+    <text x="62" y="353" fill="#94A3B8">bit depth:</text>
+    <text x="236" y="353" fill="#E2E8F0">8</text>
+    <text x="62" y="384" fill="#94A3B8">color type:</text>
+    <text x="236" y="384" fill="#E2E8F0">6</text>
+    <text x="62" y="415" fill="#94A3B8">note:</text>
+    <text x="236" y="415" fill="#E2E8F0">header fields only; chunk CRC and image data are not validated</text>
+    <text x="38" y="468" fill="#64748B">Structure detection is partial. It does not fully validate file integrity or safety.</text>
+  </g>
+</svg>

@@ -1,0 +1,991 @@
+pub use crate::formats::model::Endianness;
+use crate::output::JsonValue;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisasmArchitecture {
+    X86_16,
+    X86_32,
+    X86_64,
+    Arm,
+    Thumb,
+    Aarch64,
+    Mips32,
+    Mips64,
+    Mips32R6,
+    Mips64R6,
+    PowerPc32,
+    PowerPc64,
+    RiscV32,
+    RiscV64,
+}
+
+impl DisasmArchitecture {
+    pub const fn is_mips(self) -> bool {
+        matches!(
+            self,
+            Self::Mips32 | Self::Mips64 | Self::Mips32R6 | Self::Mips64R6
+        )
+    }
+
+    pub const fn is_mips_r6(self) -> bool {
+        matches!(self, Self::Mips32R6 | Self::Mips64R6)
+    }
+
+    pub const fn is_mips_64(self) -> bool {
+        matches!(self, Self::Mips64 | Self::Mips64R6)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::X86_16 => "x86-16",
+            Self::X86_32 => "x86-32",
+            Self::X86_64 => "x86-64",
+            Self::Arm => "ARM",
+            Self::Thumb => "Thumb",
+            Self::Aarch64 => "AArch64",
+            Self::Mips32 => "MIPS32",
+            Self::Mips64 => "MIPS64",
+            Self::Mips32R6 => "MIPS32 Release 6",
+            Self::Mips64R6 => "MIPS64 Release 6",
+            Self::PowerPc32 => "PowerPC32",
+            Self::PowerPc64 => "PowerPC64",
+            Self::RiscV32 => "RISC-V32",
+            Self::RiscV64 => "RISC-V64",
+        }
+    }
+
+    pub fn pointer_width(self) -> u8 {
+        match self {
+            Self::X86_16 => 16,
+            Self::X86_32
+            | Self::Arm
+            | Self::Thumb
+            | Self::Mips32
+            | Self::Mips32R6
+            | Self::PowerPc32
+            | Self::RiscV32 => 32,
+            Self::X86_64
+            | Self::Aarch64
+            | Self::Mips64
+            | Self::Mips64R6
+            | Self::PowerPc64
+            | Self::RiscV64 => 64,
+        }
+    }
+}
+
+fn is_mips_branch_likely_mnemonic(mnemonic: &str) -> bool {
+    matches!(
+        mnemonic.to_ascii_lowercase().as_str(),
+        "beql"
+            | "bnel"
+            | "blezl"
+            | "bgtzl"
+            | "bltzl"
+            | "bgezl"
+            | "bltzall"
+            | "bgezall"
+            | "bc0fl"
+            | "bc0tl"
+            | "bc1fl"
+            | "bc1tl"
+            | "bc2fl"
+            | "bc2tl"
+            | "bc3fl"
+            | "bc3tl"
+    )
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlowKind {
+    Normal,
+    Call,
+    Jump,
+    ConditionalJump,
+    Return,
+    Trap,
+    Invalid,
+}
+
+impl FlowKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Call => "call",
+            Self::Jump => "jump",
+            Self::ConditionalJump => "conditional_jump",
+            Self::Return => "return",
+            Self::Trap => "trap",
+            Self::Invalid => "invalid",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum XrefKind {
+    Call,
+    TailCall,
+    Import,
+    Branch,
+    Data,
+}
+
+impl XrefKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::TailCall => "tail_call",
+            Self::Import => "import",
+            Self::Branch => "branch",
+            Self::Data => "data",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Instruction {
+    pub file_offset: u64,
+    pub address: u64,
+    pub size: u8,
+    pub instruction_id: u32,
+    pub bytes: Vec<u8>,
+    pub mnemonic: String,
+    pub operands: String,
+    pub operand_details: Vec<String>,
+    pub registers_read: Vec<String>,
+    pub registers_written: Vec<String>,
+    pub groups: Vec<String>,
+    pub annotations: Vec<String>,
+    pub flow: FlowKind,
+    pub target: Option<u64>,
+}
+
+impl Instruction {
+    pub fn next_address(&self) -> Option<u64> {
+        self.address.checked_add(u64::from(self.size))
+    }
+
+    pub fn formatted(&self) -> String {
+        let bytes = self
+            .bytes
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if self.operands.is_empty() {
+            format!("{:016X}  {:<23} {}", self.address, bytes, self.mnemonic)
+        } else {
+            format!(
+                "{:016X}  {:<23} {} {}",
+                self.address, bytes, self.mnemonic, self.operands
+            )
+        }
+    }
+
+    pub fn json(&self) -> JsonValue {
+        JsonValue::object([
+            ("file_offset", JsonValue::U64(self.file_offset)),
+            ("address", JsonValue::U64(self.address)),
+            ("size", JsonValue::U64(u64::from(self.size))),
+            (
+                "instruction_id",
+                JsonValue::U64(u64::from(self.instruction_id)),
+            ),
+            (
+                "bytes",
+                JsonValue::string(
+                    self.bytes
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>(),
+                ),
+            ),
+            ("mnemonic", JsonValue::string(self.mnemonic.clone())),
+            ("operands", JsonValue::string(self.operands.clone())),
+            (
+                "operand_details",
+                JsonValue::array(self.operand_details.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "registers_read",
+                JsonValue::array(self.registers_read.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "registers_written",
+                JsonValue::array(
+                    self.registers_written
+                        .iter()
+                        .cloned()
+                        .map(JsonValue::string),
+                ),
+            ),
+            (
+                "groups",
+                JsonValue::array(self.groups.iter().cloned().map(JsonValue::string)),
+            ),
+            (
+                "annotations",
+                JsonValue::array(self.annotations.iter().cloned().map(JsonValue::string)),
+            ),
+            ("flow", JsonValue::string(self.flow.label())),
+            (
+                "target",
+                self.target.map(JsonValue::U64).unwrap_or(JsonValue::Null),
+            ),
+        ])
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BasicBlock {
+    pub start: u64,
+    pub end: u64,
+    pub instructions: Vec<Instruction>,
+    pub successors: Vec<u64>,
+}
+
+impl BasicBlock {
+    pub fn edge_kind(&self, successor: u64) -> &'static str {
+        let last = self.instructions.last();
+
+        if let Some(branch) = last.filter(|instruction| {
+            is_mips_branch_likely_mnemonic(&instruction.mnemonic)
+                && instruction.flow == FlowKind::ConditionalJump
+        }) {
+            if branch.next_address() == Some(successor) {
+                return "conditional_taken_delay_slot";
+            }
+            if branch.next_address().and_then(|slot| slot.checked_add(4)) == Some(successor) {
+                return "conditional_fallthrough_annulled";
+            }
+        }
+
+        if last.is_some_and(|instruction| {
+            instruction.flow == FlowKind::Normal
+                && instruction
+                    .annotations
+                    .iter()
+                    .any(|annotation| annotation == "MIPS branch-likely taken-only delay slot")
+        }) {
+            if last.is_some_and(|instruction| {
+                instruction.annotations.iter().any(|annotation| {
+                    annotation == "MIPS branch-likely delay slot also has independent entry"
+                })
+            }) && last.and_then(Instruction::next_address) == Some(successor)
+            {
+                return "fallthrough";
+            }
+            return "branch_likely_taken";
+        }
+
+        if last.is_some_and(|instruction| {
+            instruction.flow == FlowKind::ConditionalJump
+                && matches!(
+                    instruction.mnemonic.to_ascii_lowercase().as_str(),
+                    "beqzalc" | "bnezalc" | "bgezalc" | "bltzalc" | "bgtzalc" | "blezalc"
+                )
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_call_continuation";
+        }
+
+        if last.is_some_and(|instruction| {
+            instruction.annotations.iter().any(|annotation| {
+                annotation == "MIPS Release 6 compact-branch forbidden-slot unresolved"
+            })
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_forbidden_slot_unresolved";
+        }
+        if last.is_some_and(|instruction| {
+            instruction.annotations.iter().any(|annotation| {
+                annotation == "MIPS Release 6 compact-branch forbidden-slot fallthrough"
+            })
+        }) && last.and_then(Instruction::next_address) == Some(successor)
+        {
+            return "conditional_forbidden_slot";
+        }
+        let delayed_terminator = if self.instructions.len() >= 2 {
+            let slot = last.expect("non-empty basic block");
+            self.instructions.iter().rev().nth(1).filter(|branch| {
+                matches!(
+                    branch.flow,
+                    FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return
+                ) && branch.next_address() == Some(slot.address)
+                    && slot.flow == FlowKind::Normal
+            })
+        } else {
+            None
+        };
+        let terminator = delayed_terminator.or(last);
+
+        match terminator.map(|instruction| instruction.flow) {
+            Some(FlowKind::ConditionalJump)
+                if terminator.is_some_and(|instruction| {
+                    matches!(
+                        instruction.mnemonic.to_ascii_lowercase().as_str(),
+                        "beqzalc" | "bnezalc" | "bgezalc" | "bltzalc" | "bgtzalc" | "blezalc"
+                    )
+                }) =>
+            {
+                "conditional_call_continuation"
+            }
+            Some(FlowKind::ConditionalJump) => {
+                if terminator.and_then(|instruction| instruction.target) == Some(successor) {
+                    "conditional_taken"
+                } else {
+                    "conditional_fallthrough"
+                }
+            }
+            Some(FlowKind::Jump) => "branch",
+            Some(FlowKind::Normal | FlowKind::Call) => {
+                if last.and_then(Instruction::next_address) == Some(successor) {
+                    "fallthrough"
+                } else {
+                    "branch"
+                }
+            }
+            Some(FlowKind::Return | FlowKind::Trap | FlowKind::Invalid) | None => "unknown",
+        }
+    }
+
+    pub fn json(&self) -> JsonValue {
+        JsonValue::object([
+            ("start", JsonValue::U64(self.start)),
+            ("end", JsonValue::U64(self.end)),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instructions.len() as u64),
+            ),
+            (
+                "instructions",
+                JsonValue::array(self.instructions.iter().map(Instruction::json)),
+            ),
+            (
+                "successors",
+                JsonValue::array(self.successors.iter().copied().map(JsonValue::U64)),
+            ),
+            (
+                "edges",
+                JsonValue::array(self.successors.iter().copied().map(|target| {
+                    JsonValue::object([
+                        ("to", JsonValue::U64(target)),
+                        ("kind", JsonValue::string(self.edge_kind(target))),
+                    ])
+                })),
+            ),
+        ])
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Function {
+    pub address: u64,
+    pub name: String,
+    pub source: String,
+    pub architecture: DisasmArchitecture,
+    pub declared_size: Option<u64>,
+    pub blocks: Vec<BasicBlock>,
+}
+
+impl Function {
+    pub fn discovery_confidence(&self) -> &'static str {
+        match self.source.as_str() {
+            "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => {
+                "high"
+            }
+            "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call" => "medium",
+            "prologue-heuristic" => "low",
+            _ => "unknown",
+        }
+    }
+
+    pub fn discovery_evidence(&self) -> Vec<&'static str> {
+        match self.source.as_str() {
+            "entry-point" => vec!["format-declared executable entry point"],
+            "symbol" => vec!["function symbol table entry"],
+            "symbol-call" | "symbol-indirect-call" => {
+                vec!["symbol-backed function target", "decoded call reference"]
+            }
+            "user-entry" => vec!["explicit user-supplied entry address"],
+            "direct-call" => vec!["decoded direct call target"],
+            "indirect-register-call" => {
+                vec!["indirect call target resolved from tracked register constants"]
+            }
+            "cfg-constant-indirect-call" => vec![
+                "indirect call target resolved by CFG register-constant propagation",
+                "all incoming paths agreed on the target register value",
+            ],
+            "prologue-heuristic" => vec![
+                "architecture-specific prologue signature matched",
+                "bounded sequential instruction decoding validated the candidate",
+                "no symbol or declared function size corroborates this boundary",
+                "low-confidence candidate may still be code or embedded data",
+            ],
+            _ => vec!["discovery source is not classified"],
+        }
+    }
+
+    pub fn instruction_count(&self) -> usize {
+        self.blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum()
+    }
+
+    pub fn json(&self) -> JsonValue {
+        JsonValue::object([
+            ("address", JsonValue::U64(self.address)),
+            ("name", JsonValue::string(self.name.clone())),
+            ("discovery", JsonValue::string(self.source.clone())),
+            ("confidence", JsonValue::string(self.discovery_confidence())),
+            (
+                "boundary_evidence",
+                JsonValue::array(self.discovery_evidence().into_iter().map(JsonValue::string)),
+            ),
+            ("architecture", JsonValue::string(self.architecture.label())),
+            (
+                "declared_size",
+                self.declared_size
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instruction_count() as u64),
+            ),
+            ("block_count", JsonValue::U64(self.blocks.len() as u64)),
+            (
+                "blocks",
+                JsonValue::array(self.blocks.iter().map(BasicBlock::json)),
+            ),
+        ])
+    }
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CrossReference {
+    pub from: u64,
+    pub to: u64,
+    pub kind: XrefKind,
+    pub target_name: Option<String>,
+}
+
+impl CrossReference {
+    pub fn json(&self) -> JsonValue {
+        JsonValue::object([
+            ("from", JsonValue::U64(self.from)),
+            ("to", JsonValue::U64(self.to)),
+            ("kind", JsonValue::string(self.kind.label())),
+            (
+                "target_name",
+                self.target_name
+                    .as_ref()
+                    .map(|name| JsonValue::string(name.clone()))
+                    .unwrap_or(JsonValue::Null),
+            ),
+        ])
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DataSymbol {
+    pub address: u64,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CodeRegion {
+    pub name: String,
+    pub file_offset: u64,
+    pub virtual_address: u64,
+    pub bytes: Vec<u8>,
+}
+
+impl CodeRegion {
+    pub fn end_address(&self) -> Option<u64> {
+        self.virtual_address.checked_add(self.bytes.len() as u64)
+    }
+
+    pub fn contains(&self, address: u64) -> bool {
+        self.end_address()
+            .is_some_and(|end| address >= self.virtual_address && address < end)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FunctionSymbol {
+    pub address: u64,
+    pub name: String,
+    pub size: Option<u64>,
+    pub architecture: Option<DisasmArchitecture>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExecutableImage {
+    pub path: String,
+    pub format: String,
+    pub architecture: DisasmArchitecture,
+    pub endianness: Endianness,
+    pub entrypoint: Option<u64>,
+    pub entrypoint_architecture: Option<DisasmArchitecture>,
+    pub regions: Vec<CodeRegion>,
+    pub symbols: Vec<FunctionSymbol>,
+    pub data_symbols: Vec<DataSymbol>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AnalysisLimits {
+    pub max_functions: usize,
+    pub max_blocks: usize,
+    pub max_instructions: usize,
+}
+
+impl Default for AnalysisLimits {
+    fn default() -> Self {
+        Self {
+            max_functions: 512,
+            max_blocks: 8192,
+            max_instructions: 250_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AnalysisReport {
+    pub path: String,
+    pub format: String,
+    pub architecture: DisasmArchitecture,
+    pub endianness: Endianness,
+    pub entrypoint: Option<u64>,
+    pub functions: Vec<Function>,
+    pub cross_references: Vec<CrossReference>,
+    pub diagnostics: Vec<String>,
+    pub limits_reached: bool,
+}
+
+impl AnalysisReport {
+    pub fn instruction_count(&self) -> usize {
+        self.functions.iter().map(Function::instruction_count).sum()
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.functions
+            .iter()
+            .map(|function| function.blocks.len())
+            .sum()
+    }
+
+    pub fn data_flow(&self) -> super::dataflow::DataFlowReport {
+        super::dataflow::analyze(self)
+    }
+
+    pub fn json(&self) -> JsonValue {
+        let data_flow = self.data_flow();
+        JsonValue::object([
+            ("schema_version", JsonValue::string("1")),
+            ("command", JsonValue::string("disasm")),
+            ("file", JsonValue::string(self.path.clone())),
+            ("format", JsonValue::string(self.format.clone())),
+            ("architecture", JsonValue::string(self.architecture.label())),
+            (
+                "endianness",
+                JsonValue::string(match self.endianness {
+                    Endianness::Little => "little",
+                    Endianness::Big => "big",
+                }),
+            ),
+            (
+                "entrypoint",
+                self.entrypoint
+                    .map(JsonValue::U64)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "function_count",
+                JsonValue::U64(self.functions.len() as u64),
+            ),
+            ("block_count", JsonValue::U64(self.block_count() as u64)),
+            (
+                "instruction_count",
+                JsonValue::U64(self.instruction_count() as u64),
+            ),
+            (
+                "functions",
+                JsonValue::array(self.functions.iter().map(Function::json)),
+            ),
+            (
+                "cross_references",
+                JsonValue::array(self.cross_references.iter().map(CrossReference::json)),
+            ),
+            ("data_flow", data_flow.json()),
+            (
+                "diagnostics",
+                JsonValue::array(self.diagnostics.iter().cloned().map(JsonValue::string)),
+            ),
+            ("limits_reached", JsonValue::Bool(self.limits_reached)),
+            ("complete", JsonValue::Bool(false)),
+        ])
+    }
+
+    pub fn text(&self) -> String {
+        let mut output = String::new();
+        output.push_str("HexForge - Static Disassembly and CFG Analysis\n");
+        output.push_str(&format!("File: {}\n", self.path));
+        output.push_str(&format!(
+            "Format: {} | Architecture: {} | Endian: {:?}\n",
+            self.format,
+            self.architecture.label(),
+            self.endianness
+        ));
+        if let Some(entrypoint) = self.entrypoint {
+            output.push_str(&format!("Entry point: 0x{entrypoint:X}\n"));
+        }
+        output.push_str(&format!(
+            "Functions: {} | Basic blocks: {} | Instructions: {} | Cross-references: {}\n",
+            self.functions.len(),
+            self.block_count(),
+            self.instruction_count(),
+            self.cross_references.len()
+        ));
+        let data_flow = self.data_flow();
+        output.push_str("\nData-flow intelligence\n");
+        output.push_str(&data_flow.text_summary());
+        for function in &self.functions {
+            output.push_str(&format!(
+                "\nFunction {} (0x{:X}) [{} | {} confidence]\n",
+                function.name,
+                function.address,
+                function.source,
+                function.discovery_confidence()
+            ));
+            for block in &function.blocks {
+                output.push_str(&format!(
+                    "  Block 0x{:X} -> [{}]\n",
+                    block.start,
+                    block
+                        .successors
+                        .iter()
+                        .map(|value| format!("0x{value:X}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                for instruction in &block.instructions {
+                    output.push_str("    ");
+                    output.push_str(&instruction.formatted());
+                    output.push('\n');
+                }
+            }
+        }
+        if !self.cross_references.is_empty() {
+            output.push_str("\nCross-references\n");
+            for xref in &self.cross_references {
+                output.push_str(&format!(
+                    "  0x{:X} -> 0x{:X} ({})\n",
+                    xref.from,
+                    xref.to,
+                    xref.kind.label()
+                ));
+            }
+        }
+        if !self.diagnostics.is_empty() {
+            output.push_str("\nDiagnostics\n");
+            for diagnostic in &self.diagnostics {
+                output.push_str(&format!("  - {diagnostic}\n"));
+            }
+        }
+        output.push_str("\nStatic disassembly is evidence-based. Indirect control-flow targets and stripped/undiscovered functions may remain unresolved.\n");
+        output
+    }
+
+    pub fn assembly(&self) -> String {
+        let mut output = String::new();
+        output.push_str("# HexForge static disassembly listing\n");
+        output.push_str(&format!("# File: {}\n", self.path));
+        output.push_str(&format!(
+            "# Architecture: {} | Endianness: {:?}\n\n",
+            self.architecture.label(),
+            self.endianness
+        ));
+        if matches!(
+            self.architecture,
+            DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
+        ) {
+            output.push_str(".intel_syntax noprefix\n");
+        } else if matches!(
+            self.architecture,
+            DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+        ) {
+            output.push_str(".syntax unified\n");
+        }
+        output.push_str(".section .text\n\n");
+
+        for function in &self.functions {
+            let function_label = assembly_label(&function.name, function.address);
+            output.push_str(&format!(".globl {function_label}\n{function_label}:\n"));
+            let block_labels = function
+                .blocks
+                .iter()
+                .map(|block| (block.start, format!(".Lhexforge_{:X}", block.start)))
+                .collect::<BTreeMap<_, _>>();
+            for block in &function.blocks {
+                let label = block_labels
+                    .get(&block.start)
+                    .cloned()
+                    .unwrap_or_else(|| format!(".Lhexforge_{:X}", block.start));
+                output.push_str(&format!("{label}:\n"));
+                for instruction in &block.instructions {
+                    let mut operands = instruction.operands.clone();
+                    if let Some(target) = instruction.target {
+                        if let Some(label) = block_labels.get(&target) {
+                            operands = operands.replace(&format!("0x{target:x}"), label);
+                            operands = operands.replace(&format!("0x{target:X}"), label);
+                        }
+                    }
+                    if operands.is_empty() {
+                        output.push_str(&format!("    {}\n", instruction.mnemonic));
+                    } else {
+                        output.push_str(&format!("    {} {}\n", instruction.mnemonic, operands));
+                    }
+                }
+            }
+            output.push('\n');
+        }
+        output
+    }
+
+    pub fn call_graph_dot(&self) -> String {
+        let mut output = String::from(
+            "digraph HexForgeCallGraph {\n  graph [rankdir=LR];\n  node [fontname=\"monospace\"];\n",
+        );
+        let function_by_address = self
+            .functions
+            .iter()
+            .map(|function| (function.address, function))
+            .collect::<BTreeMap<_, _>>();
+        for function in &self.functions {
+            output.push_str(&format!(
+                "  f{:X} [shape=box,label=\"{}\\n0x{:X}\"];\n",
+                function.address,
+                escape_dot(&function.name),
+                function.address
+            ));
+        }
+
+        let mut external_targets = BTreeSet::new();
+        let mut edges = BTreeSet::new();
+        for xref in self.cross_references.iter().filter(|xref| {
+            matches!(
+                xref.kind,
+                XrefKind::Call | XrefKind::TailCall | XrefKind::Import
+            )
+        }) {
+            let source = self.functions.iter().find(|function| {
+                function.blocks.iter().any(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .any(|instruction| instruction.address == xref.from)
+                })
+            });
+            let Some(source) = source else {
+                continue;
+            };
+            if function_by_address.contains_key(&xref.to) {
+                edges.insert((source.address, xref.to));
+            } else {
+                external_targets.insert(xref.to);
+                edges.insert((source.address, xref.to));
+            }
+        }
+
+        for target in external_targets {
+            let name = self
+                .cross_references
+                .iter()
+                .find(|xref| xref.to == target)
+                .and_then(|xref| xref.target_name.as_deref())
+                .unwrap_or("external");
+            output.push_str(&format!(
+                "  ext{:X} [shape=diamond,label=\"{}\\n0x{:X}\"];\n",
+                target,
+                escape_dot(name),
+                target
+            ));
+        }
+        for (source, target) in edges {
+            if function_by_address.contains_key(&target) {
+                output.push_str(&format!("  f{:X} -> f{:X};\n", source, target));
+            } else {
+                output.push_str(&format!("  f{:X} -> ext{:X};\n", source, target));
+            }
+        }
+        output.push_str("}\n");
+        output
+    }
+
+    pub fn dot(&self) -> String {
+        let mut output = String::from("digraph HexForgeCFG {\n  graph [rankdir=TB];\n  node [shape=box,fontname=\"monospace\"];\n");
+        for function in &self.functions {
+            output.push_str(&format!(
+                "  subgraph cluster_{:X} {{ label=\"{} (0x{:X})\";\n",
+                function.address,
+                escape_dot(&function.name),
+                function.address
+            ));
+            for block in &function.blocks {
+                let label = block
+                    .instructions
+                    .iter()
+                    .map(|instruction| {
+                        let text = if instruction.operands.is_empty() {
+                            instruction.mnemonic.clone()
+                        } else {
+                            format!("{} {}", instruction.mnemonic, instruction.operands)
+                        };
+                        escape_dot(&format!("{:X}: {text}", instruction.address))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\\l");
+                output.push_str(&format!(
+                    "    n{:X} [label=\"{}\\l\"];\n",
+                    block.start, label
+                ));
+            }
+            output.push_str("  }\n");
+        }
+        for function in &self.functions {
+            for block in &function.blocks {
+                for successor in &block.successors {
+                    output.push_str(&format!(
+                        "  n{:X} -> n{:X} [label=\"{}\"];\n",
+                        block.start,
+                        successor,
+                        block.edge_kind(*successor)
+                    ));
+                }
+            }
+        }
+        output.push_str("}\n");
+        output
+    }
+}
+
+fn assembly_label(name: &str, address: u64) -> String {
+    let mut label = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '$') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if label.is_empty() || label.as_bytes()[0].is_ascii_digit() {
+        label.insert(0, '_');
+    }
+    if label == "_" {
+        format!("sub_{address:X}")
+    } else {
+        label
+    }
+}
+
+fn escape_dot(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DisasmArchitecture, Function};
+
+    fn function(source: &str) -> Function {
+        Function {
+            address: 0x1000,
+            name: "test_function".to_string(),
+            source: source.to_string(),
+            architecture: DisasmArchitecture::X86_64,
+            declared_size: None,
+            blocks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn classifies_cfg_successors_as_taken_fallthrough_and_branch_edges() {
+        use super::{BasicBlock, FlowKind, Instruction};
+
+        let branch = Instruction {
+            file_offset: 0,
+            address: 0x1000,
+            size: 4,
+            instruction_id: 0,
+            bytes: vec![0; 4],
+            mnemonic: "b.eq".to_string(),
+            operands: "0x2000".to_string(),
+            operand_details: Vec::new(),
+            registers_read: Vec::new(),
+            registers_written: Vec::new(),
+            groups: Vec::new(),
+            annotations: Vec::new(),
+            flow: FlowKind::ConditionalJump,
+            target: Some(0x2000),
+        };
+        let block = BasicBlock {
+            start: 0x1000,
+            end: 0x1004,
+            instructions: vec![branch],
+            successors: vec![0x1004, 0x2000],
+        };
+        assert_eq!(block.edge_kind(0x2000), "conditional_taken");
+        assert_eq!(block.edge_kind(0x1004), "conditional_fallthrough");
+        let json = block.json().to_json();
+        assert!(json.contains("conditional_taken"));
+        assert!(json.contains("conditional_fallthrough"));
+    }
+
+    #[test]
+    fn labels_function_discovery_confidence_by_evidence_source() {
+        for source in [
+            "entry-point",
+            "symbol",
+            "symbol-call",
+            "symbol-indirect-call",
+            "user-entry",
+        ] {
+            assert_eq!(function(source).discovery_confidence(), "high");
+        }
+        for source in [
+            "direct-call",
+            "indirect-register-call",
+            "cfg-constant-indirect-call",
+        ] {
+            assert_eq!(function(source).discovery_confidence(), "medium");
+        }
+        assert_eq!(function("prologue-heuristic").discovery_confidence(), "low");
+        assert_eq!(function("unclassified").discovery_confidence(), "unknown");
+    }
+
+    #[test]
+    fn json_report_exposes_heuristic_boundary_evidence_and_low_confidence() {
+        let json = function("prologue-heuristic").json().to_json();
+        assert!(json.contains("\"confidence\":\"low\""));
+        assert!(json.contains("\"discovery\":\"prologue-heuristic\""));
+        assert!(json.contains("architecture-specific prologue signature matched"));
+        assert!(json.contains("no symbol or declared function size corroborates this boundary"));
+    }
+
+    #[test]
+    fn cfg_resolved_indirect_calls_are_not_mislabeled_unknown() {
+        let function = function("cfg-constant-indirect-call");
+        assert_eq!(function.discovery_confidence(), "medium");
+        let json = function.json().to_json();
+        assert!(json.contains("\"confidence\":\"medium\""));
+        assert!(json.contains("all incoming paths agreed on the target register value"));
+    }
+}
