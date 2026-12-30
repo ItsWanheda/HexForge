@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -139,7 +140,7 @@ def validate_fixture(repo_root: Path, fixture: object, index: int) -> dict[str, 
         if (
             not isinstance(accepted, list)
             or not accepted
-            or any(kind not in {"call", "tail_call"} for kind in accepted)
+            or any(not isinstance(kind, str) or kind not in {"call", "tail_call"} for kind in accepted)
             or len(accepted) != len(set(accepted))
         ):
             raise CorpusError(f"{fixture_id}: call edge accepted_kinds must contain call/tail_call")
@@ -471,7 +472,10 @@ def run_corpus(
                     fixture["optimization"], fixture["lto"],
                 )
                 record["build_command"] = command
-                built = __import__("subprocess").run(
+                source_argument = str(fixture["_source_path"])
+                standard_flag = "/std:c11" if kind in {"msvc", "clang-cl"} else "-std=c11"
+                command.insert(command.index(source_argument), standard_flag)
+                built = subprocess.run(
                     command, capture_output=True, text=True, check=False
                 )
                 if built.returncode != 0:
@@ -490,7 +494,7 @@ def run_corpus(
                 record["instruction_count"] = analysis.get("instruction_count")
                 record["labels"] = evaluate_labels(analysis, fixture, binary)
                 record["status"] = record["labels"]["status"]
-            except (OSError, RuntimeError, CorpusError) as error:
+            except (OSError, RuntimeError, CorpusError, KeyError, TypeError, IndexError) as error:
                 record["status"] = "failed"
                 record["error"] = str(error)
             records.append(record)
