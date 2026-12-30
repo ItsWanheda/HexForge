@@ -160,6 +160,7 @@ pub struct LlilInstruction {
 pub struct IlBlock {
     pub start: u64,
     pub successors: Vec<u64>,
+    pub successor_kinds: Vec<String>,
     pub instructions: Vec<LlilInstruction>,
 }
 
@@ -222,6 +223,7 @@ pub struct MediumLevelFunction {
 pub struct MlilBlock {
     pub start: u64,
     pub successors: Vec<u64>,
+    pub successor_kinds: Vec<String>,
     pub instructions: Vec<MlilInstruction>,
 }
 
@@ -240,12 +242,29 @@ pub struct HighLevelFunction {
     pub signature: String,
     pub variables: Vec<IlVariable>,
     pub blocks: Vec<HlilBlock>,
+    pub control_flow: Vec<StructuredControlRegion>,
+}
+
+/// A conservative source-level region recovered from a simple CFG diamond.
+///
+/// The addresses remain present in the underlying blocks; this is a rendering hint,
+/// not a claim that arbitrary irreducible control flow has been fully structured.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StructuredControlRegion {
+    pub kind: String,
+    pub header: u64,
+    pub condition: String,
+    pub taken_blocks: Vec<u64>,
+    pub fallthrough_blocks: Vec<u64>,
+    pub join: u64,
+    pub confidence: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HlilBlock {
     pub start: u64,
     pub successors: Vec<u64>,
+    pub successor_kinds: Vec<String>,
     pub statements: Vec<HlilStatement>,
 }
 
@@ -508,6 +527,11 @@ fn lift_function(function: &Function) -> LowLevelFunction {
         .map(|block| IlBlock {
             start: block.start,
             successors: block.successors.clone(),
+            successor_kinds: block
+                .successors
+                .iter()
+                .map(|successor| block.edge_kind(*successor).to_string())
+                .collect(),
             instructions: block
                 .instructions
                 .iter()
@@ -802,6 +826,7 @@ fn lower_to_mlil(
             MlilBlock {
                 start: block.start,
                 successors: block.successors.clone(),
+                successor_kinds: block.successor_kinds.clone(),
                 instructions,
             }
         })
@@ -913,15 +938,197 @@ fn lower_to_hlil(
             HlilBlock {
                 start: block.start,
                 successors: block.successors.clone(),
+                successor_kinds: block.successor_kinds.clone(),
                 statements,
             }
         })
         .collect();
+    let control_flow = recover_structured_regions(&blocks);
     HighLevelFunction {
         address: middle.address,
         signature: signature.to_string(),
         variables: middle.variables.clone(),
         blocks,
+        control_flow,
+    }
+}
+
+fn recover_structured_regions(blocks: &[HlilBlock]) -> Vec<StructuredControlRegion> {
+    let block_by_address: BTreeMap<u64, &HlilBlock> =
+        blocks.iter().map(|block| (block.start, block)).collect();
+    let mut candidates = Vec::new();
+
+    for header in blocks {
+        if header.successors.len() != 2 || header.successor_kinds.len() != 2 {
+            continue;
+        }
+        let taken = header.successor_kinds.iter().position(|kind| kind == "conditional_taken");
+        let fallthrough = header
+            .successor_kinds
+            .iter()
+            .position(|kind| kind == "conditional_fallthrough");
+        let (Some(taken_index), Some(fallthrough_index)) = (taken, fallthrough) else {
+            continue;
+        };
+        let Some(condition_statement) = header
+            .statements
+            .iter()
+            .rev()
+            .find(|statement| statement.kind == "conditional_branch")
+        else {
+            continue;
+        };
+        let Some(condition) = parse_rendered_condition(&condition_statement.text) else {
+            continue;
+        };
+        let taken_start = header.successors[taken_index];
+        let fallthrough_start = header.successors[fallthrough_index];
+        let taken_path = linear_path(taken_start, &block_by_address);
+        let fallthrough_path = linear_path(fallthrough_start, &block_by_address);
+        let mut common = None;
+        for (taken_position, taken_address) in taken_path.iter().enumerate() {
+            if let Some(fallthrough_position) =
+                fallthrough_path.iter().position(|address| address == taken_address)
+            {
+                let score = taken_position + fallthrough_position;
+                if common.is_none_or(|(best_score, _, _, _)| score < best_score) {
+                    common = Some((score, *taken_address, taken_position, fallthrough_position));
+                }
+            }
+        }
+        let Some((_, join, taken_join_index, fallthrough_join_index)) = common else {
+            continue;
+        };
+        if join == header.start {
+            continue;
+        }
+        let taken_blocks = taken_path[..taken_join_index].to_vec();
+        let fallthrough_blocks = fallthrough_path[..fallthrough_join_index].to_vec();
+        if taken_blocks.is_empty() && fallthrough_blocks.is_empty() {
+            continue;
+        }
+        if !region_is_linear(&taken_blocks, join, &block_by_address)
+            || !region_is_linear(&fallthrough_blocks, join, &block_by_address)
+        {
+            continue;
+        }
+        candidates.push(StructuredControlRegion {
+            kind: "if_else".to_string(),
+            header: header.start,
+            condition,
+            taken_blocks,
+            fallthrough_blocks,
+            join,
+            confidence: "medium".to_string(),
+        });
+    }
+
+    // Avoid overlapping regions. The first structurally valid header owns its arm blocks.
+    candidates.sort_by_key(|region| region.header);
+    let mut occupied = BTreeSet::new();
+    candidates
+        .into_iter()
+        .filter(|region| {
+            if occupied.contains(&region.header)
+                || region
+                    .taken_blocks
+                    .iter()
+                    .chain(&region.fallthrough_blocks)
+                    .any(|address| occupied.contains(address) || *address == region.header)
+            {
+                return false;
+            }
+            occupied.insert(region.header);
+            occupied.extend(region.taken_blocks.iter().copied());
+            occupied.extend(region.fallthrough_blocks.iter().copied());
+            true
+        })
+        .collect()
+}
+
+fn linear_path(start: u64, blocks: &BTreeMap<u64, &HlilBlock>) -> Vec<u64> {
+    const MAX_LINEAR_REGION_BLOCKS: usize = 256;
+    let mut path = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut current = start;
+    while path.len() < MAX_LINEAR_REGION_BLOCKS && visited.insert(current) {
+        let Some(block) = blocks.get(&current) else {
+            break;
+        };
+        path.push(current);
+        if block.successors.len() != 1 {
+            break;
+        }
+        current = block.successors[0];
+    }
+    path
+}
+
+fn region_is_linear(
+    addresses: &[u64],
+    join: u64,
+    blocks: &BTreeMap<u64, &HlilBlock>,
+) -> bool {
+    addresses.iter().enumerate().all(|(index, address)| {
+        let Some(block) = blocks.get(address) else {
+            return false;
+        };
+        if block.successors.len() != 1 {
+            return false;
+        }
+        let expected = addresses.get(index + 1).copied().unwrap_or(join);
+        if block.successors[0] != expected {
+            return false;
+        }
+        block.statements.iter().filter(|statement| statement.kind == "branch").all(|statement| {
+            statement.text == format!("goto loc_{expected:X};")
+        })
+    })
+}
+
+fn parse_rendered_condition(text: &str) -> Option<String> {
+    let remainder = text.strip_prefix("if (")?;
+    let end = remainder.rfind(") goto")?;
+    let condition = remainder[..end].trim();
+    (!condition.is_empty()).then(|| condition.to_string())
+}
+
+fn render_region_body(output: &mut String, addresses: &[u64], join: u64, function: &HighLevelFunction) {
+    for address in addresses {
+        if let Some(block) = function.blocks.iter().find(|block| block.start == *address) {
+            render_statements(output, block, Some(join), false, "        ");
+        }
+    }
+}
+
+fn render_statements(
+    output: &mut String,
+    block: &HlilBlock,
+    omit_branch_target: Option<u64>,
+    omit_conditional_branch: bool,
+    indentation: &str,
+) {
+    for statement in &block.statements {
+        if omit_conditional_branch && statement.kind == "conditional_branch" {
+            continue;
+        }
+        if statement.kind == "branch" {
+            if let Some(target) = omit_branch_target {
+                if statement.text == format!("goto loc_{target:X};") {
+                    continue;
+                }
+            }
+            // An unconditional branch inside a recognized linear arm only implements
+            // the next CFG edge; source-like output uses normal fallthrough instead.
+            if let Some(next) = block.successors.first() {
+                if statement.text == format!("goto loc_{next:X};") {
+                    continue;
+                }
+            }
+        }
+        output.push_str(indentation);
+        output.push_str(&statement.text);
+        output.push('\n');
     }
 }
 
@@ -939,13 +1146,32 @@ fn render_high_level(function: &HighLevelFunction) -> String {
     if !function.variables.iter().all(|item| item.is_parameter) {
         output.push('\n');
     }
+    let region_by_header: BTreeMap<u64, &StructuredControlRegion> = function
+        .control_flow
+        .iter()
+        .map(|region| (region.header, region))
+        .collect();
+    let structured_arms: BTreeSet<u64> = function
+        .control_flow
+        .iter()
+        .flat_map(|region| region.taken_blocks.iter().chain(&region.fallthrough_blocks).copied())
+        .collect();
+
     for block in &function.blocks {
-        output.push_str(&format!("loc_{:X}:\n", block.start));
-        for statement in &block.statements {
-            output.push_str("    ");
-            output.push_str(&statement.text);
-            output.push('\n');
+        if structured_arms.contains(&block.start) {
+            continue;
         }
+        output.push_str(&format!("loc_{:X}:\n", block.start));
+        if let Some(region) = region_by_header.get(&block.start) {
+            render_statements(&mut output, block, None, true, "    ");
+            output.push_str(&format!("    if ({}) {{\n", region.condition));
+            render_region_body(&mut output, &region.taken_blocks, region.join, function);
+            output.push_str("    } else {\n");
+            render_region_body(&mut output, &region.fallthrough_blocks, region.join, function);
+            output.push_str("    }\n");
+            continue;
+        }
+        render_statements(&mut output, block, None, false, "    ");
         if block.statements.is_empty() && block.successors.is_empty() {
             output.push_str("    /* no decoded successor */\n");
         }
@@ -1588,6 +1814,60 @@ mod tests {
         assert!(function.pseudocode.contains("if ("));
         assert!(function.pseudocode.contains("goto loc_1010"));
         assert!(!report.complete);
+    }
+
+    #[test]
+    fn simple_cfg_diamond_is_recovered_as_an_if_else_region() {
+        let mut input = report();
+        let header = BasicBlock {
+            start: 0x1000,
+            end: 0x1002,
+            instructions: vec![
+                instruction(0x1000, "cmp", "eax, 0", FlowKind::Normal, None, &["eax"], &[]),
+                instruction(0x1001, "jne", "0x1010", FlowKind::ConditionalJump, Some(0x1010), &[], &[]),
+            ],
+            successors: vec![0x1010, 0x1005],
+        };
+        let taken = BasicBlock {
+            start: 0x1010,
+            end: 0x1012,
+            instructions: vec![
+                instruction(0x1010, "mov", "eax, 1", FlowKind::Normal, None, &[], &["eax"]),
+                instruction(0x1011, "jmp", "0x1020", FlowKind::Jump, Some(0x1020), &[], &[]),
+            ],
+            successors: vec![0x1020],
+        };
+        let fallthrough = BasicBlock {
+            start: 0x1005,
+            end: 0x1007,
+            instructions: vec![
+                instruction(0x1005, "mov", "eax, 0", FlowKind::Normal, None, &[], &["eax"]),
+                instruction(0x1006, "jmp", "0x1020", FlowKind::Jump, Some(0x1020), &[], &[]),
+            ],
+            successors: vec![0x1020],
+        };
+        let join = BasicBlock {
+            start: 0x1020,
+            end: 0x1021,
+            instructions: vec![instruction(0x1020, "ret", "", FlowKind::Return, None, &["eax"], &[])],
+            successors: Vec::new(),
+        };
+        input.functions[0].blocks = vec![header, taken, fallthrough, join];
+
+        let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
+        let function = &result.functions[0];
+        let hlil = function.hlil.as_ref().unwrap();
+        assert_eq!(hlil.control_flow.len(), 1);
+        assert_eq!(hlil.control_flow[0].kind, "if_else");
+        assert_eq!(hlil.control_flow[0].header, 0x1000);
+        assert_eq!(hlil.control_flow[0].join, 0x1020);
+        assert!(function.pseudocode.contains("if ("));
+        assert!(function.pseudocode.contains("} else {"));
+        assert!(function.pseudocode.contains("reg_rax = 1;"));
+        assert!(function.pseudocode.contains("reg_rax = 0;"));
+        assert!(!function.pseudocode.contains("goto loc_1020"));
+        assert!(!function.pseudocode.contains("loc_1010:"));
+        assert!(!function.pseudocode.contains("loc_1005:"));
     }
 
     #[test]

@@ -42,7 +42,7 @@ pub use decompiler::{
     DecompilationReport, DecompileHints, DecompiledFunction, HighLevelFunction, HlilBlock,
     HlilStatement, IlBlock, IlOperand, IlStage, IlVariable, LlilInstruction, LlilOperation,
     LowLevelFunction, MediumLevelFunction, MlilBlock, MlilInstruction, MlilOperation,
-    NativeDecompiler, PrototypeHint, DECOMPILER_SCHEMA_VERSION,
+    NativeDecompiler, PrototypeHint, StructuredControlRegion, DECOMPILER_SCHEMA_VERSION,
 };
 pub use disassembly::{CapstoneDisassembler, Disassembler};
 pub use error::WorkbenchError;

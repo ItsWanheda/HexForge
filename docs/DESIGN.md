@@ -23,7 +23,7 @@ The patch API accepts bounded same-length replacements, checks optional expected
 
 ## Decompilation
 
-The decompiler consumes the existing Capstone-backed AnalysisReport; it does not duplicate image loading, function discovery, or CFG construction. The native path lifts x86 instructions into LLIL, lowers to MLIL and HLIL, and keeps blocks and successor edges visible. Register and frame-slot naming plus ABI argument inference are heuristic. Unrecognized instructions remain opaque. Other architectures currently retain control-flow but do not receive native semantic lifting.
+The decompiler consumes the existing Capstone-backed AnalysisReport; it does not duplicate image loading, function discovery, or CFG construction. The native path lifts x86 instructions into LLIL, lowers to MLIL and HLIL, preserves typed successor edges, and recognizes bounded linear CFG diamonds as `if`/`else` regions with explicit join metadata. Irreducible or ambiguous regions remain block/goto based. Register and frame-slot naming plus ABI argument inference are heuristic. Unrecognized instructions remain opaque. Other architectures currently retain control-flow but do not receive native semantic lifting.
 
 An optional Ghidra headless adapter provides broader native decompilation when the operator installs Ghidra. It runs only analysis/decompilation in a temporary project, is time-bounded, caps output, and never executes the imported artifact. The native API and CLI remain usable without Ghidra. See [API.md](API.md) for usage and the E1 completion boundary.
 
