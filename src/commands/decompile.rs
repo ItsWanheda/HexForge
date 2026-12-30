@@ -67,16 +67,18 @@ pub fn run(options: DecompileOptions, json_output: bool) -> Result<(), Box<dyn E
         }
         project.analysis_request()?
     } else {
-        let mut image_options = ImageLoadOptions::default();
-        image_options.architecture = options.architecture.map(Into::into);
-        image_options.endianness = options.endian.map(|value| match value {
-            Endian::Little => Endianness::Little,
-            Endian::Big => Endianness::Big,
-        });
-        image_options.base_address = options.base_address;
-        image_options.file_offset = options.offset;
-        image_options.length = options.length;
-        image_options.slice_index = options.slice_index;
+        let image_options = ImageLoadOptions {
+            architecture: options.architecture.map(Into::into),
+            endianness: options.endian.map(|value| match value {
+                Endian::Little => Endianness::Little,
+                Endian::Big => Endianness::Big,
+            }),
+            base_address: options.base_address,
+            file_offset: options.offset,
+            length: options.length,
+            slice_index: options.slice_index,
+            ..ImageLoadOptions::default()
+        };
         AnalysisRequest {
             image_options,
             entries: Vec::new(),

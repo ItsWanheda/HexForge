@@ -407,7 +407,7 @@ fn decompile_function(
         let key = register_variable(register, architecture);
         let variable_name = format!("arg{index}");
         let ty = register_width(register)
-            .map_or_else(|| "uintptr_t".to_string(), |bits| integer_type(bits));
+            .map_or_else(|| "uintptr_t".to_string(), integer_type);
         variables.insert(
             key.clone(),
             IlVariable {
@@ -1340,7 +1340,7 @@ fn is_register(register: &str) -> bool {
         || (register.len() >= 2
             && register.starts_with('r')
             && register[1..]
-                .trim_end_matches(|character| matches!(character, 'd' | 'w' | 'b'))
+                .trim_end_matches(['d', 'w', 'b'])
                 .parse::<u8>()
                 .is_ok_and(|value| (8..=15).contains(&value)))
 }
