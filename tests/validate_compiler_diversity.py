@@ -219,6 +219,8 @@ def validate_binary(hexforge: Path, binary: Path) -> dict:
         raise RuntimeError(f"{binary.name}: no functions were identified")
 
     boundaries = function_boundary_metrics(analysis, binary.name)
+    if boundaries["function_record_count"] != analysis.get("function_count"):
+        raise RuntimeError(f"{binary.name}: function_count does not match the function inventory")
     if boundaries["missing_or_invalid_boundary_count"]:
         raise RuntimeError(
             f"{binary.name}: malformed recovered function boundary records: "
