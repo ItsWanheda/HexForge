@@ -752,14 +752,27 @@ impl AnalysisReport {
         output.push_str("\nCall-graph intelligence\n");
         output.push_str(&call_graph.text_summary());
         for function in &self.functions {
-            output.push_str(&format!(
-                "\nFunction {} (0x{:X}) [{} | {} confidence, {}/100]\n",
-                function.name,
-                function.address,
-                function.source,
-                function.discovery_confidence(),
-                function.discovery_confidence_score()
-            ));
+            if let Some(confidence) = analysis_confidence.function(function.address) {
+                output.push_str(&format!(
+                    "\nFunction {} (0x{:X}) [{} | D6 confidence: {} {}/100 | discovery-origin prior: {} {}/100]\n",
+                    function.name,
+                    function.address,
+                    function.source,
+                    confidence.level.label(),
+                    confidence.score,
+                    function.discovery_confidence(),
+                    function.discovery_confidence_score()
+                ));
+            } else {
+                output.push_str(&format!(
+                    "\nFunction {} (0x{:X}) [{} | D6 confidence: unknown | discovery-origin prior: {} {}/100]\n",
+                    function.name,
+                    function.address,
+                    function.source,
+                    function.discovery_confidence(),
+                    function.discovery_confidence_score()
+                ));
+            }
             if let Some(end) = function.decoded_end_address() {
                 output.push_str(&format!(
                     "  Observed decoded extent: 0x{:X} ({} bytes from entry; not a declared function size)\n",
