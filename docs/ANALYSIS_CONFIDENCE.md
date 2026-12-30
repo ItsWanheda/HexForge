@@ -80,7 +80,7 @@ Each resolved reference is scored separately from the function containing its so
 | --- | ---: | --- |
 | Decoded control-flow operand | +34 | Target address decoded from a control-flow instruction. |
 | Constant-propagated target | +27 | Target resolved through tracked register/CFG constants. |
-| Parsed import thunk | +34 | Destination backed by import metadata. |
+| Parsed import thunk | +38 | Destination backed by parsed import metadata. |
 | Decoded memory operand | +29 | Data address extracted from a decoded memory operand. |
 | Data-flow symbol resolution | +32 | Memory analysis resolved the address to a named symbol. |
 | Data-flow absolute-address resolution | +23 | Data-flow resolved an effective address without a symbol. |
