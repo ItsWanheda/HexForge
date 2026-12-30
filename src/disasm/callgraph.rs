@@ -312,7 +312,9 @@ impl CallGraphReport {
         for ((from, to, kind), sites) in edge_sites {
             let target_kind = if function_by_address.contains_key(&to) {
                 CallGraphNodeKind::Function
-            } else if kind == XrefKind::Import {
+            } else if kind == XrefKind::Import
+                || external_targets.contains_key(&(to, CallGraphNodeKind::Import))
+            {
                 CallGraphNodeKind::Import
             } else {
                 CallGraphNodeKind::UnresolvedTarget
