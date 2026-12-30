@@ -434,19 +434,31 @@ def control_flow_metrics(analysis: dict, binary_name: str) -> dict:
         for key, count in edge_counts.items():
             edge_totals[key] = edge_totals.get(key, 0) + count
 
+    if type(analysis.get("block_count")) is not int or analysis["block_count"] != totals["block_count"]:
+        issue(-1, "analysis", "top-level block_count does not match function CFG totals")
+    if (
+        type(analysis.get("instruction_count")) is not int
+        or analysis["instruction_count"] != totals["instruction_count"]
+    ):
+        issue(-1, "analysis", "top-level instruction_count does not match function CFG totals")
+
     call_graph = analysis.get("call_graph")
     call_graph_summary = {
         "tail_call_edge_count": 0, "unresolved_call_site_count": 0, "truncated": None,
     }
     if isinstance(call_graph, dict):
-        edges = call_graph.get("edges", [])
-        unresolved = call_graph.get("unresolved_call_sites", [])
-        if isinstance(edges, list):
-            call_graph_summary["tail_call_edge_count"] = sum(
-                isinstance(edge, dict) and edge.get("kind") == "tail_call" for edge in edges
-            )
-        if isinstance(unresolved, list):
-            call_graph_summary["unresolved_call_site_count"] = len(unresolved)
+        edges = call_graph.get("edges")
+        unresolved = call_graph.get("unresolved_call_sites")
+        if not isinstance(edges, list):
+            issue(-1, "analysis", "call_graph edges is missing or is not an array")
+            edges = []
+        if not isinstance(unresolved, list):
+            issue(-1, "analysis", "call_graph unresolved_call_sites is missing or is not an array")
+            unresolved = []
+        call_graph_summary["tail_call_edge_count"] = sum(
+            isinstance(edge, dict) and edge.get("kind") == "tail_call" for edge in edges
+        )
+        call_graph_summary["unresolved_call_site_count"] = len(unresolved)
         if isinstance(call_graph.get("truncated"), bool):
             call_graph_summary["truncated"] = call_graph["truncated"]
     else:
