@@ -18,6 +18,7 @@ pub enum ReferenceNodeKind {
     Function,
     Instruction,
     Import,
+    String,
     Symbol,
     CodeAddress,
     DataAddress,
@@ -30,6 +31,7 @@ impl ReferenceNodeKind {
             Self::Function => "function",
             Self::Instruction => "instruction",
             Self::Import => "import",
+            Self::String => "string",
             Self::Symbol => "symbol",
             Self::CodeAddress => "code_address",
             Self::DataAddress => "data_address",
@@ -39,8 +41,9 @@ impl ReferenceNodeKind {
 
     fn priority(self) -> u8 {
         match self {
-            Self::Function => 7,
-            Self::Import => 6,
+            Self::Function => 8,
+            Self::Import => 7,
+            Self::String => 6,
             Self::Symbol => 5,
             Self::Instruction => 4,
             Self::CodeAddress => 3,
@@ -105,10 +108,29 @@ pub struct UnresolvedMemoryReference {
 }
 
 #[derive(Clone, Debug)]
+pub struct ConstantUse {
+    pub function_address: u64,
+    pub definition_site: u64,
+    pub use_site: u64,
+    pub register: String,
+    pub value: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedDataReference {
+    pub address: u64,
+    pub symbol: Option<String>,
+    pub functions: Vec<u64>,
+    pub reference_count: usize,
+}
+
+#[derive(Clone, Debug)]
 pub struct CrossReferenceReport {
     pub nodes: Vec<ReferenceNode>,
     pub edges: Vec<ReferenceEdge>,
     pub function_references: Vec<FunctionReference>,
+    pub constant_uses: Vec<ConstantUse>,
+    pub shared_data_references: Vec<SharedDataReference>,
     pub unresolved_control_flow: Vec<UnresolvedControlFlow>,
     pub unresolved_memory_references: Vec<UnresolvedMemoryReference>,
     pub truncated: bool,
@@ -163,6 +185,14 @@ impl CrossReferenceReport {
                 JsonValue::U64(self.function_references.len() as u64),
             ),
             (
+                "constant_use_count",
+                JsonValue::U64(self.constant_uses.len() as u64),
+            ),
+            (
+                "shared_data_reference_count",
+                JsonValue::U64(self.shared_data_references.len() as u64),
+            ),
+            (
                 "unresolved_control_flow_count",
                 JsonValue::U64(self.unresolved_control_flow.len() as u64),
             ),
@@ -184,6 +214,18 @@ impl CrossReferenceReport {
                     self.function_references
                         .iter()
                         .map(function_reference_json),
+                ),
+            ),
+            (
+                "constant_uses",
+                JsonValue::array(self.constant_uses.iter().map(constant_use_json)),
+            ),
+            (
+                "shared_data_references",
+                JsonValue::array(
+                    self.shared_data_references
+                        .iter()
+                        .map(shared_data_reference_json),
                 ),
             ),
             (
@@ -218,10 +260,12 @@ impl CrossReferenceReport {
             .filter(|edge| edge.kind == XrefKind::Data)
             .count();
         format!(
-            "Cross-reference intelligence: {} nodes | {} edges | {} function relationships | {} import references | {} data references | {} unresolved control-flow targets | {} unresolved memory references{}.\n",
+            "Cross-reference intelligence: {} nodes | {} edges | {} function relationships | {} constant uses | {} shared-data relationships | {} import references | {} data references | {} unresolved control-flow targets | {} unresolved memory references{}.\n",
             self.nodes.len(),
             self.edges.len(),
             self.function_references.len(),
+            self.constant_uses.len(),
+            self.shared_data_references.len(),
             imports,
             data,
             self.unresolved_control_flow.len(),
@@ -418,6 +462,57 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
         })
         .collect();
 
+    let mut constant_uses = Vec::new();
+    for function in &data_flow.functions {
+        let constants = function
+            .constant_values
+            .iter()
+            .map(|fact| ((fact.register.clone(), fact.instruction_address), fact.value))
+            .collect::<BTreeMap<_, _>>();
+        let mut seen_uses = BTreeSet::new();
+        for dependency in &function.register_dependencies {
+            let Some(value) = constants.get(&(dependency.register.clone(), dependency.definition))
+            else {
+                continue;
+            };
+            let key = (
+                dependency.definition,
+                dependency.use_site,
+                dependency.register.clone(),
+                *value,
+            );
+            if seen_uses.insert(key.clone()) {
+                constant_uses.push(ConstantUse {
+                    function_address: function.function_address,
+                    definition_site: key.0,
+                    use_site: key.1,
+                    register: key.2,
+                    value: key.3,
+                });
+            }
+        }
+    }
+    constant_uses.sort_by_key(|item| {
+        (
+            item.function_address,
+            item.definition_site,
+            item.use_site,
+            item.register.clone(),
+            item.value,
+        )
+    });
+
+    let shared_data_references = data_flow
+        .shared_memory
+        .iter()
+        .map(|relationship| SharedDataReference {
+            address: relationship.address,
+            symbol: relationship.symbol.clone(),
+            functions: relationship.functions.clone(),
+            reference_count: relationship.reference_count,
+        })
+        .collect();
+
     let mut unresolved_control_flow = Vec::new();
     for (address, instruction) in &instruction_map {
         if !matches!(
@@ -470,6 +565,8 @@ pub fn analyze(report: &AnalysisReport, data_flow: &DataFlowReport) -> CrossRefe
         nodes: node_values,
         edges,
         function_references,
+        constant_uses,
+        shared_data_references,
         unresolved_control_flow,
         unresolved_memory_references,
         truncated,
@@ -518,6 +615,10 @@ fn classify_target(
         || target_name.is_some_and(|name| name.contains('!'))
     {
         ReferenceNodeKind::Import
+    } else if target_name.is_some_and(|name| {
+        name.starts_with("string:") || (name.starts_with('"') && name.ends_with('"'))
+    }) {
+        ReferenceNodeKind::String
     } else if target_name.is_some() {
         ReferenceNodeKind::Symbol
     } else if is_instruction || matches!(kind, XrefKind::Call | XrefKind::TailCall | XrefKind::Branch)
@@ -631,6 +732,38 @@ fn function_reference_json(reference: &FunctionReference) -> JsonValue {
         (
             "sites",
             JsonValue::array(reference.sites.iter().copied().map(JsonValue::U64)),
+        ),
+    ])
+}
+
+fn constant_use_json(reference: &ConstantUse) -> JsonValue {
+    JsonValue::object([
+        ("function_address", JsonValue::U64(reference.function_address)),
+        ("definition_site", JsonValue::U64(reference.definition_site)),
+        ("use_site", JsonValue::U64(reference.use_site)),
+        ("register", JsonValue::string(reference.register.clone())),
+        ("value", JsonValue::U64(reference.value)),
+    ])
+}
+
+fn shared_data_reference_json(reference: &SharedDataReference) -> JsonValue {
+    JsonValue::object([
+        ("address", JsonValue::U64(reference.address)),
+        (
+            "symbol",
+            reference
+                .symbol
+                .as_ref()
+                .map(|name| JsonValue::string(name.clone()))
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "functions",
+            JsonValue::array(reference.functions.iter().copied().map(JsonValue::U64)),
+        ),
+        (
+            "reference_count",
+            JsonValue::U64(reference.reference_count as u64),
         ),
     ])
 }
