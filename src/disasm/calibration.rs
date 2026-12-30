@@ -239,36 +239,82 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
 impl CalibrationReport {
     pub fn json(&self) -> JsonValue {
         JsonValue::object([
-            ("methodology_version",JsonValue::string(self.methodology_version)),
-            ("dataset_id",JsonValue::string(self.dataset_id.clone())),
-            ("score_semantics",JsonValue::string("D6 evidence-strength index; not a probability")),
-            ("evaluation_status",JsonValue::string(self.evaluation_status)),
-            ("counts",JsonValue::object([
-                ("total",JsonValue::U64(self.total_count as u64)),("scored",JsonValue::U64(self.scored_count as u64)),
-                ("unscored",JsonValue::U64(self.unscored_count as u64)),("correct",JsonValue::U64(self.correct_count as u64)),
-                ("incorrect",JsonValue::U64(self.incorrect_count as u64))])),
-            ("ranking",JsonValue::object([
-                ("roc_auc",opt(self.roc_auc)),("average_precision",opt(self.average_precision)),
-                ("mean_score_correct",opt(self.mean_score_correct)),("mean_score_incorrect",opt(self.mean_score_incorrect)),
-                ("monotonicity_violations",JsonValue::U64(self.monotonicity_violations as u64))])),
-            ("by_kind",JsonValue::array(self.by_kind.iter().map(|k|JsonValue::object([
-                ("kind",JsonValue::string(k.kind.label())),
-                ("total",JsonValue::U64(k.total_count as u64)),
-                ("scored",JsonValue::U64(k.scored_count as u64)),
-                ("correct",JsonValue::U64(k.correct_count as u64)),
-                ("roc_auc",opt(k.roc_auc)),
-                ("average_precision",opt(k.average_precision))])))),
-            ("score_bands",JsonValue::array(self.score_bands.iter().map(|b|JsonValue::object([
-                ("lower",JsonValue::U64(u64::from(b.lower))),("upper",JsonValue::U64(u64::from(b.upper))),
-                ("count",JsonValue::U64(b.count as u64)),("correct",JsonValue::U64(b.correct as u64)),
-                ("empirical_precision",opt(b.empirical_precision)),("wilson_95_low",opt(b.wilson_95_low)),
-                ("wilson_95_high",opt(b.wilson_95_high))])))),
-            ("thresholds",JsonValue::array(self.thresholds.iter().map(|m|JsonValue::object([
-                ("threshold",JsonValue::U64(u64::from(m.threshold))),("true_positive",JsonValue::U64(m.true_positive as u64)),
-                ("false_positive",JsonValue::U64(m.false_positive as u64)),("true_negative",JsonValue::U64(m.true_negative as u64)),
-                ("false_negative",JsonValue::U64(m.false_negative as u64)),("precision",opt(m.precision)),
-                ("recall",opt(m.recall)),("f1",opt(m.f1))])))),
-            ("limitations",JsonValue::array(self.limitations.iter().cloned().map(JsonValue::string))),
+            ("methodology_version", JsonValue::string(self.methodology_version)),
+            ("dataset_id", JsonValue::string(self.dataset_id.clone())),
+            (
+                "score_semantics",
+                JsonValue::string("D6 evidence-strength index; not a probability"),
+            ),
+            ("evaluation_status", JsonValue::string(self.evaluation_status)),
+            (
+                "counts",
+                JsonValue::object([
+                    ("total", JsonValue::U64(self.total_count as u64)),
+                    ("scored", JsonValue::U64(self.scored_count as u64)),
+                    ("unscored", JsonValue::U64(self.unscored_count as u64)),
+                    ("correct", JsonValue::U64(self.correct_count as u64)),
+                    ("incorrect", JsonValue::U64(self.incorrect_count as u64)),
+                ]),
+            ),
+            (
+                "ranking",
+                JsonValue::object([
+                    ("roc_auc", opt(self.roc_auc)),
+                    ("average_precision", opt(self.average_precision)),
+                    ("mean_score_correct", opt(self.mean_score_correct)),
+                    ("mean_score_incorrect", opt(self.mean_score_incorrect)),
+                    (
+                        "monotonicity_violations",
+                        JsonValue::U64(self.monotonicity_violations as u64),
+                    ),
+                ]),
+            ),
+            (
+                "by_kind",
+                JsonValue::array(self.by_kind.iter().map(|finding| {
+                    JsonValue::object([
+                        ("kind", JsonValue::string(finding.kind.label())),
+                        ("total", JsonValue::U64(finding.total_count as u64)),
+                        ("scored", JsonValue::U64(finding.scored_count as u64)),
+                        ("correct", JsonValue::U64(finding.correct_count as u64)),
+                        ("roc_auc", opt(finding.roc_auc)),
+                        ("average_precision", opt(finding.average_precision)),
+                    ])
+                })),
+            ),
+            (
+                "score_bands",
+                JsonValue::array(self.score_bands.iter().map(|band| {
+                    JsonValue::object([
+                        ("lower", JsonValue::U64(u64::from(band.lower))),
+                        ("upper", JsonValue::U64(u64::from(band.upper))),
+                        ("count", JsonValue::U64(band.count as u64)),
+                        ("correct", JsonValue::U64(band.correct as u64)),
+                        ("empirical_precision", opt(band.empirical_precision)),
+                        ("wilson_95_low", opt(band.wilson_95_low)),
+                        ("wilson_95_high", opt(band.wilson_95_high)),
+                    ])
+                })),
+            ),
+            (
+                "thresholds",
+                JsonValue::array(self.thresholds.iter().map(|metrics| {
+                    JsonValue::object([
+                        ("threshold", JsonValue::U64(u64::from(metrics.threshold))),
+                        ("true_positive", JsonValue::U64(metrics.true_positive as u64)),
+                        ("false_positive", JsonValue::U64(metrics.false_positive as u64)),
+                        ("true_negative", JsonValue::U64(metrics.true_negative as u64)),
+                        ("false_negative", JsonValue::U64(metrics.false_negative as u64)),
+                        ("precision", opt(metrics.precision)),
+                        ("recall", opt(metrics.recall)),
+                        ("f1", opt(metrics.f1)),
+                    ])
+                })),
+            ),
+            (
+                "limitations",
+                JsonValue::array(self.limitations.iter().cloned().map(JsonValue::string)),
+            ),
         ])
     }
 }
@@ -397,31 +443,130 @@ fn ratio(numerator: usize, denominator: usize) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests{
-    use super::*;
-    fn item(id:&str,score:Option<u8>,truth:GroundTruth)->CalibrationObservation{
-        CalibrationObservation{id:id.into(),kind:FindingKind::FunctionBoundary,score,ground_truth:truth,architecture:None,provenance:None}
+mod tests {
+    use super::{evaluate, CalibrationDataset, CalibrationObservation, FindingKind, GroundTruth};
+
+    fn item(id: &str, score: Option<u8>, truth: GroundTruth) -> CalibrationObservation {
+        CalibrationObservation {
+            id: id.to_string(),
+            kind: FindingKind::FunctionBoundary,
+            score,
+            ground_truth: truth,
+            architecture: None,
+            provenance: None,
+        }
     }
-    #[test]fn ranking_metrics_are_deterministic_and_scores_are_not_probabilities(){
-        let mut data=Vec::new();for i in 0..12{data.push(item(&format!("p{i}"),Some(80+i),GroundTruth::Correct));let mut negative=item(&format!("n{i}"),Some(i),GroundTruth::Incorrect);negative.kind=FindingKind::Reference;data.push(negative);}
-        let r=evaluate("balanced",&data);assert_eq!(r.evaluation_status,"reviewable_not_calibrated");
-        assert_eq!(r.roc_auc,Some(1.0));assert_eq!(r.average_precision,Some(1.0));assert_eq!(r.scored_count,24);assert_eq!(r.by_kind[0].total_count,12);assert_eq!(r.by_kind[1].total_count,12);
-        assert!(r.json().to_json().contains("not a probability"));
+
+    #[test]
+    fn ranking_metrics_are_deterministic_and_scores_are_not_probabilities() {
+        let mut data = Vec::new();
+        for index in 0..12 {
+            data.push(item(
+                &format!("p{index}"),
+                Some(80 + index),
+                GroundTruth::Correct,
+            ));
+            let mut negative = item(
+                &format!("n{index}"),
+                Some(index),
+                GroundTruth::Incorrect,
+            );
+            negative.kind = FindingKind::Reference;
+            data.push(negative);
+        }
+
+        let report = evaluate("balanced", &data);
+        assert_eq!(report.evaluation_status, "reviewable_not_calibrated");
+        assert_eq!(report.roc_auc, Some(1.0));
+        assert_eq!(report.average_precision, Some(1.0));
+        assert_eq!(report.scored_count, 24);
+        assert_eq!(report.by_kind[0].total_count, 12);
+        assert_eq!(report.by_kind[1].total_count, 12);
+        assert!(report.json().to_json().contains("not a probability"));
     }
-    #[test]fn unknown_scores_are_counted_but_not_ranked(){
-        let d=CalibrationDataset::from_json(r#"{"schema_version":"1","dataset_id":"unknown","observations":[{"id":"a","kind":"reference","score":74,"ground_truth":"correct"},{"id":"b","kind":"reference","score":null,"ground_truth":"incorrect"}]}"#).unwrap();
-        let r=d.evaluate();assert_eq!(r.total_count,2);assert_eq!(r.scored_count,1);assert_eq!(r.unscored_count,1);assert_eq!(r.roc_auc,None);
+
+    #[test]
+    fn unknown_scores_are_counted_but_not_ranked() {
+        let dataset = CalibrationDataset::from_json(
+            r#"{
+                "schema_version": "1",
+                "dataset_id": "unknown",
+                "observations": [
+                    {
+                        "id": "a",
+                        "kind": "reference",
+                        "score": 74,
+                        "ground_truth": "correct"
+                    },
+                    {
+                        "id": "b",
+                        "kind": "reference",
+                        "score": null,
+                        "ground_truth": "incorrect"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let report = dataset.evaluate();
+        assert_eq!(report.total_count, 2);
+        assert_eq!(report.scored_count, 1);
+        assert_eq!(report.unscored_count, 1);
+        assert_eq!(report.roc_auc, None);
     }
-    #[test]fn rejects_duplicate_ids_unknown_fields_and_bad_versions(){
-        let d=r#"{"schema_version":"1","dataset_id":"x","observations":[{"id":"same","kind":"reference","score":1,"ground_truth":"correct"},{"id":"same","kind":"reference","score":2,"ground_truth":"incorrect"}]}"#;
-        assert!(CalibrationDataset::from_json(d).unwrap_err().contains("duplicate"));
-        assert!(CalibrationDataset::from_json(r#"{"schema_version":"2","dataset_id":"x","observations":[]}"#).unwrap_err().contains("unsupported"));
-        assert!(CalibrationDataset::from_json(r#"{"schema_version":"1","dataset_id":"x","extra":true,"observations":[]}"#).unwrap_err().contains("invalid"));
+
+    #[test]
+    fn rejects_duplicate_ids_unknown_fields_and_bad_versions() {
+        let duplicate = r#"{
+            "schema_version": "1",
+            "dataset_id": "x",
+            "observations": [
+                {"id": "same", "kind": "reference", "score": 1, "ground_truth": "correct"},
+                {"id": "same", "kind": "reference", "score": 2, "ground_truth": "incorrect"}
+            ]
+        }"#;
+        assert!(CalibrationDataset::from_json(duplicate)
+            .unwrap_err()
+            .contains("duplicate"));
+
+        let unsupported = r#"{"schema_version": "2", "dataset_id": "x", "observations": []}"#;
+        assert!(CalibrationDataset::from_json(unsupported)
+            .unwrap_err()
+            .contains("unsupported"));
+
+        let unknown_field =
+            r#"{"schema_version": "1", "dataset_id": "x", "extra": true, "observations": []}"#;
+        assert!(CalibrationDataset::from_json(unknown_field)
+            .unwrap_err()
+            .contains("invalid"));
     }
-    #[test]fn reports_wilson_intervals_and_threshold_confusion_counts(){
-        let data=vec![item("a",Some(90),GroundTruth::Correct),item("b",Some(90),GroundTruth::Incorrect),item("c",Some(20),GroundTruth::Incorrect)];
-        let r=evaluate("bands",&data);let high=r.score_bands.iter().find(|b|b.lower==80).unwrap();
-        assert_eq!(high.count,2);assert_eq!(high.correct,1);assert!(high.wilson_95_low.unwrap()<0.5);assert!(high.wilson_95_high.unwrap()>0.5);
-        let t=r.thresholds.iter().find(|m|m.threshold==80).unwrap();assert_eq!(t.true_positive,1);assert_eq!(t.false_positive,1);
+
+    #[test]
+    fn reports_wilson_intervals_and_threshold_confusion_counts() {
+        let observations = vec![
+            item("a", Some(90), GroundTruth::Correct),
+            item("b", Some(90), GroundTruth::Incorrect),
+            item("c", Some(20), GroundTruth::Incorrect),
+        ];
+        let report = evaluate("bands", &observations);
+        let high_band = report
+            .score_bands
+            .iter()
+            .find(|band| band.lower == 80)
+            .unwrap();
+
+        assert_eq!(high_band.count, 2);
+        assert_eq!(high_band.correct, 1);
+        assert!(high_band.wilson_95_low.unwrap() < 0.5);
+        assert!(high_band.wilson_95_high.unwrap() > 0.5);
+
+        let high_threshold = report
+            .thresholds
+            .iter()
+            .find(|metrics| metrics.threshold == 80)
+            .unwrap();
+        assert_eq!(high_threshold.true_positive, 1);
+        assert_eq!(high_threshold.false_positive, 1);
     }
 }
