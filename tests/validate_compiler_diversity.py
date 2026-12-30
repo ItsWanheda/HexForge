@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Build and validate native binaries with every explicitly selected available C compiler.
+
+The generated programs are inspected statically and are never executed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def run(command: list[str], description: str) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(
+            f"{description} failed with exit code {result.returncode}: {detail[-6000:]}"
+        )
+    return result
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def compiler_kind(command: list[str]) -> str:
+    name = Path(command[0]).name.lower()
+    if name in {"cl", "cl.exe"}:
+        return "msvc"
+    if name in {"clang-cl", "clang-cl.exe"}:
+        return "clang-cl"
+    if "clang" in name:
+        return "clang"
+    if "gcc" in name or name in {"cc", "cc.exe"}:
+        return "gcc-or-compatible"
+    return "gnu-compatible"
+
+
+def compiler_version(command: list[str], kind: str) -> str:
+    if kind == "msvc":
+        # MSVC reports its toolset version while compiling with /Bv.
+        return "reported by compiler during build (/Bv)"
+    result = subprocess.run(
+        [*command, "--version"], capture_output=True, text=True, check=False
+    )
+    output = (result.stdout or result.stderr).strip()
+    if not output:
+        return f"version command returned {result.returncode} without output"
+    return output.splitlines()[0][:500]
+
+
+def compiler_target(command: list[str], kind: str) -> str | None:
+    if kind not in {"gcc-or-compatible", "clang", "gnu-compatible"}:
+        return None
+    result = subprocess.run(
+        [*command, "-dumpmachine"], capture_output=True, text=True, check=False
+    )
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and value else None
+
+
+def build_command(
+    compiler: list[str], kind: str, source: Path, output: Path
+) -> list[str]:
+    if kind in {"msvc", "clang-cl"}:
+        command = [*compiler, "/nologo", "/O2", "/W3"]
+        if kind == "msvc":
+            command.append("/Bv")
+        command.extend([str(source), f"/Fe{output}"])
+        return command
+    return [
+        *compiler,
+        "-O2",
+        "-g0",
+        "-fno-ident",
+        "-Wall",
+        "-Wextra",
+        str(source),
+        "-o",
+        str(output),
+    ]
+
+
+def json_command(hexforge: Path, arguments: list[str], description: str) -> dict:
+    result = run([str(hexforge), *arguments, "--json"], description)
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            f"{description} emitted invalid JSON: {error}: {result.stdout[:4000]}"
+        ) from error
+    if not isinstance(value, dict):
+        raise RuntimeError(f"{description} did not return a JSON object")
+    return value
+
+
+def validate_binary(hexforge: Path, binary: Path) -> dict:
+    structure = json_command(
+        hexforge, ["structure", str(binary)], f"structure {binary.name}"
+    )
+    if structure.get("recognized") is not True:
+        raise RuntimeError(f"HexForge did not recognize compiler output {binary.name}")
+    structures = structure.get("structures", [])
+    formats = [entry.get("format", "") for entry in structures if isinstance(entry, dict)]
+    if not formats:
+        raise RuntimeError(f"{binary.name}: structure report contains no parsed format")
+
+    analysis = json_command(
+        hexforge, ["disasm", str(binary)], f"disassembly {binary.name}"
+    )
+    if analysis.get("format") not in {"PE", "ELF", "Mach-O"}:
+        raise RuntimeError(
+            f"{binary.name}: unsupported disassembly format {analysis.get('format')!r}"
+        )
+    if not isinstance(analysis.get("architecture"), str) or not analysis["architecture"]:
+        raise RuntimeError(f"{binary.name}: disassembly omitted architecture")
+    if analysis.get("instruction_count", 0) < 1:
+        raise RuntimeError(f"{binary.name}: no instructions were decoded")
+    if analysis.get("function_count", 0) < 1:
+        raise RuntimeError(f"{binary.name}: no functions were identified")
+
+    validation = analysis.get("analysis_validation")
+    if not isinstance(validation, dict):
+        raise RuntimeError(f"{binary.name}: D7 analysis_validation is missing")
+    if validation.get("methodology_version") != "d7-cross-layer-v1":
+        raise RuntimeError(
+            f"{binary.name}: unexpected D7 methodology "
+            f"{validation.get('methodology_version')!r}"
+        )
+    if validation.get("is_consistent") is not True:
+        summary = validation.get("summary", {})
+        raise RuntimeError(
+            f"{binary.name}: D7 reported cross-layer inconsistency: "
+            f"{json.dumps(summary, sort_keys=True)}"
+        )
+    summary = validation.get("summary", {})
+    if summary.get("checked_functions") != analysis.get("function_count"):
+        raise RuntimeError(f"{binary.name}: D7 checked-function count mismatch")
+    if summary.get("checked_instructions") != analysis.get("instruction_count"):
+        raise RuntimeError(f"{binary.name}: D7 checked-instruction count mismatch")
+
+    return {
+        "format": analysis["format"],
+        "structure_formats": formats,
+        "architecture": analysis["architecture"],
+        "function_count": analysis["function_count"],
+        "instruction_count": analysis["instruction_count"],
+        "d7": {
+            "methodology_version": validation["methodology_version"],
+            "is_consistent": validation["is_consistent"],
+            "summary": summary,
+        },
+    }
+
+
+def discover_compilers(explicit: list[str]) -> list[list[str]]:
+    candidates: list[list[str]] = []
+    if explicit:
+        candidates.extend(shlex.split(item) for item in explicit)
+    else:
+        configured = os.environ.get("CC")
+        if configured:
+            candidates.append(shlex.split(configured))
+        names = (
+            ["cl", "clang-cl", "clang", "gcc"]
+            if os.name == "nt"
+            else ["clang", "gcc", "cc"]
+        )
+        for name in names:
+            resolved = shutil.which(name)
+            if resolved:
+                candidates.append([resolved])
+
+    unique: list[list[str]] = []
+    seen: set[str] = set()
+    for command in candidates:
+        if not command:
+            continue
+        resolved = shutil.which(command[0])
+        if resolved is None and not Path(command[0]).is_file():
+            continue
+        normalized = str(Path(resolved or command[0]).resolve()).casefold()
+        if normalized not in seen:
+            seen.add(normalized)
+            unique.append([resolved or command[0], *command[1:]])
+    return unique
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hexforge", type=Path, help="HexForge executable path")
+    parser.add_argument(
+        "--compiler",
+        action="append",
+        default=[],
+        help="compiler command to test; repeat to select multiple compilers",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="retain generated binaries and compiler-matrix.json in this directory",
+    )
+    args = parser.parse_args()
+
+    repository = Path(__file__).resolve().parents[1]
+    source = repository / "tests" / "fixtures" / "native" / "format_smoke.c"
+    executable_name = "hexforge.exe" if os.name == "nt" else "hexforge"
+    hexforge = (args.hexforge or repository / "target" / "release" / executable_name).resolve()
+    if not source.is_file():
+        print(f"compiler-diversity source fixture not found: {source}", file=sys.stderr)
+        return 2
+    if not hexforge.is_file():
+        print(f"HexForge executable not found: {hexforge}", file=sys.stderr)
+        return 2
+
+    compilers = discover_compilers(args.compiler)
+    if not compilers:
+        print("No usable C compiler was found; pass --compiler explicitly.", file=sys.stderr)
+        return 2
+
+    temporary = None
+    if args.output_dir:
+        output_dir = args.output_dir.resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        temporary = tempfile.TemporaryDirectory(prefix="hexforge-d9-compiler-")
+        output_dir = Path(temporary.name)
+
+    records: list[dict] = []
+    failures: list[dict] = []
+    for index, compiler in enumerate(compilers, start=1):
+        kind = compiler_kind(compiler)
+        label = Path(compiler[0]).stem.lower().replace(" ", "-")
+        binary = output_dir / f"compiler-{index}-{label}-fixture"
+        if os.name == "nt":
+            binary = binary.with_suffix(".exe")
+        command = build_command(compiler, kind, source, binary)
+        record = {
+            "compiler": compiler[0],
+            "compiler_kind": kind,
+            "compiler_version": compiler_version(compiler, kind),
+            "target": compiler_target(compiler, kind),
+            "command": command,
+            "source_sha256": sha256(source),
+        }
+        try:
+            built = run(command, f"compile with {compiler[0]}")
+            if not binary.is_file() or binary.stat().st_size == 0:
+                raise RuntimeError(f"compiler did not create a non-empty output: {binary}")
+            record["compiler_output"] = (built.stdout + built.stderr)[-6000:]
+            record["binary"] = str(binary)
+            record["binary_sha256"] = sha256(binary)
+            record["analysis"] = validate_binary(hexforge, binary)
+            record["status"] = "validated"
+        except RuntimeError as error:
+            record["status"] = "failed"
+            record["error"] = str(error)
+            failures.append({"compiler": compiler[0], "error": str(error)})
+        records.append(record)
+
+    report = {
+        "schema_version": 1,
+        "methodology": "d9-compiler-diversity-v1",
+        "source": str(source.relative_to(repository)),
+        "source_sha256": sha256(source),
+        "hexforge": str(hexforge),
+        "compiler_count": len(records),
+        "validated_compiler_count": sum(item["status"] == "validated" for item in records),
+        "failed_compiler_count": len(failures),
+        "results": records,
+        "interpretation": (
+            "Compiler outputs are independently validated. Different function or instruction "
+            "counts are recorded, not treated as proof of a defect or forced to match."
+        ),
+    }
+    report_path = output_dir / "compiler-matrix.json"
+    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if temporary is not None:
+        temporary.cleanup()
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
