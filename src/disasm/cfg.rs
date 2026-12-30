@@ -1104,23 +1104,49 @@ fn is_arm_condition_base(base: &str) -> bool {
     let without_flag_update = base.strip_suffix('s').unwrap_or(base);
     matches!(
         base,
-        "b" | "bl" | "bal" | "bx" | "blx" | "bxj" | "bxns" | "blxns" | "cbz" | "cbnz"
-            | "tbb" | "tbh" | "eret"
+        "b" | "bl"
+            | "bal"
+            | "bx"
+            | "blx"
+            | "bxj"
+            | "bxns"
+            | "blxns"
+            | "cbz"
+            | "cbnz"
+            | "tbb"
+            | "tbh"
+            | "eret"
     ) || base.starts_with("rfe")
         || base.starts_with("ldr")
         || base.starts_with("ldm")
         || base.starts_with("pop")
         || matches!(
             without_flag_update,
-            "adc" | "add" | "adr" | "and" | "asr" | "bic" | "eor" | "lsl" | "lsr" | "mov"
-                | "mvn" | "orr" | "ror" | "rrx" | "rsb" | "rsc" | "sbc" | "sub"
+            "adc"
+                | "add"
+                | "adr"
+                | "and"
+                | "asr"
+                | "bic"
+                | "eor"
+                | "lsl"
+                | "lsr"
+                | "mov"
+                | "mvn"
+                | "orr"
+                | "ror"
+                | "rrx"
+                | "rsb"
+                | "rsc"
+                | "sbc"
+                | "sub"
         )
 }
 
 fn strip_arm_condition_suffix(mnemonic: &str) -> &str {
     const CONDITIONS: [&str; 16] = [
-        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
-        "gt", "le",
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
+        "le",
     ];
     CONDITIONS
         .iter()
