@@ -833,6 +833,41 @@ mod tests {
     }
 
     #[test]
+    fn detects_self_recursive_functions_as_recursive_components() {
+        let functions = BTreeSet::from([0xA000, 0xB000]);
+        let adjacency = BTreeMap::from([
+            (0xA000, BTreeSet::from([0xA000])),
+            (0xB000, BTreeSet::new()),
+        ]);
+        let components = strongly_connected_components(&functions, &adjacency);
+
+        let self_recursive = components
+            .iter()
+            .find(|component| component.id == 0xA000)
+            .unwrap();
+        let ordinary = components
+            .iter()
+            .find(|component| component.id == 0xB000)
+            .unwrap();
+        assert_eq!(self_recursive.functions, vec![0xA000]);
+        assert!(self_recursive.recursive);
+        assert!(!ordinary.recursive);
+    }
+
+    #[test]
+    fn leaves_entrypoint_reachability_unknown_when_no_entrypoint_is_available() {
+        let mut report = fixture();
+        report.entrypoint = None;
+        let data_flow = report.data_flow();
+        let xrefs = super::super::xref::analyze(&report, &data_flow);
+        let graph = analyze(&report, &xrefs);
+
+        assert_eq!(graph.reachable_function_count, 0);
+        assert!(graph.unreachable_functions.is_empty());
+        assert!(graph.nodes.iter().all(|node| node.reachable_from_entry.is_none()));
+    }
+
+    #[test]
     fn serializes_call_graph_metrics_and_relationship_details() {
         let report = fixture();
         let data_flow = report.data_flow();
@@ -848,5 +883,9 @@ mod tests {
         assert!(dot.contains("imp5000"));
         assert!(dot.contains("unresolved9000"));
         assert!(dot.contains("peripheries=2"));
+
+        let report_json = report.json().to_json();
+        assert!(report_json.contains("\\"call_graph\\""));
+        assert!(report.text().contains("Call-graph intelligence:"));
     }
 }
