@@ -156,20 +156,25 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
 
     intervals.sort()
     overlaps: list[dict] = []
-    overlap_count = 0
     overlap_limit = 10_000
+    overlap_count = 0
+    overlap_examples_truncated = False
     for left_index, (left_start, left_end, left_name) in enumerate(intervals):
         for right_start, right_end, right_name in intervals[left_index + 1:]:
             if right_start >= left_end:
                 break
             if min(left_end, right_end) > max(left_start, right_start):
+                if overlap_count >= overlap_limit:
+                    overlap_examples_truncated = True
+                    break
                 overlap_count += 1
-                if len(overlaps) < overlap_limit:
-                    overlaps.append({
-                        "left": left_name, "right": right_name,
-                        "overlap_start": max(left_start, right_start),
-                        "overlap_end": min(left_end, right_end),
-                    })
+                overlaps.append({
+                    "left": left_name, "right": right_name,
+                    "overlap_start": max(left_start, right_start),
+                    "overlap_end": min(left_end, right_end),
+                })
+        if overlap_examples_truncated:
+            break
 
     return {
         "function_record_count": len(functions),
@@ -177,7 +182,7 @@ def function_boundary_metrics(analysis: dict, binary_name: str) -> dict:
         "missing_or_invalid_boundary_count": len(malformed),
         "boundary_record_issues": malformed,
         "overlap_count": overlap_count,
-        "overlapping_observed_extents": overlaps,\n        "overlap_examples_truncated": overlap_count > overlap_limit,
+        "overlapping_observed_extents": overlaps,\n        "overlap_examples_truncated": overlap_examples_truncated,
         "interpretation": (
             "Overlapping decoded extents are surfaced for review, not automatically rejected: "
             "tail sharing, alternate entries, aliases, and imperfect extent recovery can explain "
