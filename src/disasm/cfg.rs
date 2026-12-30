@@ -2421,7 +2421,7 @@ mod tests {
         );
         assert_eq!(
             normalize_code_target(0x1_0001, DisasmArchitecture::RiscV32),
-            0
+            0x1_0000
         );
         assert_eq!(
             normalize_code_target(0x1235, DisasmArchitecture::Aarch64),
