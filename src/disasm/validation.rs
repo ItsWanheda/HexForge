@@ -337,11 +337,11 @@ mod tests {
         let xrefs = super::super::xref::analyze(&report, &data_flow);
         let confidence = super::super::confidence::analyze(&report, &data_flow, &xrefs);
         let validation = validate(&report, &data_flow, &xrefs, &confidence);
-        let json = validation.json().to_string();
+        let json = validation.json().to_json();
 
         assert!(json.contains("d7-cross-layer-v1"));
-        assert!(json.contains("\\\"is_consistent\\\":true"));
-        assert!(json.contains("\\\"checked_xrefs\\\":0"));
+        assert!(json.contains("\"is_consistent\":true"));
+        assert!(json.contains("\"checked_xrefs\":0"));
     }
 
     #[test]
