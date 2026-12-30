@@ -166,7 +166,7 @@ The overlap scan caps recorded examples and stops after its bounded evidence bud
 - **Evidence boundary:** these checks establish serialized cross-layer agreement, not source-level semantic correctness or whole-program completeness. The D9.7 tests and compiler/optimization matrix have not been executed in this implementation pass.
 
 
-### D9.8 — independently labelled regression corpus (implemented; execution evidence pending)
+### D9.8 — source-labelled regression corpus foundation (implemented; architecture expansion and execution evidence pending)
 - Added `tests/fixtures/regression_corpus.json`, a versioned manifest with a SHA-256-pinned C fixture, named exported function/data labels, an explicit direct-call relationship, a closed-world call-source declaration, exact byte-string labels, provenance, exclusions, and ambiguity notes.
 - Added `tests/fixtures/native/regression_corpus.c`. The fixture keeps two source functions out of line, has one direct internal call, reads an exported volatile global and exported marker array, and embeds a known NUL-terminated string. It is compiled at O0 without LTO so the source call labels have a deliberately narrow and reviewable scope.
 - Added `tests/validate_regression_corpus.py`. It validates manifest schema, unique IDs, repository-contained non-symlink source paths, source hashes, label names/endpoints, closed-world declarations, and the O0/no-LTO contract before building. It records compiler identity/version/target, exact command, source/binary SHA-256, HexForge format/architecture, and label-scoring results.
