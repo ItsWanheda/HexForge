@@ -135,7 +135,9 @@ impl CalibrationDataset {
             return Err("calibration dataset_id must not be empty".to_string());
         }
         if dataset.observations.len() > MAX_OBSERVATIONS {
-            return Err(format!("calibration dataset exceeds {MAX_OBSERVATIONS} observations"));
+            return Err(format!(
+                "calibration dataset exceeds {MAX_OBSERVATIONS} observations"
+            ));
         }
         let mut ids = BTreeSet::new();
         for observation in &dataset.observations {
@@ -184,10 +186,12 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
     let correct_scores = scored
         .iter()
         .filter(|(_, correct)| *correct)
+        .map(|(score, _)| *score)
         .collect::<Vec<_>>();
     let incorrect_scores = scored
         .iter()
         .filter(|(_, correct)| !*correct)
+        .map(|(score, _)| *score)
         .collect::<Vec<_>>();
     let by_kind = [FindingKind::FunctionBoundary, FindingKind::Reference]
         .into_iter()
@@ -265,7 +269,7 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
         dataset_id: dataset_id.to_string(),
         total_count: observations.len(),
         scored_count: scored.len(),
-        unscored_count:observations.len().saturating_sub(scored.len()),
+        unscored_count: observations.len().saturating_sub(scored.len()),
         correct_count,
         incorrect_count,
         roc_auc: roc_auc(&scored),
@@ -376,11 +380,11 @@ fn opt(value: Option<f64>) -> JsonValue {
     value.map(JsonValue::F64).unwrap_or(JsonValue::Null)
 }
 
-fn mean_score(items: &[&(u8, bool)]) -> Option<f64> {
-    if items.is_empty() {
+fn mean_score(scores: &[u8]) -> Option<f64> {
+    if scores.is_empty() {
         None
     } else {
-        Some(items.iter().map(|(score, _)| f64::from(*score)).sum::<f64>() / items.len() as f64)
+        Some(scores.iter().map(|score| f64::from(*score)).sum::<f64>() / scores.len() as f64)
     }
 }
 
