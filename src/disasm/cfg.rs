@@ -2903,9 +2903,8 @@ fn form_basic_blocks(
             });
         if has_independent_predecessor {
             if let Some(slot) = block_instructions.last_mut() {
-                slot.annotations.push(
-                    "MIPS branch-likely delay slot also has independent entry".to_string(),
-                );
+                slot.annotations
+                    .push("MIPS branch-likely delay slot also has independent entry".to_string());
             }
         }
 
