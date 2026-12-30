@@ -945,7 +945,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         issue("data_flow truncated state is missing or is not a boolean")
     if unresolved_memory_count != len(arrays["unresolved_memory_references"]):
         issue("unresolved memory-reference inventory disagrees with data-flow targetless accesses")
-    if not expected_memory_edge_keys.issubset(edge_keys):
+    missing_memory_edge_keys = expected_memory_edge_keys - edge_keys
+    if missing_memory_edge_keys and report.get("truncated") is not True:
         issue("resolved data-flow memory accesses are missing from reference edges")
 
     confidence = analysis.get("analysis_confidence")
@@ -1154,6 +1155,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         "unresolved_memory_evidence_counts": dict(sorted(unresolved_memory_evidence_counts.items())),
         "dataflow_memory_access_count": dataflow_memory_count,
         "resolved_memory_access_count": resolved_memory_count,
+        "resolved_memory_access_missing_edge_count": len(missing_memory_edge_keys),
         "unresolved_memory_access_count": unresolved_memory_count,
         "symbol_resolved_memory_access_count": symbol_resolved_memory_count,
         "memory_operation_counts": dict(sorted(memory_operation_counts.items())),
