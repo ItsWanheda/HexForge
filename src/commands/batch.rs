@@ -1,8 +1,8 @@
 //! Bounded, deterministic batch analysis/decompilation runner with resumable results.
 
 use crate::api::{
-    AnalysisRequest, ArtifactFingerprint, DecompileHints, NativeDecompiler, Project, ProjectOptions,
-    ProjectStore, PrototypeHint, Workbench, WorkbenchReport,
+    AnalysisRequest, ArtifactFingerprint, DecompileHints, NativeDecompiler, Project,
+    ProjectOptions, ProjectStore, PrototypeHint, Workbench, WorkbenchReport,
 };
 use crate::commands::CommandExitError;
 use serde::{Deserialize, Serialize};
@@ -70,9 +70,7 @@ impl BatchAnalysisOptions {
         options.entry_points = self.entry_points.clone();
         options.max_functions = self.max_functions.unwrap_or(options.max_functions);
         options.max_blocks = self.max_blocks.unwrap_or(options.max_blocks);
-        options.max_instructions = self
-            .max_instructions
-            .unwrap_or(options.max_instructions);
+        options.max_instructions = self.max_instructions.unwrap_or(options.max_instructions);
         Ok(options.to_request()?)
     }
 }
@@ -140,10 +138,9 @@ impl CheckpointWriter {
         if path.exists() {
             let metadata = fs::metadata(path)?;
             if metadata.len() > MAX_CHECKPOINT_BYTES {
-                return Err(format!(
-                    "checkpoint exceeds the {MAX_CHECKPOINT_BYTES}-byte limit"
-                )
-                .into());
+                return Err(
+                    format!("checkpoint exceeds the {MAX_CHECKPOINT_BYTES}-byte limit").into(),
+                );
             }
             let file = OpenOptions::new().append(true).read(true).open(path)?;
             Ok(Self {
@@ -151,10 +148,7 @@ impl CheckpointWriter {
                 bytes_written: metadata.len(),
             })
         } else {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?;
+            let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
             let mut line = serde_json::to_vec(header)?;
             line.push(b'\n');
             file.write_all(&line)?;
@@ -218,13 +212,15 @@ pub fn run(
         .into());
     }
     if manifest.jobs.is_empty() || manifest.jobs.len() > MAX_BATCH_JOBS {
-        return Err(format!(
-            "batch manifest must contain between 1 and {MAX_BATCH_JOBS} jobs"
-        )
-        .into());
+        return Err(
+            format!("batch manifest must contain between 1 and {MAX_BATCH_JOBS} jobs").into(),
+        );
     }
 
-    let base_directory = manifest_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    let base_directory = manifest_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     validate_unique_project_destinations(&manifest.jobs, &base_directory)?;
 
     let checkpoint_header = CheckpointHeader {
@@ -272,7 +268,11 @@ pub fn run(
                 let already_complete = slots
                     .lock()
                     .ok()
-                    .and_then(|results| results[index].as_ref().map(|result| result.status == "success"))
+                    .and_then(|results| {
+                        results[index]
+                            .as_ref()
+                            .map(|result| result.status == "success")
+                    })
                     .unwrap_or(false);
                 if already_complete {
                     continue;
@@ -300,9 +300,7 @@ pub fn run(
                         .lock()
                         .map_err(|_| "checkpoint writer lock was poisoned".to_string())
                         .and_then(|mut writer| {
-                            writer
-                                .append(&result)
-                                .map_err(|error| error.to_string())
+                            writer.append(&result).map_err(|error| error.to_string())
                         });
                     if let Err(error) = write_result {
                         if let Ok(mut checkpoint_error) = checkpoint_error.lock() {
@@ -333,9 +331,18 @@ pub fn run(
         .collect::<Result<Vec<_>, _>>()?;
 
     results.sort_by_key(|result| result.index);
-    let successful_jobs = results.iter().filter(|result| result.status == "success").count();
-    let failed_jobs = results.iter().filter(|result| result.status == "failed").count();
-    let cancelled_jobs = results.iter().filter(|result| result.status == "cancelled").count();
+    let successful_jobs = results
+        .iter()
+        .filter(|result| result.status == "success")
+        .count();
+    let failed_jobs = results
+        .iter()
+        .filter(|result| result.status == "failed")
+        .count();
+    let cancelled_jobs = results
+        .iter()
+        .filter(|result| result.status == "cancelled")
+        .count();
     let report = BatchReport {
         schema_version: 1,
         command: "batch",
@@ -501,9 +508,7 @@ fn checkpoint_result_matches(
     if input.display().to_string() != result.file {
         return false;
     }
-    if result.project
-        != project_path.as_ref().map(|path| path.display().to_string())
-    {
+    if result.project != project_path.as_ref().map(|path| path.display().to_string()) {
         return false;
     }
     if let Some(project_path) = project_path.as_deref() {
@@ -526,17 +531,19 @@ fn checkpoint_result_matches(
 
 fn run_one_job(index: usize, job: &BatchJob, base_directory: &Path) -> BatchJobResult {
     match execute_job(job, base_directory) {
-        Ok((file, project_path, source_sha256, project_sha256, analysis, decompilation)) => BatchJobResult {
-            index,
-            file,
-            project: project_path.map(|path| path.display().to_string()),
-            status: "success".to_string(),
-            source_sha256: Some(source_sha256),
-            project_sha256,
-            analysis: Some(analysis),
-            decompilation,
-            error: None,
-        },
+        Ok((file, project_path, source_sha256, project_sha256, analysis, decompilation)) => {
+            BatchJobResult {
+                index,
+                file,
+                project: project_path.map(|path| path.display().to_string()),
+                status: "success".to_string(),
+                source_sha256: Some(source_sha256),
+                project_sha256,
+                analysis: Some(analysis),
+                decompilation,
+                error: None,
+            }
+        }
         Err(error) => BatchJobResult {
             index,
             file: job
@@ -585,7 +592,10 @@ fn cancelled_result(index: usize, job: &BatchJob, base_directory: &Path) -> Batc
         project_sha256: None,
         analysis: None,
         decompilation: None,
-        error: Some("not started because --fail-fast or checkpoint persistence stopped dispatch".to_string()),
+        error: Some(
+            "not started because --fail-fast or checkpoint persistence stopped dispatch"
+                .to_string(),
+        ),
     }
 }
 
@@ -605,7 +615,10 @@ fn resolve_job_target(
         .map(|path| resolve_path(base_directory, path))
         .map(|path| fs::canonicalize(path))
         .transpose()?;
-    let project = project_path.as_deref().map(ProjectStore::load).transpose()?;
+    let project = project_path
+        .as_deref()
+        .map(ProjectStore::load)
+        .transpose()?;
 
     if project.is_some() && !job.analysis.is_empty() {
         return Err("a project-backed batch job cannot override its saved analysis options".into());
@@ -629,10 +642,23 @@ fn resolve_job_target(
 fn execute_job(
     job: &BatchJob,
     base_directory: &Path,
-) -> Result<(String, Option<PathBuf>, String, Option<String>, Value, Option<Value>), Box<dyn Error>> {
+) -> Result<
+    (
+        String,
+        Option<PathBuf>,
+        String,
+        Option<String>,
+        Value,
+        Option<Value>,
+    ),
+    Box<dyn Error>,
+> {
     let (input, project_path) = resolve_job_target(job, base_directory)?;
     let before = ArtifactFingerprint::capture(&input)?;
-    let mut project = project_path.as_deref().map(ProjectStore::load).transpose()?;
+    let mut project = project_path
+        .as_deref()
+        .map(ProjectStore::load)
+        .transpose()?;
 
     let analysis_result = if let Some(project) = project.as_mut() {
         let result = Workbench::default().analyze_project(project)?;
@@ -729,7 +755,10 @@ fn encode_ndjson(report: &BatchReport) -> Result<Vec<u8>, Box<dyn Error>> {
     )?;
     output.push(b'\n');
     for result in &report.results {
-        serde_json::to_writer(&mut output, &json!({"type": "job_result", "result": result}))?;
+        serde_json::to_writer(
+            &mut output,
+            &json!({"type": "job_result", "result": result}),
+        )?;
         output.push(b'\n');
     }
     serde_json::to_writer(
@@ -748,10 +777,7 @@ fn encode_ndjson(report: &BatchReport) -> Result<Vec<u8>, Box<dyn Error>> {
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()?;

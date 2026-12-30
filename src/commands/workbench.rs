@@ -61,7 +61,10 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
             break;
         }
         if read > MAX_COMMAND_LINE_BYTES {
-            writeln!(output, "Command exceeds the {MAX_COMMAND_LINE_BYTES}-byte limit.")?;
+            writeln!(
+                output,
+                "Command exceeds the {MAX_COMMAND_LINE_BYTES}-byte limit."
+            )?;
             continue;
         }
         let input = line.trim();
@@ -78,14 +81,19 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
             "status" => print_status(&project, &analysis, selected),
             "functions" | "funcs" => {
                 list_functions(&analysis, &decompilation.functions, arguments.unwrap_or(""))
-            },
+            }
             "select" => {
                 let Some(value) = arguments else {
                     writeln!(output, "Usage: select <function-address>")?;
                     continue;
                 };
                 match parse_address(value) {
-                    Ok(address) if analysis.functions.iter().any(|function| function.address == address) => {
+                    Ok(address)
+                        if analysis
+                            .functions
+                            .iter()
+                            .any(|function| function.address == address) =>
+                    {
                         selected = Some(address);
                         if let Some(function) = selected_function(&analysis, selected) {
                             let name = selected_decompiled(&decompilation.functions, selected)
@@ -94,7 +102,9 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                             writeln!(output, "Selected {name} at 0x{:X}.", function.address)?;
                         }
                     }
-                    Ok(address) => writeln!(output, "No discovered function starts at 0x{address:X}.")?,
+                    Ok(address) => {
+                        writeln!(output, "No discovered function starts at 0x{address:X}.")?
+                    }
                     Err(error) => writeln!(output, "{error}")?,
                 }
             }
@@ -123,7 +133,10 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                 };
                 match value {
                     Some(value) => writeln!(output, "{}", serde_json::to_string_pretty(value)?)?,
-                    None => writeln!(output, "{command} is unavailable for this decompiler backend.")?,
+                    None => writeln!(
+                        output,
+                        "{command} is unavailable for this decompiler backend."
+                    )?,
                 }
             }
             "xrefs" => {
@@ -165,7 +178,10 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                 project.upsert_structure(structure)?;
                 decompilation = refresh_decompilation(&mut project, &analysis)?;
                 ProjectStore::save(project_path, &mut project)?;
-                writeln!(output, "Structure '{structure_name}' saved; decompilation refreshed.")?;
+                writeln!(
+                    output,
+                    "Structure '{structure_name}' saved; decompilation refreshed."
+                )?;
             }
             "uncomment" => {
                 let Some(id) = arguments.map(str::trim).filter(|value| !value.is_empty()) else {
@@ -174,7 +190,11 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                 };
                 let removed = project.remove_comment(id);
                 ProjectStore::save(project_path, &mut project)?;
-                writeln!(output, "Comment {}.", if removed { "removed" } else { "not found" })?;
+                writeln!(
+                    output,
+                    "Comment {}.",
+                    if removed { "removed" } else { "not found" }
+                )?;
             }
             "unbookmark" => {
                 let Some(value) = arguments else {
@@ -190,7 +210,11 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                 };
                 let removed = project.remove_bookmark(address);
                 ProjectStore::save(project_path, &mut project)?;
-                writeln!(output, "Bookmark {}.", if removed { "removed" } else { "not found" })?;
+                writeln!(
+                    output,
+                    "Bookmark {}.",
+                    if removed { "removed" } else { "not found" }
+                )?;
             }
             "label" => {
                 let Some(name) = arguments.map(str::trim).filter(|value| !value.is_empty()) else {
@@ -265,7 +289,10 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
             }
             "prototype" => {
                 let Some(value) = arguments else {
-                    writeln!(output, "Usage: prototype <return-type> <calling-convention> [name:type ...]")?;
+                    writeln!(
+                        output,
+                        "Usage: prototype <return-type> <calling-convention> [name:type ...]"
+                    )?;
                     continue;
                 };
                 let Some(address) = selected else {
@@ -309,9 +336,16 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
             "verify" => {
                 let verification = project.verify_target()?;
                 if verification.matches {
-                    writeln!(output, "Target fingerprint matches (SHA-256 {}).", verification.observed_sha256)?;
+                    writeln!(
+                        output,
+                        "Target fingerprint matches (SHA-256 {}).",
+                        verification.observed_sha256
+                    )?;
                 } else {
-                    writeln!(output, "TARGET MISMATCH: use project relink or accept-target before continuing.")?;
+                    writeln!(
+                        output,
+                        "TARGET MISMATCH: use project relink or accept-target before continuing."
+                    )?;
                 }
             }
             "save" => {
@@ -332,12 +366,18 @@ fn print_banner(project: &Project, analysis: &AnalysisReport, selected: Option<u
     println!("Target  : {}", project.artifact().path);
     println!(
         "Image   : {} | {} | {:?}",
-        analysis.format, analysis.architecture.label(), analysis.endianness
+        analysis.format,
+        analysis.architecture.label(),
+        analysis.endianness
     );
     println!(
         "Analysis: {} functions | {} instructions | {} xrefs",
         analysis.functions.len(),
-        analysis.functions.iter().map(|function| function.instruction_count()).sum::<usize>(),
+        analysis
+            .functions
+            .iter()
+            .map(|function| function.instruction_count())
+            .sum::<usize>(),
         analysis.cross_references.len()
     );
     if let Some(address) = selected {
@@ -365,15 +405,27 @@ fn print_help() {
     println!("  uncomment <id>           remove a comment");
     println!("  unbookmark <address>     remove a bookmark");
     println!("  patch <offset> <expect> <bytes> <out> guarded patch to a new, verified copy");
-    println!("  verify | status | save   verify the target, show session status, or persist the project");
+    println!(
+        "  verify | status | save   verify the target, show session status, or persist the project"
+    );
     println!("  help | quit              show this help or leave the workbench");
 }
 
 fn print_status(project: &Project, analysis: &AnalysisReport, selected: Option<u64>) {
     let verification = project.verify_target();
-    println!("Project: {} | revision {}", project.name(), project.revision());
-    println!("Analysis snapshot current: {}", project.analysis_is_current());
-    println!("Decompilation snapshot current: {}", project.decompilation_is_current());
+    println!(
+        "Project: {} | revision {}",
+        project.name(),
+        project.revision()
+    );
+    println!(
+        "Analysis snapshot current: {}",
+        project.analysis_is_current()
+    );
+    println!(
+        "Decompilation snapshot current: {}",
+        project.decompilation_is_current()
+    );
     println!(
         "Target status: {}",
         match verification {
@@ -382,17 +434,25 @@ fn print_status(project: &Project, analysis: &AnalysisReport, selected: Option<u
             Err(_) => "unavailable",
         }
     );
-    println!("Functions: {} | xrefs: {}", analysis.functions.len(), analysis.cross_references.len());
-    println!("Selected: {}", selected.map(|value| format!("0x{value:X}")).unwrap_or_else(|| "none".to_string()));
+    println!(
+        "Functions: {} | xrefs: {}",
+        analysis.functions.len(),
+        analysis.cross_references.len()
+    );
+    println!(
+        "Selected: {}",
+        selected
+            .map(|value| format!("0x{value:X}"))
+            .unwrap_or_else(|| "none".to_string())
+    );
 }
 
-fn list_functions(
-    analysis: &AnalysisReport,
-    decompiled: &[DecompiledFunction],
-    filter: &str,
-) {
+fn list_functions(analysis: &AnalysisReport, decompiled: &[DecompiledFunction], filter: &str) {
     let filter = filter.to_ascii_lowercase();
-    println!("{:<18} {:<9} {:<8} {:<12} {}", "ADDRESS", "BLOCKS", "INSNS", "CONFIDENCE", "FUNCTION");
+    println!(
+        "{:<18} {:<9} {:<8} {:<12} {}",
+        "ADDRESS", "BLOCKS", "INSNS", "CONFIDENCE", "FUNCTION"
+    );
     for function in &analysis.functions {
         let name = selected_decompiled(decompiled, Some(function.address))
             .map(|item| item.name.as_str())
@@ -416,7 +476,10 @@ fn selected_function<'a>(
     selected: Option<u64>,
 ) -> Option<&'a crate::disasm::model::Function> {
     let address = selected?;
-    analysis.functions.iter().find(|function| function.address == address)
+    analysis
+        .functions
+        .iter()
+        .find(|function| function.address == address)
 }
 
 fn selected_decompiled<'a>(
@@ -424,7 +487,9 @@ fn selected_decompiled<'a>(
     selected: Option<u64>,
 ) -> Option<&'a DecompiledFunction> {
     let address = selected?;
-    functions.iter().find(|function| function.address == address)
+    functions
+        .iter()
+        .find(|function| function.address == address)
 }
 
 fn require_selected<'a, W: Write>(
@@ -443,16 +508,31 @@ fn render_disassembly<W: Write>(
     function: &crate::disasm::model::Function,
     output: &mut W,
 ) -> Result<(), Box<dyn Error>> {
-    writeln!(output, "{} at 0x{:X} | {} | {} blocks", function.name, function.address, function.discovery_confidence(), function.blocks.len())?;
+    writeln!(
+        output,
+        "{} at 0x{:X} | {} | {} blocks",
+        function.name,
+        function.address,
+        function.discovery_confidence(),
+        function.blocks.len()
+    )?;
     let mut emitted = 0usize;
     for block in &function.blocks {
         writeln!(output, "\nloc_{:X}:", block.start)?;
         for instruction in &block.instructions {
             if emitted >= MAX_DISPLAY_INSTRUCTIONS {
-                writeln!(output, "... display capped at {MAX_DISPLAY_INSTRUCTIONS} instructions")?;
+                writeln!(
+                    output,
+                    "... display capped at {MAX_DISPLAY_INSTRUCTIONS} instructions"
+                )?;
                 return Ok(());
             }
-            let bytes = instruction.bytes.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ");
+            let bytes = instruction
+                .bytes
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
             writeln!(
                 output,
                 "  {:016X}  {:<32} {:<10} {}",
@@ -461,7 +541,16 @@ fn render_disassembly<W: Write>(
             emitted += 1;
         }
         if !block.successors.is_empty() {
-            writeln!(output, "    -> {}", block.successors.iter().map(|address| format!("0x{address:X}")).collect::<Vec<_>>().join(", "))?;
+            writeln!(
+                output,
+                "    -> {}",
+                block
+                    .successors
+                    .iter()
+                    .map(|address| format!("0x{address:X}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )?;
         }
     }
     Ok(())
@@ -472,10 +561,19 @@ fn list_cross_references<W: Write>(
     function: &crate::disasm::model::Function,
     output: &mut W,
 ) -> Result<(), Box<dyn Error>> {
-    let addresses: HashSet<u64> = function.blocks.iter()
-        .flat_map(|block| block.instructions.iter().map(|instruction| instruction.address))
+    let addresses: HashSet<u64> = function
+        .blocks
+        .iter()
+        .flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .map(|instruction| instruction.address)
+        })
         .collect();
-    let references: Vec<&CrossReference> = analysis.cross_references.iter()
+    let references: Vec<&CrossReference> = analysis
+        .cross_references
+        .iter()
         .filter(|reference| addresses.contains(&reference.from) || reference.to == function.address)
         .collect();
     if references.is_empty() {
@@ -489,7 +587,11 @@ fn list_cross_references<W: Write>(
             reference.from,
             reference.to,
             reference.kind.label(),
-            reference.target_name.as_ref().map(|name| format!(" | {name}")).unwrap_or_default()
+            reference
+                .target_name
+                .as_ref()
+                .map(|name| format!(" | {name}"))
+                .unwrap_or_default()
         )?;
     }
     Ok(())
@@ -509,7 +611,11 @@ fn search_analysis<W: Write>(
             .map(|item| item.name.as_str())
             .unwrap_or(function.name.as_str());
         if display_name.to_ascii_lowercase().contains(&query) {
-            writeln!(output, "FUNCTION 0x{:X} | {}", function.address, display_name)?;
+            writeln!(
+                output,
+                "FUNCTION 0x{:X} | {}",
+                function.address, display_name
+            )?;
             matches += 1;
         }
         for block in &function.blocks {
@@ -546,10 +652,7 @@ fn search_analysis<W: Write>(
     Ok(())
 }
 
-fn list_structures<W: Write>(
-    project: &Project,
-    output: &mut W,
-) -> Result<(), Box<dyn Error>> {
+fn list_structures<W: Write>(project: &Project, output: &mut W) -> Result<(), Box<dyn Error>> {
     if project.annotations().structures.is_empty() {
         writeln!(output, "No user structures.")?;
         return Ok(());
@@ -559,17 +662,17 @@ fn list_structures<W: Write>(
             output,
             "{} | size {} | {} field(s)",
             structure.name,
-            structure.size_bytes.map(|size| format!("{size} bytes")).unwrap_or_else(|| "unsized".to_string()),
+            structure
+                .size_bytes
+                .map(|size| format!("{size} bytes"))
+                .unwrap_or_else(|| "unsized".to_string()),
             structure.fields.len()
         )?;
         for field in &structure.fields {
             writeln!(
                 output,
                 "  +0x{:X} {:<12} {} ({})",
-                field.offset,
-                field.name,
-                field.type_name,
-                field.size_bytes
+                field.offset, field.name, field.type_name, field.size_bytes
             )?;
         }
     }
@@ -582,7 +685,9 @@ fn list_comments<W: Write>(project: &Project, output: &mut W) -> Result<(), Box<
         return Ok(());
     }
     for comment in &project.annotations().comments {
-        let location = comment.address.map(|value| format!("VA 0x{value:X}"))
+        let location = comment
+            .address
+            .map(|value| format!("VA 0x{value:X}"))
             .or_else(|| comment.file_offset.map(|value| format!("file+0x{value:X}")))
             .unwrap_or_else(|| "unknown location".to_string());
         writeln!(output, "{} | {} | {}", comment.id, location, comment.text)?;
@@ -596,7 +701,11 @@ fn list_bookmarks<W: Write>(project: &Project, output: &mut W) -> Result<(), Box
         return Ok(());
     }
     for bookmark in &project.annotations().bookmarks {
-        writeln!(output, "0x{:X} | {} | {}", bookmark.address, bookmark.title, bookmark.note)?;
+        writeln!(
+            output,
+            "0x{:X} | {} | {}",
+            bookmark.address, bookmark.title, bookmark.note
+        )?;
     }
     Ok(())
 }
@@ -621,13 +730,18 @@ fn project_hints(project: &Project) -> DecompileHints {
         hints.labels.insert(label.address, label.name.clone());
     }
     for prototype in &project.annotations().prototypes {
-        hints.prototypes.insert(prototype.address, PrototypeHint {
-            calling_convention: prototype.calling_convention.clone(),
-            return_type: prototype.return_type.clone(),
-            parameters: prototype.parameters.iter().map(|parameter| {
-                (parameter.name.clone(), parameter.type_name.clone())
-            }).collect(),
-        });
+        hints.prototypes.insert(
+            prototype.address,
+            PrototypeHint {
+                calling_convention: prototype.calling_convention.clone(),
+                return_type: prototype.return_type.clone(),
+                parameters: prototype
+                    .parameters
+                    .iter()
+                    .map(|parameter| (parameter.name.clone(), parameter.type_name.clone()))
+                    .collect(),
+            },
+        );
     }
     hints
 }
@@ -663,25 +777,42 @@ fn split_first_token(input: &str) -> Option<(&str, &str)> {
 
 fn parse_address(value: &str) -> Result<u64, String> {
     let value = value.trim();
-    if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
         u64::from_str_radix(hex, 16).map_err(|error| format!("invalid address '{value}': {error}"))
     } else {
-        value.parse::<u64>().map_err(|error| format!("invalid address '{value}': {error}"))
+        value
+            .parse::<u64>()
+            .map_err(|error| format!("invalid address '{value}': {error}"))
     }
 }
 
 fn parse_prototype(value: &str) -> Result<(String, String, Vec<PrototypeParameter>), String> {
     let mut parts = value.split_whitespace();
-    let return_type = parts.next().ok_or("prototype requires a return type")?.to_string();
-    let calling_convention = parts.next().ok_or("prototype requires a calling convention")?.to_string();
+    let return_type = parts
+        .next()
+        .ok_or("prototype requires a return type")?
+        .to_string();
+    let calling_convention = parts
+        .next()
+        .ok_or("prototype requires a calling convention")?
+        .to_string();
     let mut parameters = Vec::new();
     for parameter in parts {
-        let (name, type_name) = parameter.split_once(':')
+        let (name, type_name) = parameter
+            .split_once(':')
             .ok_or_else(|| format!("invalid parameter '{parameter}'; expected name:type"))?;
         if name.is_empty() || type_name.is_empty() {
-            return Err(format!("invalid parameter '{parameter}'; expected name:type"));
+            return Err(format!(
+                "invalid parameter '{parameter}'; expected name:type"
+            ));
         }
-        parameters.push(PrototypeParameter { name: name.to_string(), type_name: type_name.to_string() });
+        parameters.push(PrototypeParameter {
+            name: name.to_string(),
+            type_name: type_name.to_string(),
+        });
     }
     Ok((return_type, calling_convention, parameters))
 }
@@ -695,9 +826,9 @@ fn apply_guarded_patch(
     let offset_text = parts.next().ok_or("missing file offset")?;
     let expected_text = parts.next().ok_or("missing expected bytes")?;
     let replacement_text = parts.next().ok_or("missing replacement bytes")?;
-    let output_text = parts.next().ok_or(
-        "expected: <file-offset> <expected-hex> <replacement-hex> <new-output-path>",
-    )?;
+    let output_text = parts
+        .next()
+        .ok_or("expected: <file-offset> <expected-hex> <replacement-hex> <new-output-path>")?;
     let offset = parse_address(offset_text)?;
     let expected = parse_hex_bytes(expected_text)?;
     let replacement = parse_hex_bytes(replacement_text)?;
@@ -719,12 +850,24 @@ fn unquote_path(value: &str) -> &str {
 }
 
 fn parse_hex_bytes(value: &str) -> Result<Vec<u8>, String> {
-    let compact = value.chars().filter(|character| !character.is_whitespace() && *character != '_' && *character != '-').collect::<String>();
+    let compact = value
+        .chars()
+        .filter(|character| !character.is_whitespace() && *character != '_' && *character != '-')
+        .collect::<String>();
     if compact.is_empty() || compact.len() % 2 != 0 || !compact.is_ascii() {
-        return Err("hex byte sequences must contain a non-empty even number of hexadecimal digits".to_string());
+        return Err(
+            "hex byte sequences must contain a non-empty even number of hexadecimal digits"
+                .to_string(),
+        );
     }
-    compact.as_bytes().chunks_exact(2).map(|pair| {
-        let text = std::str::from_utf8(pair).map_err(|error| format!("invalid hex byte sequence: {error}"))?;
-        u8::from_str_radix(text, 16).map_err(|error| format!("invalid hex byte '{text}': {error}"))
-    }).collect()
+    compact
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let text = std::str::from_utf8(pair)
+                .map_err(|error| format!("invalid hex byte sequence: {error}"))?;
+            u8::from_str_radix(text, 16)
+                .map_err(|error| format!("invalid hex byte '{text}': {error}"))
+        })
+        .collect()
 }

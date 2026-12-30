@@ -33,7 +33,9 @@ impl Drop for TestDirectory {
 }
 
 fn path_arg(path: &Path) -> String {
-    path.to_str().expect("temporary path should be UTF-8").to_string()
+    path.to_str()
+        .expect("temporary path should be UTF-8")
+        .to_string()
 }
 
 fn invoke(args: &[String]) -> Output {
@@ -82,7 +84,12 @@ fn run_with_stdin(args: &[String], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -115,8 +122,10 @@ fn interactive_workbench_persists_annotations_and_guarded_patch_provenance() {
                 "size_bytes": 8,
                 "type_name": "uint64_t"
             }]
-        })).unwrap(),
-    ).unwrap();
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     create_project(&target, &project, "0x401000");
 
     let mut args = arguments(&["workbench"]);
@@ -155,7 +164,10 @@ fn interactive_workbench_persists_annotations_and_guarded_patch_provenance() {
     assert_eq!(copied[6], 0x02);
 
     let project = ProjectStore::load(&project).unwrap();
-    assert_eq!(project.annotations().labels[0].name, "interactive_transform");
+    assert_eq!(
+        project.annotations().labels[0].name,
+        "interactive_transform"
+    );
     assert_eq!(project.annotations().comments.len(), 1);
     assert_eq!(project.annotations().comments[0].address, Some(0x401000));
     assert_eq!(project.annotations().bookmarks.len(), 1);
@@ -209,7 +221,11 @@ fn batch_runner_emits_ndjson_checkpoints_and_resumes_successful_jobs_in_manifest
             }
         ]
     });
-    fs::write(&manifest, serde_json::to_vec_pretty(&manifest_value).unwrap()).unwrap();
+    fs::write(
+        &manifest,
+        serde_json::to_vec_pretty(&manifest_value).unwrap(),
+    )
+    .unwrap();
 
     let mut args = arguments(&["--json", "batch"]);
     args.push(path_arg(&manifest));
@@ -244,7 +260,10 @@ fn batch_runner_emits_ndjson_checkpoints_and_resumes_successful_jobs_in_manifest
     assert!(results[0]["decompilation"].is_object());
     assert!(results[0]["source_sha256"].as_str().is_some());
     assert_eq!(results[1]["status"], "failed");
-    assert!(results[1]["error"].as_str().unwrap().contains("missing.bin"));
+    assert!(results[1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("missing.bin"));
     assert_eq!(results[2]["status"], "success");
     assert!(results[2]["decompilation"].is_null());
 
@@ -275,9 +294,11 @@ fn batch_runner_emits_ndjson_checkpoints_and_resumes_successful_jobs_in_manifest
     assert_eq!(report["successful_jobs"], 3);
     assert_eq!(report["failed_jobs"], 0);
     assert_eq!(report["resumed_jobs"], 2);
-    assert!(report["results"].as_array().unwrap().iter().all(|result| {
-        result["status"] == "success"
-    }));
+    assert!(report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|result| { result["status"] == "success" }));
 }
 
 #[test]
@@ -394,8 +415,7 @@ fn batch_runner_rejects_duplicate_project_targets_and_invalid_manifest_schema() 
     args.push(path_arg(&manifest));
     let output = invoke(&args);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("same project file more than once"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("same project file more than once"));
 
     let invalid = json!({
         "schema_version": 99,
