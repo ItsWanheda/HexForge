@@ -884,6 +884,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
     unresolved_memory_count = 0
     symbol_resolved_memory_count = 0
     memory_operation_counts: dict[str, int] = {}
+    expected_memory_edge_keys: set[tuple[int, int, str]] = set()
     for index, function_data in enumerate(dataflow_functions):
         if not isinstance(function_data, dict):
             issue("data-flow function record is not an object", index)
@@ -927,6 +928,7 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
                 unresolved_memory_count += 1
             elif valid_address(target):
                 resolved_memory_count += 1
+                expected_memory_edge_keys.add((access["instruction"], target, "data"))
                 if access.get("symbol") is not None:
                     symbol_resolved_memory_count += 1
             else:
@@ -943,6 +945,8 @@ def reference_resolution_metrics(analysis: dict, binary_name: str) -> dict:
         issue("data_flow truncated state is missing or is not a boolean")
     if unresolved_memory_count != len(arrays["unresolved_memory_references"]):
         issue("unresolved memory-reference inventory disagrees with data-flow targetless accesses")
+    if not expected_memory_edge_keys.issubset(edge_keys):
+        issue("resolved data-flow memory accesses are missing from reference edges")
 
     confidence = analysis.get("analysis_confidence")
     if not isinstance(confidence, dict):
