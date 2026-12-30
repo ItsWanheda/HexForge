@@ -111,3 +111,12 @@ Every successful output is statically inspected through structure and disassembl
 **Interpretation boundary:** changes in recovered function or instruction counts are observations, not automatic failures. Inlining, dead-code elimination, tail-call conversion, outlining, identical-code folding, and linker/LTO transformations can legitimately change binary structure. D7 consistency is not semantic equivalence to source ground truth. This harness does not yet label individual expected functions/edges/references or prove optimization-invariant semantic recovery. Unsupported profiles are distinct from build/analysis failures. Generated binaries are never executed.
 
 **Execution evidence:** the harness extension has not been run in this implementation pass. No compiler/profile is claimed as empirically validated here; actual toolchain execution and independent semantic ground truth remain outstanding.
+
+
+## D9.4 — function-boundary reliability harness
+
+Each successfully analyzed compiler/optimization output now includes a function-boundary inventory summary: discovery-origin counts, malformed/missing extents, and observed extent overlaps. It checks address/end/recovered-size consistency and surfaces overlaps without treating them as automatic failures. The report compares boundary-record counts to the same compiler's O0 baseline, but does not equate count changes with missed or extra functions.
+
+The overlap scan caps recorded examples and stops after its bounded evidence budget. Discovery origin is provenance, not proof. Since optimized builds may inline, eliminate, outline, merge, or fold functions, source-level function names and addresses are not assumed to map one-to-one across builds.
+
+**Evidence boundary:** these metrics validate report integrity and describe boundary behavior; they do not establish precision/recall against independent ground truth. Compiler matrix execution remains pending.
