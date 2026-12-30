@@ -407,7 +407,11 @@ pub fn analyze(
             .iter()
             .flat_map(|function| function.blocks.iter())
             .flat_map(|block| block.instructions.iter())
-            .filter(|instruction| instruction.flow == FlowKind::Invalid)
+            .filter(|instruction| {
+                instruction.flow == FlowKind::Invalid
+                    || instruction.size == 0
+                    || instruction.bytes.len() != usize::from(instruction.size)
+            })
             .count(),
         truncated: report.limits_reached || data_flow.truncated || xrefs.truncated,
         ..ConfidenceSummary::default()
@@ -2134,6 +2138,7 @@ mod tests {
         let output = confidence(&input);
         let reference = output.reference(0x1000, 0x2000, XrefKind::Call).unwrap();
 
+        assert_eq!(output.summary.invalid_instruction_count, 1);
         assert!(reference.evidence.iter().any(|evidence| {
             evidence.code == "instruction_flow_conflicts_with_reference_kind"
                 && evidence.polarity == EvidencePolarity::Contradicting
