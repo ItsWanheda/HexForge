@@ -99,6 +99,7 @@ pub struct CalibrationReport {
     pub total_count: usize,
     pub scored_count: usize,
     pub unscored_count: usize,
+    pub invalid_score_count: usize,
     pub correct_count: usize,
     pub incorrect_count: usize,
     pub roc_auc: Option<f64>,
@@ -135,6 +136,12 @@ impl CalibrationDataset {
             if observation.id.trim().is_empty() {
                 return Err("calibration observation id must not be empty".to_string());
             }
+            if observation.score.is_some_and(|score| score > 100) {
+                return Err(format!(
+                    "calibration observation '{}' has score above 100",
+                    observation.id
+                ));
+            }
             if !ids.insert(observation.id.as_str()) {
                 return Err(format!("duplicate calibration observation id '{}'", observation.id));
             }
@@ -154,6 +161,7 @@ pub fn evaluate(dataset_id: &str, observations: &[CalibrationObservation]) -> Ca
         .iter()
         .filter_map(|item| {
             item.score
+                .filter(|score| *score <= 100)
                 .map(|score| (score, item.ground_truth.is_correct()))
         })
         .collect::<Vec<_>>();
@@ -252,6 +260,7 @@ impl CalibrationReport {
                     ("total", JsonValue::U64(self.total_count as u64)),
                     ("scored", JsonValue::U64(self.scored_count as u64)),
                     ("unscored", JsonValue::U64(self.unscored_count as u64)),
+                    ("invalid_score", JsonValue::U64(self.invalid_score_count as u64)),
                     ("correct", JsonValue::U64(self.correct_count as u64)),
                     ("incorrect", JsonValue::U64(self.incorrect_count as u64)),
                 ]),
@@ -540,6 +549,11 @@ mod tests {
         assert!(CalibrationDataset::from_json(unknown_field)
             .unwrap_err()
             .contains("invalid"));
+
+        let invalid_score = r#"{"schema_version":"1","dataset_id":"x","observations":[{"id":"bad","kind":"reference","score":101,"ground_truth":"correct"}]}"#;
+        assert!(CalibrationDataset::from_json(invalid_score)
+            .unwrap_err()
+            .contains("above 100"));
     }
 
     #[test]
