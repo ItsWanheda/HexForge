@@ -578,7 +578,12 @@ impl AnalysisReport {
             .sum()
     }
 
+    pub fn data_flow(&self) -> super::dataflow::DataFlowReport {
+        super::dataflow::analyze(self)
+    }
+
     pub fn json(&self) -> JsonValue {
+        let data_flow = self.data_flow();
         JsonValue::object([
             ("schema_version", JsonValue::string("1")),
             ("command", JsonValue::string("disasm")),
@@ -615,6 +620,7 @@ impl AnalysisReport {
                 "cross_references",
                 JsonValue::array(self.cross_references.iter().map(CrossReference::json)),
             ),
+            ("data_flow", data_flow.json()),
             (
                 "diagnostics",
                 JsonValue::array(self.diagnostics.iter().cloned().map(JsonValue::string)),
@@ -644,6 +650,9 @@ impl AnalysisReport {
             self.instruction_count(),
             self.cross_references.len()
         ));
+        let data_flow = self.data_flow();
+        output.push_str("\nData-flow intelligence\n");
+        output.push_str(&data_flow.text_summary());
         for function in &self.functions {
             output.push_str(&format!(
                 "\nFunction {} (0x{:X}) [{} | {} confidence]\n",

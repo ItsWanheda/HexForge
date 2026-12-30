@@ -538,7 +538,7 @@ fn mips_delay_slot_successors(
     successors_by_slot
 }
 
-fn propagate_register_constants(
+pub(super) fn propagate_register_constants(
     instructions: &BTreeMap<u64, super::model::Instruction>,
     entry: u64,
     architecture: DisasmArchitecture,
