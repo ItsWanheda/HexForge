@@ -118,3 +118,24 @@ No single whole-binary confidence number is emitted. A global average would conc
 ## Regression coverage
 
 The D6 unit suite covers evidence-sensitive function scoring, source-prior versus heuristic behavior, invalid decoding and declared-size contradictions, capped call-site/caller corroboration, direct versus constant-propagated reference scoring, indirect-call memory operands, unresolved targets without invented scores, and machine-readable methodology/coverage output.
+
+
+## D7 cross-layer validation
+
+D7 adds a separate validation pass; it does not change D6 scores or silently repair analysis output. The public entry point is `AnalysisReport::validation_report()`, and the top-level disassembly JSON includes `analysis_validation` with schema version 1 and methodology `d7-cross-layer-v1`.
+
+The validator checks these independently produced layers against one another:
+
+- Every xref source must correspond to a decoded instruction, and its reference kind must agree with the decoded flow classification.
+- Resolved function destinations must agree with the referenced destination and a recovered function entry.
+- Xref source instructions with overlapping function ownership are reported as warnings rather than silently attributed to one function.
+- Data-flow function summaries must refer to recovered functions; constant and memory facts must refer to observed decoded instruction addresses.
+- D6 function findings must map to recovered functions, and every recovered function should have a confidence finding.
+- Every resolved D6 reference must have a matching xref edge. Unresolved references must not carry numeric scores.
+- Resource-limited analysis is marked partial. Partial coverage alone is not a consistency error.
+
+Findings are deterministic and include a stable code, severity, primary address, optional related address, and explanation. Errors mean an invariant across analysis layers failed; warnings identify ambiguity that does not necessarily invalidate the analysis. Validation is observational and never invents a target, changes a score, or rewrites a finding.
+
+The independent compiler-fixture validator now requires D7 output for each disassembly fixture, checks the methodology version and consistency result, and cross-checks the number of functions and instructions reported as checked. Existing Linux and Windows CI jobs already execute this validator against compiler-produced PE and ELF fixtures (and the existing Mach-O fixture path where available). Rust unit tests exercise empty-layer consistency, JSON schema output, and partial-analysis handling.
+
+D7 consistency is not ground-truth semantic correctness. Compiler-generated fixture assertions provide independent format/compiler inputs, but they do not prove every recovered function or reference is correct. Empirical score calibration against a labelled corpus remains a separate measurement task; D6 scores remain evidence-strength indices, not probabilities.
