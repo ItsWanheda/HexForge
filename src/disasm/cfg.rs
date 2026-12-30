@@ -621,10 +621,9 @@ fn resolve_indirect_register_target_from_constants(
                     add_signed_cfg(*base, immediate)
                 };
             }
-            return constants
-                .get("pc")
-                .or_else(|| constants.get("r15"))
-                .copied();
+            // A PC load or unsupported write is not resolved merely because
+            // an earlier instruction happened to leave a PC constant behind.
+            return None;
         }
     }
 
@@ -2456,6 +2455,13 @@ fn form_basic_blocks(
         }
         if block_instructions.is_empty() {
             continue;
+        }
+
+        if branch_likely_targets.contains_key(&leader) {
+            if let Some(slot) = block_instructions.last_mut() {
+                slot.annotations
+                    .push("MIPS branch-likely taken-only delay slot".to_string());
+            }
         }
 
         let last = block_instructions.last().expect("non-empty basic block");
