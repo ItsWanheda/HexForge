@@ -54,6 +54,7 @@ Allowed finding kinds are `function_boundary` and `reference`; labels are `corre
 - **Wilson 95% intervals:** uncertainty intervals for each non-empty score band's empirical correctness fraction.
 - **Threshold confusion metrics:** TP/FP/TN/FN, precision, recall and F1 at thresholds 50 and 80.
 - **Monotonicity violations:** adjacent non-empty score bands where a higher score band has lower observed correctness.
+- **Finding-kind stratification:** total/scored/correct counts, ROC-AUC and average precision are reported independently for function boundaries and references.
 - **Counts:** all labels, scored labels and unscored/unknown findings.
 
 A report is marked `reviewable_not_calibrated` only when it contains at least 30 scored findings and at least 10 correct and 10 incorrect scored findings. This is a minimum review gate, not a claim of statistical sufficiency. Smaller or single-class datasets are marked `insufficient_ground_truth`; undefined metrics are null, never zero-filled.
