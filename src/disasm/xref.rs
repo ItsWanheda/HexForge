@@ -1070,5 +1070,9 @@ mod tests {
         assert!(json.contains("\"incoming_count\""));
         assert!(json.contains("\"unresolved_control_flow\""));
         assert!(json.contains("\"target_kind\":\"import\""));
+
+        let report_json = report.json().to_json();
+        assert!(report_json.contains("\"cross_reference_analysis\""));
+        assert!(report.text().contains("Cross-reference intelligence:"));
     }
 }
