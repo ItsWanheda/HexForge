@@ -1501,7 +1501,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                 }
                 // Non-executable file-backed sections are common homes for
                 // __cstring, __cfstring, and read-only application data.
-                if init_protection & 4 == 0 && section_count > 0 {
+                if section_count > 0 {
                     for section_index in 0..section_count {
                         if data_symbols.len() >= MAX_STRING_CANDIDATES {
                             break;
@@ -1525,7 +1525,12 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                                 )
                             };
                         let section_type = section_flags & 0xFF;
-                        if section_type == 1 || section_type == 0xC || section_type == 0x12
+                        let section_contains_instructions =
+                            section_flags & (0x8000_0000 | 0x0000_0400) != 0;
+                        if section_type == 1
+                            || section_type == 0xC
+                            || section_type == 0x12
+                            || section_contains_instructions
                             || section_size == 0
                         {
                             continue;
