@@ -1816,14 +1816,10 @@ fn form_basic_blocks(
         }
 
         let last = block_instructions.last().expect("non-empty basic block");
-        let delayed_terminator = block_instructions
-            .iter()
-            .rev()
-            .nth(1)
-            .filter(|branch| {
-                has_mips_delayed_branch(architecture, branch.flow)
-                    && branch.next_address() == Some(last.address)
-            });
+        let delayed_terminator = block_instructions.iter().rev().nth(1).filter(|branch| {
+            has_mips_delayed_branch(architecture, branch.flow)
+                && branch.next_address() == Some(last.address)
+        });
         let mut successors = Vec::new();
 
         if let Some(terminator) = delayed_terminator {
@@ -1983,10 +1979,17 @@ mod tests {
         indirect.operands = "$t9".to_string();
 
         BTreeMap::from([
-            (0x1000, branch), (0x1004, branch_slot), (0x1008, left_lui),
-            (0x100C, left_ori), (0x1010, left_jump), (0x1014, left_jump_slot),
-            (0x1018, right_lui), (0x101C, right_ori), (0x1020, right_jump),
-            (0x1024, right_jump_slot), (0x1028, indirect),
+            (0x1000, branch),
+            (0x1004, branch_slot),
+            (0x1008, left_lui),
+            (0x100C, left_ori),
+            (0x1010, left_jump),
+            (0x1014, left_jump_slot),
+            (0x1018, right_lui),
+            (0x101C, right_ori),
+            (0x1020, right_jump),
+            (0x1024, right_jump_slot),
+            (0x1028, indirect),
         ])
     }
 
@@ -2251,7 +2254,10 @@ mod tests {
         branch.mnemonic = "jr".to_string();
         branch.operands = "$t9".to_string();
         let instructions = BTreeMap::from([
-            (0x1800, load), (0x1804, call), (0x1808, delay_slot), (0x180C, branch),
+            (0x1800, load),
+            (0x1804, call),
+            (0x1808, delay_slot),
+            (0x180C, branch),
         ]);
         let (incoming, limited) =
             propagate_register_constants(&instructions, 0x1800, DisasmArchitecture::Mips32);
@@ -2626,13 +2632,20 @@ mod tests {
         let mut target = instruction(0x2010, FlowKind::Return, None);
         target.size = 4;
         let instructions = BTreeMap::from([
-            (0x2000, branch), (0x2004, delay_slot), (0x2008, fallthrough), (0x2010, target),
+            (0x2000, branch),
+            (0x2004, delay_slot),
+            (0x2008, fallthrough),
+            (0x2010, target),
         ]);
 
         let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
         let entry = blocks.iter().find(|block| block.start == 0x2000).unwrap();
         assert_eq!(
-            entry.instructions.iter().map(|item| item.address).collect::<Vec<_>>(),
+            entry
+                .instructions
+                .iter()
+                .map(|item| item.address)
+                .collect::<Vec<_>>(),
             vec![0x2000, 0x2004]
         );
         assert_eq!(entry.end, 0x2008);
@@ -2660,7 +2673,10 @@ mod tests {
         let mut target = instruction(0x3010, FlowKind::Return, None);
         target.size = 4;
         let instructions = BTreeMap::from([
-            (0x3000, branch), (0x3004, delay_slot), (0x3008, skipped), (0x3010, target),
+            (0x3000, branch),
+            (0x3004, delay_slot),
+            (0x3008, skipped),
+            (0x3010, target),
         ]);
 
         let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips64);
@@ -2682,9 +2698,8 @@ mod tests {
         delay_slot.mnemonic = "addiu".to_string();
         let mut after_return = instruction(0x4008, FlowKind::Return, None);
         after_return.size = 4;
-        let instructions = BTreeMap::from([
-            (0x4000, ret), (0x4004, delay_slot), (0x4008, after_return),
-        ]);
+        let instructions =
+            BTreeMap::from([(0x4000, ret), (0x4004, delay_slot), (0x4008, after_return)]);
 
         let blocks = form_basic_blocks(&instructions, DisasmArchitecture::Mips32);
         let block = blocks.iter().find(|block| block.start == 0x4000).unwrap();

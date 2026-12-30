@@ -203,17 +203,13 @@ impl BasicBlock {
         let last = self.instructions.last();
         let delayed_terminator = if self.instructions.len() >= 2 {
             let slot = last.expect("non-empty basic block");
-            self.instructions
-                .iter()
-                .rev()
-                .nth(1)
-                .filter(|branch| {
-                    matches!(
-                        branch.flow,
-                        FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return
-                    ) && branch.next_address() == Some(slot.address)
-                        && slot.flow == FlowKind::Normal
-                })
+            self.instructions.iter().rev().nth(1).filter(|branch| {
+                matches!(
+                    branch.flow,
+                    FlowKind::ConditionalJump | FlowKind::Jump | FlowKind::Return
+                ) && branch.next_address() == Some(slot.address)
+                    && slot.flow == FlowKind::Normal
+            })
         } else {
             None
         };
