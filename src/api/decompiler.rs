@@ -649,11 +649,11 @@ fn lift_instruction(
                     .unwrap_or(0) as i64,
             },
             "add" if is_aarch64 && raw.starts_with("sp,") => LlilOperation::StackAdjust {
-                delta: parse_immediate(parts.get(2).map(String::as_str).unwrap_or("0"))
-                    .unwrap_or(0) as i64,
+                delta: parse_immediate(parts.get(2).map(String::as_str).unwrap_or("0")).unwrap_or(0)
+                    as i64,
             },
-            "add" | "sub" | "imul" | "mul" | "and" | "or" | "orr" | "xor" | "eor"
-            | "shl" | "sal" | "lsl" | "shr" | "lsr" | "sar" | "asr" | "rol" | "ror" => {
+            "add" | "sub" | "imul" | "mul" | "and" | "or" | "orr" | "xor" | "eor" | "shl"
+            | "sal" | "lsl" | "shr" | "lsr" | "sar" | "asr" | "rol" | "ror" => {
                 let (left, right) = if is_aarch64 {
                     (operand(1), operand(2))
                 } else {
@@ -678,7 +678,7 @@ fn lift_instruction(
                     left,
                     right,
                 }
-            },
+            }
             "inc" | "dec" => LlilOperation::Binary {
                 destination: destination.clone(),
                 operator: if mnemonic == "inc" {
@@ -1082,7 +1082,10 @@ fn lower_to_hlil(
                         MlilOperation::Return { expression } => {
                             let return_expression = expression.clone().or_else(|| {
                                 if has_return_value {
-                                    Some(register_variable(return_register(architecture), architecture))
+                                    Some(register_variable(
+                                        return_register(architecture),
+                                        architecture,
+                                    ))
                                 } else {
                                     None
                                 }
@@ -1757,7 +1760,11 @@ fn parse_stack_expression(expression: &str) -> Option<(String, i64)> {
             } else {
                 (1_i64, rest)
             };
-            let value = if number.is_empty() { 0 } else { parse_immediate(number)? };
+            let value = if number.is_empty() {
+                0
+            } else {
+                parse_immediate(number)?
+            };
             let value = i64::try_from(value).ok()?.checked_mul(sign)?;
             return Some((base.to_string(), value));
         }
@@ -1809,7 +1816,10 @@ fn register_operand(register: &str, fallback_width: u16) -> IlOperand {
 
 fn is_register(register: &str) -> bool {
     let register = register.trim();
-    if let Some(number) = register.strip_prefix('x').or_else(|| register.strip_prefix('w')) {
+    if let Some(number) = register
+        .strip_prefix('x')
+        .or_else(|| register.strip_prefix('w'))
+    {
         if number.parse::<u8>().is_ok_and(|value| value <= 30) {
             return true;
         }
@@ -1818,8 +1828,8 @@ fn is_register(register: &str) -> bool {
         "rax", "eax", "ax", "al", "ah", "rbx", "ebx", "bx", "bl", "bh", "rcx", "ecx", "cx", "cl",
         "ch", "rdx", "edx", "dx", "dl", "dh", "rsi", "esi", "si", "sil", "rdi", "edi", "di", "dil",
         "rbp", "ebp", "bp", "rsp", "esp", "sp", "spl", "rip", "eip", "ip", "eflags", "rflags",
-        "cs", "ss", "ds", "es", "fs", "gs", "xmm0", "xmm1", "xmm2", "xmm3",
-        "sp", "wsp", "xzr", "wzr", "fp", "lr", "nzcv",
+        "cs", "ss", "ds", "es", "fs", "gs", "xmm0", "xmm1", "xmm2", "xmm3", "sp", "wsp", "xzr",
+        "wzr", "fp", "lr", "nzcv",
     ];
     fixed.contains(&register)
         || (register.len() >= 2
@@ -1872,10 +1882,18 @@ fn register_width(register: &str) -> Option<u16> {
 fn canonical_register(register: &str, architecture: DisasmArchitecture) -> String {
     let register = register.trim().to_ascii_lowercase();
     if architecture == DisasmArchitecture::Aarch64 {
-        if register == "wsp" { return "sp".to_string(); }
-        if register == "wzr" { return "xzr".to_string(); }
-        if register == "fp" { return "x29".to_string(); }
-        if register == "lr" { return "x30".to_string(); }
+        if register == "wsp" {
+            return "sp".to_string();
+        }
+        if register == "wzr" {
+            return "xzr".to_string();
+        }
+        if register == "fp" {
+            return "x29".to_string();
+        }
+        if register == "lr" {
+            return "x30".to_string();
+        }
         if let Some(number) = register.strip_prefix('w') {
             if number.parse::<u8>().is_ok_and(|value| value <= 30) {
                 return format!("x{number}");
@@ -2424,15 +2442,7 @@ mod tests {
                 &[],
                 &[],
             ),
-            instruction(
-                0x1004,
-                "ret",
-                "",
-                FlowKind::Return,
-                None,
-                &["x0"],
-                &[],
-            ),
+            instruction(0x1004, "ret", "", FlowKind::Return, None, &["x0"], &[]),
         ];
         let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
         let function = &result.functions[0];
@@ -2442,10 +2452,7 @@ mod tests {
         assert!(function.pseudocode.contains("reg_x0 = reg_x0 + 1;"));
         assert!(function.pseudocode.contains("if ((reg_x0 < 10))"));
         assert!(function.pseudocode.contains("return reg_x0;"));
-        assert_eq!(
-            function.llil.as_ref().unwrap().architecture,
-            "aarch64"
-        );
+        assert_eq!(function.llil.as_ref().unwrap().architecture, "aarch64");
     }
 
     #[test]
