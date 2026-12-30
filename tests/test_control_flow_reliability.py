@@ -26,6 +26,8 @@ def make_block(start: int, flow: str = "return", target: int | None = None,
 
 def make_analysis(blocks: list[dict], address: int = 0x1000) -> dict:
     return {
+        "block_count": len(blocks),
+        "instruction_count": len(blocks),
         "functions": [
             {
                 "name": "fixture_function",
@@ -142,6 +144,37 @@ class ControlFlowMetricsTests(unittest.TestCase):
             any("unknown instruction flow kind" in item["reason"]
                 for item in result["structural_issue_examples"])
         )
+
+
+    def test_mips_delay_slot_edge_kinds_are_preserved(self) -> None:
+        blocks = [
+            make_block(
+                0x1000, "conditional_jump", 0x1010,
+                (0x1001, 0x1010),
+                ("conditional_taken_delay_slot", "conditional_fallthrough_annulled"),
+            ),
+            make_block(0x1001),
+            make_block(0x1010),
+        ]
+        result = control_flow_metrics(make_analysis(blocks), "mips-delay-slot-cfg")
+        self.assertEqual(result["structural_issue_count"], 0)
+        self.assertEqual(result["edge_kind_counts"]["conditional_taken_delay_slot"], 1)
+        self.assertEqual(result["edge_kind_counts"]["conditional_fallthrough_annulled"], 1)
+
+    def test_top_level_report_totals_must_match_function_cfg_totals(self) -> None:
+        analysis = make_analysis([make_block(0x1000)])
+        analysis["block_count"] = 7
+        result = control_flow_metrics(analysis, "mismatched-report-totals")
+        self.assertTrue(
+            any("top-level block_count" in item["reason"]
+                for item in result["structural_issue_examples"])
+        )
+
+    def test_callgraph_arrays_are_required_by_the_report_schema(self) -> None:
+        analysis = make_analysis([make_block(0x1000)])
+        analysis["call_graph"] = {"truncated": False}
+        result = control_flow_metrics(analysis, "missing-callgraph-arrays")
+        self.assertGreaterEqual(result["structural_issue_count"], 2)
 
     def test_missing_function_inventory_is_rejected(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "function inventory"):
