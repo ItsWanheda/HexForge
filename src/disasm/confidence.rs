@@ -302,7 +302,7 @@ pub fn analyze(
     let mut reference_findings = xrefs
         .edges
         .iter()
-        .map(|edge| score_reference(edge, &instruction_map, &function_map, data_flow))
+        .map(|edge| score_reference(edge, &instruction_map, &function_map, report.entrypoint, data_flow))
         .collect::<Vec<_>>();
 
     // A targetless indirect call/branch is not assigned a fabricated target or
@@ -465,9 +465,7 @@ fn score_function(
         };
         let source_is_anchored = match caller.source.as_str() {
             "entry-point" => report.entrypoint == Some(caller.address),
-            "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry"
-            | "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call"
-            | "mips-r6-conditional-compact-call" => true,
+            "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => true,
             _ => false,
         };
         let source_instruction = caller
@@ -498,8 +496,15 @@ fn score_function(
                 }
                 _ => {}
             }
-        } else if caller.source == "prologue-heuristic" && source_site_is_valid {
-            heuristic_callers.insert(caller_address);
+        } else if source_site_is_valid {
+            if caller.source == "prologue-heuristic" {
+                heuristic_callers.insert(caller_address);
+            } else {
+                // A call-derived function can contain a valid call instruction,
+                // but its own discovery still depends on another call site.
+                // Keep it observable without treating it as independent evidence.
+                heuristic_callers.insert(caller_address);
+            }
         }
     }
 
@@ -657,7 +662,7 @@ fn score_function(
             6,
             heuristic_callers.len(),
             format!(
-                "{} distinct prologue-heuristic caller functions have decoded sites here; they are observed but not counted as independent corroboration",
+                "{} distinct heuristic or call-derived caller functions have decoded sites here; they are observed but not counted as independent corroboration",
                 heuristic_callers.len()
             ),
         );
@@ -974,6 +979,7 @@ fn score_reference(
     edge: &ReferenceEdge,
     instruction_map: &BTreeMap<u64, &Instruction>,
     function_map: &BTreeMap<u64, &Function>,
+    entrypoint: Option<u64>,
     data_flow: &DataFlowReport,
 ) -> ReferenceConfidence {
     let mut score = ScoreAccumulator::default();
@@ -1128,15 +1134,18 @@ fn score_reference(
             source_functions.len(),
             format!("reference instruction is contained in {} recovered function(s)", source_functions.len()),
         );
-        let source_origin_support = source_functions
-            .iter()
-            .filter_map(|address| function_map.get(address).map(|function| function.source.as_str()))
-            .any(|source| {
-                matches!(
-                    source,
-                    "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry"
-                )
-            });
+        let source_origin_support = source_functions.iter().any(|address| {
+            function_map.get(address).is_some_and(|function| match function.source.as_str() {
+                "entry-point" => entrypoint == Some(function.address),
+                "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry" => true,
+                _ => false,
+            })
+        });
+        let source_entrypoint_mismatch = source_functions.iter().any(|address| {
+            function_map.get(address).is_some_and(|function| {
+                function.source == "entry-point" && entrypoint != Some(function.address)
+            })
+        });
         let source_origins = source_functions
             .iter()
             .filter_map(|address| function_map.get(address).map(|function| function.source.as_str()))
@@ -1162,6 +1171,17 @@ fn score_reference(
                 8,
                 1,
                 "all source functions containing this reference were discovered by prologue heuristics",
+            );
+        }
+        if source_entrypoint_mismatch {
+            score.add(
+                "source_entrypoint_origin_mismatch",
+                "source_origin",
+                EvidencePolarity::Limiting,
+                -5,
+                8,
+                1,
+                "a source function claims entry-point provenance but its address does not match the executable's declared entry point",
             );
         }
     }
@@ -1223,14 +1243,32 @@ fn score_reference(
 
     if let Some(target_function) = edge.target_function.and_then(|address| function_map.get(&address)) {
         match target_function.source.as_str() {
-            "entry-point" | "symbol" => score.add(
-                "target_function_has_authoritative_origin",
+            "entry-point" if entrypoint == Some(target_function.address) => score.add(
+                "target_function_has_authoritative_entry_origin",
                 "target_function_origin",
                 EvidencePolarity::Supporting,
                 10,
                 12,
                 1,
-                "target function entry is anchored by executable entry-point or parsed function-symbol metadata",
+                "target function address exactly matches the executable's declared entry point",
+            ),
+            "entry-point" => score.add(
+                "target_function_entry_origin_mismatch",
+                "target_function_origin",
+                EvidencePolarity::Limiting,
+                -6,
+                12,
+                1,
+                "target function claims entry-point provenance but does not match the executable's declared entry point",
+            ),
+            "symbol" => score.add(
+                "target_function_has_authoritative_symbol_origin",
+                "target_function_origin",
+                EvidencePolarity::Supporting,
+                10,
+                12,
+                1,
+                "target function entry is backed by a parsed function symbol",
             ),
             "symbol-call" | "symbol-indirect-call" => score.add(
                 "target_function_has_symbol_origin",
@@ -1249,6 +1287,16 @@ fn score_reference(
                 12,
                 1,
                 "target function entry was explicitly supplied by the user",
+            ),
+            "direct-call" | "indirect-register-call" | "cfg-constant-indirect-call"
+            | "mips-r6-conditional-compact-call" => score.add(
+                "target_function_has_call_derived_origin",
+                "target_function_origin",
+                EvidencePolarity::Limiting,
+                -3,
+                12,
+                1,
+                "target function itself was discovered from a call rather than independent symbol/entry-point provenance",
             ),
             "prologue-heuristic" => score.add(
                 "target_function_is_heuristic_only",
