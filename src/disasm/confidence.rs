@@ -244,7 +244,9 @@ pub fn analyze(
             evidence: vec![ConfidenceEvidence {
                 code: "unresolved_control_flow_target".to_string(),
                 polarity: EvidencePolarity::Limiting,
+                requested_points: 0,
                 points: 0,
+                cap_limited: false,
                 observations: 1,
                 detail,
             }],
@@ -263,7 +265,9 @@ pub fn analyze(
             evidence: vec![ConfidenceEvidence {
                 code: "unresolved_memory_target".to_string(),
                 polarity: EvidencePolarity::Limiting,
+                requested_points: 0,
                 points: 0,
+                cap_limited: false,
                 observations: 1,
                 detail: format!(
                     "{} memory access in '{}' has no resolved absolute target ({})",
@@ -495,7 +499,7 @@ fn score_function(
             decoded_call_sites.len(),
             format!(
                 "{} decoded direct and {} constant-resolved call sites reach this exact function entry",
-                decoded_call_sites.len().saturating_sub(propagated_call_sites.len()),
+                decoded_call_sites.len(),
                 propagated_call_sites.len()
             ),
         );
@@ -768,7 +772,7 @@ fn score_function(
         level: ConfidenceLevel::from_score(score_value, !evidence.is_empty()),
         observed_instruction_count: instruction_count,
         invalid_instruction_count: invalid_count,
-        incoming_call_site_count: decoded_call_sites.len(),
+        incoming_call_site_count: all_call_sites.len(),
         independent_caller_count: callers.len(),
         declared_extent_consistent,
         evidence,
@@ -942,10 +946,12 @@ fn score_reference(
                     "entry-point" | "symbol" | "symbol-call" | "symbol-indirect-call" | "user-entry"
                 )
             });
-        let source_is_heuristic_only = source_functions
+        let source_origins = source_functions
             .iter()
             .filter_map(|address| function_map.get(address).map(|function| function.source.as_str()))
-            .all(|source| source == "prologue-heuristic");
+            .collect::<Vec<_>>();
+        let source_is_heuristic_only = !source_origins.is_empty()
+            && source_origins.iter().all(|source| *source == "prologue-heuristic");
         if source_origin_support {
             score.add(
                 "source_function_has_independent_origin",
