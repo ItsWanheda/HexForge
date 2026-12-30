@@ -175,3 +175,13 @@ Every feature must include:
 - Reports origin counts and overlapping observed extents. Overlap is review evidence, not an automatic defect; examples are capped to keep output bounded.
 - Compares boundary-record counts with the same compiler's O0 baseline while explicitly avoiding one-to-one source-function assumptions across optimized builds.
 - **Evidence boundary:** no independent compiler-neutral boundary ground-truth mapping is present yet. These checks validate report integrity and characterize observed recovery; they do not establish boundary precision/recall or semantic correctness. The harness has not been executed in this pass.
+
+
+### D9.5 — control-flow reliability (implemented; execution evidence pending)
+- Added structured CFG integrity and reliability metrics to the compiler/optimization matrix, using the existing JSON serializer's function/block/instruction/edge schema and call-graph schema.
+- Validates block/function counts, instruction extents and ordering, entry instruction presence, unique block starts and successors, and exact typed-edge/successor correspondence.
+- Records reachability, unreachable blocks, non-local successor targets, unresolved indirect branches and calls, direct transfers, flow/edge kind distributions, multi-successor dispatch candidates, traps, tail-call edges, unresolved call sites, and graph truncation state.
+- Adds regression tests for valid and malformed CFGs, branch/call/trap evidence, unreachable blocks, external successors, multi-successor candidates, and non-string flow values.
+- Extends the native source fixture with loop/conditional flow, a wider switch, and a tail-call candidate. The compiler may lower these constructs differently; source patterns are not treated as expected machine-level edges.
+- Compares aggregate CFG metrics against O0 without assuming stable function identities or treating optimization-driven graph changes as defects. MIPS-specific typed delay-slot edge labels are preserved as observed categories.
+- **Evidence boundary:** no independent CFG ground-truth labels are present. Tests and compiler matrices have not been executed in this implementation pass. The current CFG schema counts trap instructions but does not model language exception/landing-pad edges separately; switch classification remains heuristic; unresolved indirect transfers remain unresolved rather than guessed.
