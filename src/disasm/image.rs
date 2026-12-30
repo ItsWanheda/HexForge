@@ -2,6 +2,7 @@ use super::model::{CodeRegion, DataSymbol, DisasmArchitecture, ExecutableImage, 
 use crate::formats::model::Endianness;
 use std::fs;
 use std::path::Path;
+use crate::disasm::model::DataSymbol;
 
 const MAX_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_REGIONS: usize = 4096;
@@ -17,6 +18,113 @@ pub struct ImageOptions {
     pub length: Option<u64>,
     pub slice_index: usize,
 }
+
+
+const MAX_STRING_SCAN_BYTES: usize = 64 * 1024 * 1024;
+const MAX_STRING_CANDIDATES: usize = 8192;
+const MAX_STRING_BYTES: usize = 4096;
+const MIN_STRING_CHARS: usize = 4;
+
+/// Recover bounded printable UTF-8/ASCII and UTF-16 strings from a
+/// file-backed region whose virtual-address mapping is known.
+fn scan_string_symbols(bytes: &[u8], virtual_address: u64, budget: usize) -> Vec<DataSymbol> {
+    if budget == 0 || bytes.is_empty() {
+        return Vec::new();
+    }
+
+    let scan = &bytes[..bytes.len().min(MAX_STRING_SCAN_BYTES)];
+    let limit = budget.min(MAX_STRING_CANDIDATES);
+    let mut found = std::collections::BTreeMap::<u64, DataSymbol>::new();
+
+    let mut index = 0_usize;
+    while index < scan.len() && found.len() < limit {
+        if !is_utf8_string_byte(scan[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < scan.len()
+            && is_utf8_string_byte(scan[index])
+            && index.saturating_sub(start) <= MAX_STRING_BYTES
+        {
+            index += 1;
+        }
+        let length = index.saturating_sub(start);
+        if length == 0 || length > MAX_STRING_BYTES {
+            continue;
+        }
+        if let Ok(value) = std::str::from_utf8(&scan[start..index]) {
+            if is_recovered_string(value) {
+                if let Some(address) = virtual_address.checked_add(start as u64) {
+                    found.entry(address).or_insert_with(|| DataSymbol {
+                        address,
+                        name: format!("string:{value}"),
+                        size: Some(length as u64),
+                    });
+                }
+            }
+        }
+    }
+
+    for little_endian in [true, false] {
+        let mut start = 0_usize;
+        while start.saturating_add(1) < scan.len() && found.len() < limit {
+            let mut cursor = start;
+            let mut units = Vec::new();
+            while cursor.saturating_add(1) < scan.len()
+                && units.len() <= MAX_STRING_BYTES / 2
+            {
+                let pair = [scan[cursor], scan[cursor + 1]];
+                let unit = if little_endian {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                };
+                if unit == 0 {
+                    break;
+                }
+                let Some(character) = char::from_u32(u32::from(unit)) else {
+                    break;
+                };
+                if character.is_control() {
+                    break;
+                }
+                units.push(unit);
+                cursor += 2;
+            }
+
+            if units.len() >= MIN_STRING_CHARS && units.len() * 2 <= MAX_STRING_BYTES {
+                if let Ok(value) = String::from_utf16(&units) {
+                    if is_recovered_string(&value) {
+                        if let Some(address) = virtual_address.checked_add(start as u64) {
+                            found.entry(address).or_insert_with(|| DataSymbol {
+                                address,
+                                name: format!("string:{value}"),
+                                size: Some((units.len() * 2) as u64),
+                            });
+                        }
+                    }
+                }
+            }
+            start = start.saturating_add(2);
+        }
+    }
+
+    found.into_values().take(limit).collect()
+}
+
+fn is_utf8_string_byte(byte: u8) -> bool {
+    (0x20..=0x7E).contains(&byte) || byte >= 0x80
+}
+
+fn is_recovered_string(value: &str) -> bool {
+    let characters = value.chars().collect::<Vec<_>>();
+    characters.len() >= MIN_STRING_CHARS
+        && characters.len() <= MAX_STRING_BYTES
+        && characters.iter().any(|character| character.is_alphanumeric())
+        && characters.iter().all(|character| !character.is_control())
+}
+
 
 pub fn load_image(path: &Path, options: &ImageOptions) -> Result<ExecutableImage, String> {
     let metadata =
@@ -131,6 +239,19 @@ pub fn load_image_from_bytes(
     }
     if image.regions.is_empty() {
         return Err("no executable code region was found in the selected input range".to_string());
+    }
+    if image.format == "raw" && image.data_symbols.is_empty() {
+        for region in &image.regions {
+            if image.data_symbols.len() >= MAX_STRING_CANDIDATES {
+                break;
+            }
+            let remaining = MAX_STRING_CANDIDATES.saturating_sub(image.data_symbols.len());
+            image.data_symbols.extend(scan_string_symbols(
+                &region.bytes,
+                region.virtual_address,
+                remaining,
+            ));
+        }
     }
     image.symbols.retain(|symbol| {
         image
@@ -258,6 +379,7 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
     let mut regions = Vec::new();
     let mut section_maps = Vec::new();
+    let mut data_symbols = Vec::new();
     for index in 0..section_count {
         let at = index * 40;
         let name = fixed_name(&table[at..at + 8]);
@@ -272,7 +394,7 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             raw_offset,
             raw_size,
         ));
-        if characteristics & 0x2000_0000 == 0 || raw_size == 0 {
+        if raw_size == 0 {
             continue;
         }
         let start = usize::try_from(raw_offset)
@@ -282,27 +404,31 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
             .ok_or("PE section raw range overflow")?;
         let bytes = data
             .get(start..end)
-            .ok_or_else(|| format!("PE executable section '{}' exceeds file bounds", name))?;
-        let virtual_address = image_base
+            .ok_or_else(|| format!("PE section '{}' exceeds file bounds", name))?;
+        let section_address = image_base
             .checked_add(u64::from(virtual_address))
             .ok_or_else(|| format!("PE section '{}' virtual address overflow", name))?;
-        regions.push(CodeRegion {
-            name: if name.is_empty() {
-                format!("section-{index}")
-            } else {
-                name
-            },
-            file_offset: u64::from(raw_offset),
-            virtual_address,
-            bytes: bytes.to_vec(),
-        });
+        if characteristics & 0x2000_0000 != 0 {
+            regions.push(CodeRegion {
+                name: if name.is_empty() {
+                    format!("section-{index}")
+                } else {
+                    name
+                },
+                file_offset: u64::from(raw_offset),
+                virtual_address: section_address,
+                bytes: bytes.to_vec(),
+            });
+        } else if data_symbols.len() < MAX_STRING_CANDIDATES {
+            let remaining = MAX_STRING_CANDIDATES.saturating_sub(data_symbols.len());
+            data_symbols.extend(scan_string_symbols(bytes, section_address, remaining));
+        }
     }
     if regions.is_empty() {
         return Err("PE contains no file-backed executable sections".to_string());
     }
 
     let mut symbols = Vec::new();
-    let mut data_symbols = Vec::new();
     let import_rva = u32le(optional, directory_offset + 8).unwrap_or(0);
     let import_size = u32le(optional, directory_offset + 12).unwrap_or(0);
     if import_rva != 0 && import_size >= 20 {
@@ -397,6 +523,7 @@ fn parse_pe(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
                     data_symbols.push(DataSymbol {
                         address,
                         name: format!("{dll_name}!{import_name}"),
+                        size: None,
                     });
                 }
                 total_imports = total_imports.saturating_add(1);
@@ -746,6 +873,7 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
 
     let symbols =
         parse_elf_function_symbols(data, is_64, little, machine, shoff, shentsize, shnum)?;
+    let data_symbols = parse_elf_data_symbols(data, is_64, little, shoff, shentsize, shnum)?;
     if regions.is_empty() {
         return Err("ELF contains no file-backed executable PT_LOAD segment".to_string());
     }
@@ -768,9 +896,79 @@ fn parse_elf(path: &Path, data: &[u8]) -> Result<ExecutableImage, String> {
         entrypoint_architecture,
         regions,
         symbols,
-        data_symbols: Vec::new(),
+        data_symbols,
         warnings,
     })
+}
+
+fn parse_elf_data_symbols(
+    data: &[u8],
+    is_64: bool,
+    little: bool,
+    shoff: u64,
+    shentsize: usize,
+    shnum: usize,
+) -> Result<Vec<DataSymbol>, String> {
+    let minimum_width = if is_64 { 64 } else { 40 };
+    if shnum == 0 || shentsize < minimum_width {
+        return Ok(Vec::new());
+    }
+    let table_offset = usize::try_from(shoff)
+        .map_err(|_| "ELF section header offset does not fit this platform")?;
+    let table_size = shentsize
+        .checked_mul(shnum)
+        .filter(|size| *size <= MAX_TABLE_BYTES)
+        .ok_or("ELF section header table exceeds parser limit")?;
+    let table_end = table_offset
+        .checked_add(table_size)
+        .ok_or("ELF section table overflow")?;
+    let table = data
+        .get(table_offset..table_end)
+        .ok_or("ELF section header table is truncated")?;
+
+    let mut strings = Vec::new();
+    for index in 0..shnum {
+        if strings.len() >= MAX_STRING_CANDIDATES {
+            break;
+        }
+        let at = index * shentsize;
+        let section_type = read_u32(table, at + 4, little).unwrap_or(0);
+        let (flags, address, offset, size) = if is_64 {
+            (
+                read_u64(table, at + 8, little).unwrap_or(0),
+                read_u64(table, at + 16, little).unwrap_or(0),
+                read_u64(table, at + 24, little).unwrap_or(0),
+                read_u64(table, at + 32, little).unwrap_or(0),
+            )
+        } else {
+            (
+                u64::from(read_u32(table, at + 8, little).unwrap_or(0)),
+                u64::from(read_u32(table, at + 12, little).unwrap_or(0)),
+                u64::from(read_u32(table, at + 16, little).unwrap_or(0)),
+                u64::from(read_u32(table, at + 20, little).unwrap_or(0)),
+            )
+        };
+        // Only allocated, file-backed PROGBITS which are not executable are
+        // searched. This excludes debug/string tables without runtime addresses.
+        if section_type != 1 || flags & 0x2 == 0 || flags & 0x4 != 0 || size == 0 {
+            continue;
+        }
+        let start = usize::try_from(offset)
+            .map_err(|_| "ELF data section offset does not fit this platform")?;
+        let length = usize::try_from(size.min(MAX_STRING_SCAN_BYTES as u64))
+            .map_err(|_| "ELF data section size does not fit this platform")?;
+        let end = start
+            .checked_add(length)
+            .ok_or("ELF data section range overflow")?;
+        let bytes = data
+            .get(start..end)
+            .ok_or("ELF data section exceeds file bounds")?;
+        let remaining = MAX_STRING_CANDIDATES.saturating_sub(strings.len());
+        strings.extend(scan_string_symbols(bytes, address, remaining));
+    }
+    strings.sort_by_key(|symbol| symbol.address);
+    strings.dedup_by_key(|symbol| symbol.address);
+    Ok(strings)
 }
 
 fn parse_elf_function_symbols(
@@ -1156,6 +1354,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         .ok_or("Mach-O load-command region is truncated")?;
     let mut regions = Vec::new();
     let mut symbols = Vec::new();
+    let mut data_symbols = Vec::new();
     let mut entry_offset = None;
     let mut symtab = None;
     let mut command_at = 0_usize;
@@ -1245,6 +1444,55 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
                         .is_none_or(|end| end > cmd.len())
                 {
                     return Err("Mach-O segment section table is truncated".to_string());
+                }
+                // Non-executable file-backed sections are common homes for
+                // __cstring, __cfstring, and read-only application data.
+                if init_protection & 4 == 0 && section_count > 0 {
+                    for section_index in 0..section_count {
+                        if data_symbols.len() >= MAX_STRING_CANDIDATES {
+                            break;
+                        }
+                        let section_at = sections_offset + section_index * section_width;
+                        let section = &cmd[section_at..section_at + section_width];
+                        let (section_address, section_size, section_file_offset, section_flags) =
+                            if is_segment64 {
+                                (
+                                    read_u64(section, 32, little).unwrap_or(0),
+                                    read_u64(section, 40, little).unwrap_or(0),
+                                    u64::from(read_u32(section, 48, little).unwrap_or(0)),
+                                    read_u32(section, 64, little).unwrap_or(0),
+                                )
+                            } else {
+                                (
+                                    u64::from(read_u32(section, 32, little).unwrap_or(0)),
+                                    u64::from(read_u32(section, 36, little).unwrap_or(0)),
+                                    u64::from(read_u32(section, 40, little).unwrap_or(0)),
+                                    read_u32(section, 56, little).unwrap_or(0),
+                                )
+                            };
+                        let section_type = section_flags & 0xFF;
+                        if section_type == 1 || section_type == 0xC || section_type == 0x12
+                            || section_size == 0
+                        {
+                            continue;
+                        }
+                        let start = usize::try_from(section_file_offset)
+                            .map_err(|_| "Mach-O data section offset overflow")?;
+                        let length = usize::try_from(section_size.min(MAX_STRING_SCAN_BYTES as u64))
+                            .map_err(|_| "Mach-O data section size overflow")?;
+                        let end = start
+                            .checked_add(length)
+                            .ok_or("Mach-O data section range overflow")?;
+                        let Some(section_bytes) = data.get(start..end) else {
+                            continue;
+                        };
+                        let remaining = MAX_STRING_CANDIDATES.saturating_sub(data_symbols.len());
+                        data_symbols.extend(scan_string_symbols(
+                            section_bytes,
+                            section_address,
+                            remaining,
+                        ));
+                    }
                 }
             }
             0x2 if size >= 24 => {
@@ -1367,7 +1615,7 @@ fn parse_macho_thin(path: &Path, data: &[u8], file_base: u64) -> Result<Executab
         entrypoint_architecture: None,
         regions,
         symbols,
-        data_symbols: Vec::new(),
+        data_symbols,
         warnings,
     })
 }
