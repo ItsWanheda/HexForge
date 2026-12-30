@@ -25,7 +25,7 @@ The report includes:
 - Counts by instruction flow kind and typed CFG edge kind, including architecture-specific MIPS delay-slot edge labels emitted by the CFG model.
 - Unresolved indirect branch/jump and indirect-call counts (a transfer with a null direct target).
 - Direct transfer counts, multi-successor dispatch candidates (three or more successors), and trap instruction counts.
-- Call-graph tail-call edge counts, unresolved call-site counts, and graph truncation state.
+- Call-graph tail-call edge counts, unresolved call-site counts, call-graph truncation state, and the analysis-level limits_reached state.
 - O0-baseline deltas for CFG shape, reachability, transfer classes, flow kinds, edge kinds, trap counts, and tail-call edges.
 
 Three-or-more successors are only a multiway-dispatch candidate. They are not proof of a compiler switch statement or jump table. Null branch/call targets are unresolved evidence, not necessarily decoder defects. Unreachable blocks are surfaced for review rather than treated as automatic failures.
