@@ -1110,7 +1110,7 @@ mod tests {
         assert_eq!(function.discovery_confidence_score(), 88);
         assert_eq!(function.discovery_confidence(), "high");
         let json = function.json().to_json();
-        assert!(json.contains("\"confidence\":\"high\""));
+        assert!(json.contains("\"discovery_origin_prior\":\"high\""));
         assert!(json.contains("all incoming paths agreed on the target register value"));
     }
 
@@ -1151,7 +1151,7 @@ mod tests {
         assert_eq!(function.decoded_end_address(), Some(0x1003));
         assert_eq!(function.recovered_size(), Some(3));
         let json = function.json().to_json();
-        assert!(json.contains("\"confidence_score\":42"));
+        assert!(json.contains("\"discovery_origin_prior_score\":42"));
         assert!(json.contains("\"boundary_end\":4099"));
         assert!(json.contains("\"recovered_size\":3"));
     }
