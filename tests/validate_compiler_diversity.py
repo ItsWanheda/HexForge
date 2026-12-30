@@ -51,14 +51,18 @@ def compiler_kind(command: list[str]) -> str:
 
 def compiler_version(command: list[str], kind: str) -> str:
     if kind == "msvc":
-        # MSVC reports its toolset version while compiling with /Bv.
-        return "reported by compiler during build (/Bv)"
-    result = subprocess.run(
-        [*command, "--version"], capture_output=True, text=True, check=False
-    )
-    output = (result.stdout or result.stderr).strip()
+        # cl prints its version banner even though an empty invocation exits non-zero.
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    else:
+        result = subprocess.run(
+            [*command, "--version"], capture_output=True, text=True, check=False
+        )
+    output = (result.stdout + "\n" + result.stderr).strip()
     if not output:
         return f"version command returned {result.returncode} without output"
+    for line in output.splitlines():
+        if "compiler version" in line.lower() or "clang version" in line.lower():
+            return line.strip()[:500]
     return output.splitlines()[0][:500]
 
 
