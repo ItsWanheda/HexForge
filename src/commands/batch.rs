@@ -486,7 +486,8 @@ fn load_checkpoint(
             return Err("checkpoint contains an invalid job result record".into());
         }
         // Journal entries are append-only; the latest record for an index wins.
-        results[result.index] = Some(result);
+        let index = result.index;
+        results[index] = Some(result);
     }
     Ok(results)
 }
@@ -774,6 +775,14 @@ fn encode_ndjson(report: &BatchReport) -> Result<Vec<u8>, Box<dyn Error>> {
     )?;
     output.push(b'\n');
     Ok(output)
+}
+
+fn resolve_path(base_directory: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base_directory.join(path)
+    }
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn Error>> {

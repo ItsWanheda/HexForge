@@ -126,18 +126,12 @@ pub fn run(project_path: &Path, json_output: bool) -> Result<(), Box<dyn Error>>
                     writeln!(output, "No decompilation exists for the selected function.")?;
                     continue;
                 };
-                let value = match command {
-                    "llil" => &function.llil,
-                    "mlil" => &function.mlil,
-                    _ => &function.hlil,
+                let rendered = match command {
+                    "llil" => serde_json::to_string_pretty(&function.llil)?,
+                    "mlil" => serde_json::to_string_pretty(&function.mlil)?,
+                    _ => serde_json::to_string_pretty(&function.hlil)?,
                 };
-                match value {
-                    Some(value) => writeln!(output, "{}", serde_json::to_string_pretty(value)?)?,
-                    None => writeln!(
-                        output,
-                        "{command} is unavailable for this decompiler backend."
-                    )?,
-                }
+                writeln!(output, "{rendered}")?;
             }
             "xrefs" => {
                 let Some(function) = require_selected(&analysis, selected, &mut output)? else {
