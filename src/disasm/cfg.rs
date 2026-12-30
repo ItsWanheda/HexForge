@@ -2604,7 +2604,7 @@ mod tests {
         AnalysisLimits, CodeRegion, DisasmArchitecture, Endianness, FlowKind, FunctionSymbol,
         Instruction, XrefKind,
     };
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::{BTreeMap, HashMap, HashSet};
 
     struct FixtureDecoder {
         instructions: BTreeMap<u64, Instruction>,
