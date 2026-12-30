@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "corpus_id": "hexforge-d9.8-source-ground-truth-v1",
+  "description": "Source-labelled regression fixtures for function symbols, direct call relationships, data symbols, and immutable byte strings.",
+  "fixtures": [
+    {
+      "id": "native-c-exported-call-data-v1",
+      "source": "tests/fixtures/native/regression_corpus.c",
+      "source_sha256": "fa44ce58416ad5b7eaae1b4ff046150eca2de0cdf491bce5f844fbb8211a01dd",
+      "language": "c",
+      "language_standard": "c11",
+      "architecture": "compiler-native",
+      "optimization": "O0",
+      "lto": false,
+      "labels": {
+        "functions": [
+          "hexforge_regression_leaf",
+          "hexforge_regression_caller"
+        ],
+        "call_edges": [
+          {
+            "from": "hexforge_regression_caller",
+            "to": "hexforge_regression_leaf",
+            "accepted_kinds": ["call", "tail_call"]
+          }
+        ],
+        "closed_world_call_sources": [
+          "hexforge_regression_caller"
+        ],
+        "data_symbols": [
+          "hexforge_regression_global",
+          "hexforge_regression_marker"
+        ],
+        "byte_strings": [
+          "HexForge D9.8 independently labelled regression corpus"
+        ]
+      },
+      "ground_truth": {
+        "functions": "The two exported, no-inline function definitions in the checked-in C source.",
+        "call_edges": "The explicit direct call from hexforge_regression_caller to hexforge_regression_leaf. The source function is a closed-world call-site scope; both call and tail-call lowering are accepted.",
+        "data_symbols": "The exported global object and exported marker array declared in the checked-in C source.",
+        "byte_strings": "Exact NUL-terminated ASCII byte sequence derived from the C string literal.",
+        "optimization_scope": "O0 only. Higher optimization profiles are intentionally outside this fixture's closed-world machine-level call labels."
+      },
+      "exclusions": [
+        "main and compiler/runtime startup functions are outside the labelled function inventory.",
+        "No instruction addresses, instruction sizes, or exact basic-block layouts are asserted because they are compiler- and target-dependent.",
+        "No source-to-machine mapping is claimed for inlined, outlined, cloned, or folded code."
+      ],
+      "ambiguities": [
+        {
+          "label": "compiler-runtime-functions",
+          "reason": "Startup, linker thunks, and platform runtime functions vary by target and toolchain and are not source labels."
+        },
+        {
+          "label": "data-reference-instruction-site",
+          "reason": "The symbol identity is known from the source, but exact instruction-site and relocation lowering vary by object format and compiler."
+        }
+      ]
+    }
+  ],
+  "unsupported_configurations": [
+    {
+      "configuration": "compiler-native target without a usable C11 compiler or link environment",
+      "reason": "The fixture requires a compiler and linker capable of producing a statically inspectable executable."
+    },
+    {
+      "configuration": "non-O0 optimization profiles",
+      "reason": "The D9.8 closed-world call labels are specified for the O0 fixture only; optimization behavior is measured separately by D9.3."
+    }
+  ]
+}
