@@ -210,6 +210,28 @@ def run_benchmarks(hexforge: Path, output_dir: Path, sizes: tuple[int, ...],
                         ("timeout" if "timeout" in statuses else "failed")
                     ),
                 })
+    scaling: list[dict[str, Any]] = []
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in records:
+        groups.setdefault((item["pattern"], item["workload"]), []).append(item)
+    for (pattern, workload), items in sorted(groups.items()):
+        ordered = sorted(items, key=lambda item: item["input_bytes"])
+        points = []
+        previous = None
+        for item in ordered:
+            median = item["timing"]["median_seconds"]
+            point = {
+                "input_bytes": item["input_bytes"],
+                "median_seconds": median,
+                "throughput_bytes_per_second": item["throughput_bytes_per_second"],
+            }
+            if previous is not None and median is not None and previous["median_seconds"]:
+                point["input_size_ratio"] = item["input_bytes"] / previous["input_bytes"]
+                point["latency_ratio"] = median / previous["median_seconds"]
+            points.append(point)
+            previous = item
+        scaling.append({"pattern": pattern, "workload": workload, "points": points})
+
     return {
         "schema_version": 1,
         "methodology": METHODOLOGY,
@@ -228,6 +250,7 @@ def run_benchmarks(hexforge: Path, output_dir: Path, sizes: tuple[int, ...],
             "memory_sampling_requested": sample_memory,
         },
         "records": records,
+        "scaling": scaling,
         "summary": {
             "workload_count": len(records),
             "passed": sum(item["status"] == "passed" for item in records),
