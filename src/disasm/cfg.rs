@@ -2074,18 +2074,20 @@ fn build_function(
                             "conditional branch target pending CFG constant propagation".to_string()
                         });
                     }
-                    let forbidden_slot_cti = current_architecture.is_mips_r6()
+                    let forbidden_slot_status = if current_architecture.is_mips_r6()
                         && is_mips_compact_conditional_branch(&instruction)
-                        && next
-                            .and_then(|_| {
-                                mips_r6_compact_forbidden_slot_is_cti(
-                                    instruction_decoder,
-                                    region,
-                                    &instruction,
-                                )
-                            })
-                            .unwrap_or(false);
-                    if forbidden_slot_cti {
+                    {
+                        next.and_then(|_| {
+                            mips_r6_compact_forbidden_slot_is_cti(
+                                instruction_decoder,
+                                region,
+                                &instruction,
+                            )
+                        })
+                    } else {
+                        Some(false)
+                    };
+                    if forbidden_slot_status == Some(true) {
                         instruction.annotations.push(
                             "MIPS Release 6 compact-branch forbidden-slot fallthrough".to_string(),
                         );
@@ -2095,6 +2097,26 @@ fn build_function(
                         ));
                         if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some()
                         {
+                            ArchitectureSchedule {
+                                regions,
+                                declared_end,
+                                known_function_starts,
+                                current_function: seed.address,
+                                worklist: &mut worklist,
+                                scheduled: &mut scheduled,
+                                architecture_by_address: &mut architecture_by_address,
+                                diagnostics: &mut result.diagnostics,
+                            }
+                            .schedule(next, instruction_architecture);
+                        }
+                    } else if forbidden_slot_status.is_none() {
+                        instruction.annotations.push(
+                            "MIPS Release 6 compact-branch forbidden-slot unresolved".to_string(),
+                        );
+                        result.diagnostics.push(format!(
+                            "MIPS Release 6 compact conditional branch at 0x{address:X} has an undecodable forbidden slot; the not-taken path remains unresolved"
+                        ));
+                        if is_mips_r6_conditional_link(&instruction) && instruction.target.is_some() {
                             ArchitectureSchedule {
                                 regions,
                                 declared_end,
