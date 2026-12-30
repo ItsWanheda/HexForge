@@ -551,8 +551,11 @@ def main() -> int:
                     hexforge, object_file, architecture, expected_architecture,
                     "little" if byte_order == "little-endian" else "big"
                 )
-                # Relocatable ELF .o files have no executable PT_LOAD image;
-                # the independently compiled ARM64 PE executable above exercises native decompilation.
+                if architecture == "aarch64":
+                    linked_elf = temporary_root / "hexforge-elf64-aarch64-fixture"
+                    if not linked_elf.is_file():
+                        raise RuntimeError(f"linked AArch64 ELF fixture not found: {linked_elf}")
+                    validate_native_decompilation(hexforge, linked_elf, "AArch64")
 
         if sys.platform == "darwin":
             universal = temporary_root / "hexforge-universal-fixture.dylib"
