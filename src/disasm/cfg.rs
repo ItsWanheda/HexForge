@@ -3547,6 +3547,8 @@ mod tests {
         let known_function_starts = HashSet::from([0x5000]);
         let context = FunctionBuildContext {
             decoder: &decoder,
+            alternate_decoder: None,
+            alternate_architecture: None,
             regions: &regions,
             symbols: &symbols,
             data_symbols: &data_symbols,
@@ -3834,6 +3836,8 @@ mod tests {
         let known_function_starts = HashSet::from([0x7100]);
         let context = FunctionBuildContext {
             decoder: &decoder,
+            alternate_decoder: None,
+            alternate_architecture: None,
             regions: &regions,
             symbols: &symbols,
             data_symbols: &data_symbols,
