@@ -988,6 +988,47 @@ fn recover_structured_regions(blocks: &[HlilBlock]) -> Vec<StructuredControlRegi
         let fallthrough_start = header.successors[fallthrough_index];
         let taken_path = linear_path(taken_start, &block_by_address);
         let fallthrough_path = linear_path(fallthrough_start, &block_by_address);
+
+        // A pre-tested loop has one linear successor path that returns to the
+        // condition header; the other path exits the loop. Never infer a loop
+        // from an arbitrary cycle or a path with internal branching.
+        if let Some(back_edge) = taken_path
+            .iter()
+            .position(|address| *address == header.start)
+        {
+            let body = &taken_path[..back_edge];
+            if !body.is_empty() && region_is_linear(body, header.start, &block_by_address) {
+                candidates.push(StructuredControlRegion {
+                    kind: "while".to_string(),
+                    header: header.start,
+                    condition: condition.clone(),
+                    taken_blocks: body.to_vec(),
+                    fallthrough_blocks: Vec::new(),
+                    join: fallthrough_start,
+                    confidence: "medium".to_string(),
+                });
+                continue;
+            }
+        }
+        if let Some(back_edge) = fallthrough_path
+            .iter()
+            .position(|address| *address == header.start)
+        {
+            let body = &fallthrough_path[..back_edge];
+            if !body.is_empty() && region_is_linear(body, header.start, &block_by_address) {
+                candidates.push(StructuredControlRegion {
+                    kind: "while".to_string(),
+                    header: header.start,
+                    condition: format!("!({condition})"),
+                    taken_blocks: body.to_vec(),
+                    fallthrough_blocks: Vec::new(),
+                    join: taken_start,
+                    confidence: "medium".to_string(),
+                });
+                continue;
+            }
+        }
+
         let mut common = None;
         for (taken_position, taken_address) in taken_path.iter().enumerate() {
             if let Some(fallthrough_position) = fallthrough_path
@@ -1177,16 +1218,22 @@ fn render_high_level(function: &HighLevelFunction) -> String {
         output.push_str(&format!("loc_{:X}:\n", block.start));
         if let Some(region) = region_by_header.get(&block.start) {
             render_statements(&mut output, block, None, true, "    ");
-            output.push_str(&format!("    if ({}) {{\n", region.condition));
-            render_region_body(&mut output, &region.taken_blocks, region.join, function);
-            output.push_str("    } else {\n");
-            render_region_body(
-                &mut output,
-                &region.fallthrough_blocks,
-                region.join,
-                function,
-            );
-            output.push_str("    }\n");
+            if region.kind == "while" {
+                output.push_str(&format!("    while ({}) {{\n", region.condition));
+                render_region_body(&mut output, &region.taken_blocks, region.join, function);
+                output.push_str("    }\n");
+            } else {
+                output.push_str(&format!("    if ({}) {{\n", region.condition));
+                render_region_body(&mut output, &region.taken_blocks, region.join, function);
+                output.push_str("    } else {\n");
+                render_region_body(
+                    &mut output,
+                    &region.fallthrough_blocks,
+                    region.join,
+                    function,
+                );
+                output.push_str("    }\n");
+            }
             continue;
         }
         render_statements(&mut output, block, None, false, "    ");
@@ -1942,6 +1989,88 @@ mod tests {
         assert!(!function.pseudocode.contains("goto loc_1020"));
         assert!(!function.pseudocode.contains("loc_1010:"));
         assert!(!function.pseudocode.contains("loc_1005:"));
+    }
+
+    #[test]
+    fn simple_pretested_loop_is_recovered_as_a_while_region() {
+        let mut input = report();
+        let header = BasicBlock {
+            start: 0x2000,
+            end: 0x2002,
+            instructions: vec![
+                instruction(
+                    0x2000,
+                    "cmp",
+                    "eax, 10",
+                    FlowKind::Normal,
+                    None,
+                    &["eax"],
+                    &[],
+                ),
+                instruction(
+                    0x2001,
+                    "jl",
+                    "0x2010",
+                    FlowKind::ConditionalJump,
+                    Some(0x2010),
+                    &[],
+                    &[],
+                ),
+            ],
+            successors: vec![0x2010, 0x2020],
+        };
+        let body = BasicBlock {
+            start: 0x2010,
+            end: 0x2012,
+            instructions: vec![
+                instruction(
+                    0x2010,
+                    "add",
+                    "eax, 1",
+                    FlowKind::Normal,
+                    None,
+                    &["eax"],
+                    &["eax"],
+                ),
+                instruction(
+                    0x2011,
+                    "jmp",
+                    "0x2000",
+                    FlowKind::Jump,
+                    Some(0x2000),
+                    &[],
+                    &[],
+                ),
+            ],
+            successors: vec![0x2000],
+        };
+        let exit = BasicBlock {
+            start: 0x2020,
+            end: 0x2021,
+            instructions: vec![instruction(
+                0x2020,
+                "ret",
+                "",
+                FlowKind::Return,
+                None,
+                &["eax"],
+                &[],
+            )],
+            successors: Vec::new(),
+        };
+        input.functions[0].blocks = vec![header, body, exit];
+
+        let result = NativeDecompiler.decompile(&input, &DecompileHints::default());
+        let function = &result.functions[0];
+        let hlil = function.hlil.as_ref().unwrap();
+        assert_eq!(hlil.control_flow.len(), 1);
+        assert_eq!(hlil.control_flow[0].kind, "while");
+        assert_eq!(hlil.control_flow[0].header, 0x2000);
+        assert_eq!(hlil.control_flow[0].join, 0x2020);
+        assert!(function.pseudocode.contains("while ("));
+        assert!(function.pseudocode.contains("reg_rax = reg_rax + 1;"));
+        assert!(!function.pseudocode.contains("goto loc_2000"));
+        assert!(!function.pseudocode.contains("loc_2010:"));
     }
 
     #[test]
