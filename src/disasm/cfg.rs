@@ -1549,19 +1549,35 @@ fn build_function(
             match instruction.flow {
                 FlowKind::Call => {
                     if let Some(raw_target) = instruction.target {
-                        let symbol = symbols.iter().find(|symbol| {
+                        let possible_symbol = symbols.iter().find(|symbol| {
                             symbol.address == raw_target
                                 || symbol.address
-                                    == normalize_code_target(raw_target, current_architecture)
+                                    == normalize_code_target(raw_target, instruction_architecture)
+                                || (matches!(
+                                    instruction_architecture,
+                                    DisasmArchitecture::Arm | DisasmArchitecture::Thumb
+                                ) && symbol.address
+                                    == normalize_code_target(
+                                        raw_target,
+                                        match instruction_architecture {
+                                            DisasmArchitecture::Arm => DisasmArchitecture::Thumb,
+                                            DisasmArchitecture::Thumb => DisasmArchitecture::Arm,
+                                            _ => instruction_architecture,
+                                        },
+                                    ))
                         });
+                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
+                            resolve_target_architecture(
+                                &instruction,
+                                raw_target,
+                                instruction_architecture,
+                                possible_symbol.and_then(|symbol| symbol.architecture),
+                            )
+                        });
+                        let symbol = possible_symbol;
                         let target = symbol.map(|symbol| symbol.address).unwrap_or_else(|| {
-                            normalize_code_target(raw_target, current_architecture)
+                            normalize_code_target(raw_target, target_architecture)
                         });
-                        let target_architecture = resolve_target_architecture(
-                            raw_target,
-                            current_architecture,
-                            symbol.and_then(|symbol| symbol.architecture),
-                        );
                         instruction.target = Some(target);
                         result.cross_references.push(CrossReference {
                             from: address,
@@ -1622,7 +1638,7 @@ fn build_function(
                     if !schedule_mips_delay_slot(
                         &instruction,
                         &mut DelaySlotSchedule {
-                            architecture: current_architecture,
+                            architecture: instruction_architecture,
                             regions,
                             declared_end,
                             known_function_starts,
@@ -1632,20 +1648,30 @@ fn build_function(
                             fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
                         },
                     ) {
-                        schedule(
-                            next,
+                        ArchitectureSchedule {
                             regions,
                             declared_end,
                             known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            architecture_by_address: &mut architecture_by_address,
+                            diagnostics: &mut result.diagnostics,
+                        }
+                        .schedule(next, instruction_architecture);
                     }
                 }
                 FlowKind::ConditionalJump => {
                     if let Some(raw_target) = instruction.target {
-                        let target = normalize_code_target(raw_target, current_architecture);
+                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
+                            resolve_target_architecture(
+                                &instruction,
+                                raw_target,
+                                instruction_architecture,
+                                None,
+                            )
+                        });
+                        let target = normalize_code_target(raw_target, target_architecture);
                         instruction.target = Some(target);
                         result.cross_references.push(CrossReference {
                             from: address,
@@ -1658,15 +1684,17 @@ fn build_function(
                         } else {
                             format!("branch target -> 0x{target:X}")
                         });
-                        schedule(
-                            Some(target),
+                        ArchitectureSchedule {
                             regions,
                             declared_end,
                             known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            architecture_by_address: &mut architecture_by_address,
+                            diagnostics: &mut result.diagnostics,
+                        }
+                        .schedule(Some(target), target_architecture);
                     } else {
                         instruction.annotations.push(
                             "conditional branch target pending CFG constant propagation"
@@ -1695,7 +1723,7 @@ fn build_function(
                     } else if !schedule_mips_delay_slot(
                         &instruction,
                         &mut DelaySlotSchedule {
-                            architecture: current_architecture,
+                            architecture: instruction_architecture,
                             regions,
                             declared_end,
                             known_function_starts,
@@ -1705,34 +1733,46 @@ fn build_function(
                             fallthrough_by_slot: &mut mips_delay_slot_fallthrough,
                         },
                     ) {
-                        schedule(
-                            next,
+                        ArchitectureSchedule {
                             regions,
                             declared_end,
                             known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            architecture_by_address: &mut architecture_by_address,
+                            diagnostics: &mut result.diagnostics,
+                        }
+                        .schedule(next, instruction_architecture);
                     }
                     if is_mips_branch_likely(&instruction) {
                         // Classic MIPS32/64 instructions are 4 bytes wide. The
                         // not-taken branch-likely path annuls the slot entirely.
                         let annulled_fallthrough = next.and_then(|slot| slot.checked_add(4));
-                        schedule(
-                            annulled_fallthrough,
+                        ArchitectureSchedule {
                             regions,
                             declared_end,
                             known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            architecture_by_address: &mut architecture_by_address,
+                            diagnostics: &mut result.diagnostics,
+                        }
+                        .schedule(annulled_fallthrough, instruction_architecture);
                     }
                 }
                 FlowKind::Jump => {
                     if let Some(raw_target) = instruction.target {
-                        let target = normalize_code_target(raw_target, current_architecture);
+                        let target_architecture = inferred_target_architecture.unwrap_or_else(|| {
+                            resolve_target_architecture(
+                                &instruction,
+                                raw_target,
+                                instruction_architecture,
+                                None,
+                            )
+                        });
+                        let target = normalize_code_target(raw_target, target_architecture);
                         instruction.target = Some(target);
                         let is_tail_call =
                             target != seed.address && known_function_starts.contains(&target);
@@ -1765,15 +1805,17 @@ fn build_function(
                             } else {
                                 format!("jump target -> 0x{target:X}")
                             });
-                            schedule(
-                                Some(target),
+                            ArchitectureSchedule {
                                 regions,
                                 declared_end,
                                 known_function_starts,
-                                seed.address,
-                                &mut worklist,
-                                &mut scheduled,
-                            );
+                                current_function: seed.address,
+                                worklist: &mut worklist,
+                                scheduled: &mut scheduled,
+                                architecture_by_address: &mut architecture_by_address,
+                                diagnostics: &mut result.diagnostics,
+                            }
+                            .schedule(Some(target), target_architecture);
                         }
                     } else if let Some(import) = data_references.iter().find_map(|target| {
                         data_symbols.iter().find(|symbol| symbol.address == *target)
@@ -1796,7 +1838,7 @@ fn build_function(
                     schedule_mips_delay_slot(
                         &instruction,
                         &mut DelaySlotSchedule {
-                            architecture: current_architecture,
+                            architecture: instruction_architecture,
                             regions,
                             declared_end,
                             known_function_starts,
@@ -1809,22 +1851,24 @@ fn build_function(
                 }
                 FlowKind::Normal => {
                     if delay_slot_fallthrough != Some(false) {
-                        schedule(
-                            next,
+                        ArchitectureSchedule {
                             regions,
                             declared_end,
                             known_function_starts,
-                            seed.address,
-                            &mut worklist,
-                            &mut scheduled,
-                        );
+                            current_function: seed.address,
+                            worklist: &mut worklist,
+                            scheduled: &mut scheduled,
+                            architecture_by_address: &mut architecture_by_address,
+                            diagnostics: &mut result.diagnostics,
+                        }
+                        .schedule(next, instruction_architecture);
                     }
                 }
                 FlowKind::Return => {
                     schedule_mips_delay_slot(
                         &instruction,
                         &mut DelaySlotSchedule {
-                            architecture: current_architecture,
+                            architecture: instruction_architecture,
                             regions,
                             declared_end,
                             known_function_starts,
@@ -2203,7 +2247,7 @@ fn is_confident_indirect_call_target(
             || has_prologue_evidence(target, architecture, regions, endianness))
 }
 
-fn schedule(fn schedule(
+fn schedule(
     address: Option<u64>,
     regions: &[CodeRegion],
     declared_end: Option<u64>,
@@ -2916,12 +2960,16 @@ mod tests {
             normalize_code_target(0x1235, DisasmArchitecture::Aarch64),
             0x1235
         );
+        let mut bx = instruction(0x7000, FlowKind::Jump, None);
+        bx.mnemonic = "bx".to_string();
+        bx.operands = "r3".to_string();
         assert_eq!(
-            resolve_target_architecture(0x7001, DisasmArchitecture::Arm, None),
+            resolve_target_architecture(&bx, 0x7001, DisasmArchitecture::Arm, None),
             DisasmArchitecture::Thumb
         );
         assert_eq!(
             resolve_target_architecture(
+                &bx,
                 0x7001,
                 DisasmArchitecture::Arm,
                 Some(DisasmArchitecture::Arm)
@@ -2929,8 +2977,22 @@ mod tests {
             DisasmArchitecture::Arm
         );
         assert_eq!(
-            resolve_target_architecture(0x7000, DisasmArchitecture::Arm, None),
+            resolve_target_architecture(&bx, 0x7000, DisasmArchitecture::Thumb, None),
             DisasmArchitecture::Arm
+        );
+        let mut blx = bx.clone();
+        blx.mnemonic = "blx".to_string();
+        blx.operands = "0x7000".to_string();
+        assert_eq!(
+            resolve_target_architecture(&blx, 0x7000, DisasmArchitecture::Arm, None),
+            DisasmArchitecture::Thumb
+        );
+        let mut branch = bx.clone();
+        branch.mnemonic = "b".to_string();
+        branch.operands = "0x7000".to_string();
+        assert_eq!(
+            resolve_target_architecture(&branch, 0x7000, DisasmArchitecture::Thumb, None),
+            DisasmArchitecture::Thumb
         );
     }
 
