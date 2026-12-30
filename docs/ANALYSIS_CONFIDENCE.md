@@ -21,7 +21,7 @@ The top-level disassembly JSON adds \`analysis_confidence\`. It includes:
 - \`functions\`: one finding per recovered function, including score, level, observed/invalid instruction counts, observed incoming call-site count, independently corroborating call-site count, observed caller count, independently anchored caller count, declared-size agreement, and evidence.
 - \`references\`: one finding per resolved xref plus explicit unknown records for unresolved control-flow and memory targets.
 
-Call-graph function nodes use the same D6 function-boundary score and level. The old D3 source-only value is now labelled \`discovery_origin_prior\` / \`discovery_origin_prior_score\`; it is provenance metadata, not the authoritative confidence result.
+Call-graph function nodes use the same D6 function-boundary score and level. The D3 source-only value is labelled `discovery_origin_prior` / `discovery_origin_prior_score`; it is provenance metadata, not the authoritative confidence result. The legacy per-function JSON keys `confidence` / `confidence_score` remain as deprecated compatibility aliases for those same D3 priors. New consumers should use `analysis_confidence.functions[]` for D6.
 
 ## Confidence levels
 
