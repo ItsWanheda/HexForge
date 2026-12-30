@@ -152,3 +152,15 @@ The overlap scan caps recorded examples and stops after its bounded evidence bud
 - Extends the native fixture with an exported string marker and an indirect global-pointer data read. Existing function-pointer callback, global data, and control-flow patterns remain in place. Generated binaries are statically inspected and never executed.
 - Compares aggregate reference counts and category distributions against each compiler's O0 baseline. Optimization-driven reference changes are observations, not automatic correctness failures.
 - **Evidence boundary:** no independent reference target labels are attached to the fixture, and the 15 D9.6 unit tests/compiler matrix have not been executed in this pass. The checks establish report integrity and cross-layer agreement, not complete reference precision/recall or semantic target correctness.
+
+
+### D9.7 — cross-layer consistency (implemented; execution evidence pending)
+- Added a versioned compiler-matrix check that reconciles CFG, data-flow, xref, call-graph, D6 confidence, and D7 validation inventories.
+- Checks nested CFG/function/block/instruction counts; data-flow function coverage and instruction-site ownership for definitions, constants, memory accesses, stack variables, return values, and call arguments.
+- Checks xref source and node ownership against CFG-derived instruction ownership, xref kind against decoded flow, recovered function targets, and direct decoded call/branch targets against typed xrefs.
+- Re-derives call-graph edges and call-site inventories from D4 xrefs/function relationships, verifies node kinds and fan-in/out, checks unresolved calls, and recomputes roots, leaves, entry-point reachability, SCC membership, recursion, and component metadata.
+- Reconciles call-graph function-node scores/levels and edge minimum-site confidence against D6. Reconciles D7 checked counts, finding severities, consistency flag, and truncation state.
+- Preserves D7 warnings separately from errors. If xrefs or call graph are explicitly truncated, missing derived links are measured as coverage gaps instead of guessed or automatically classified as contradictions.
+- Adds 15 targeted D9.7 regression cases for consistent layers, missing/incorrect edges and sites, confidence mismatch, data-flow site ownership, D7 summary/warnings, SCCs, unresolved calls, direct-transfer xrefs, truncation, and reachability.
+- Adds O0 comparison deltas for direct-transfer/xref correspondence, call-graph topology/recursion/reachability, unresolved calls, missing call sites, and D7 findings/errors/warnings.
+- **Evidence boundary:** these checks establish serialized cross-layer agreement, not source-level semantic correctness or whole-program completeness. The D9.7 tests and compiler/optimization matrix have not been executed in this implementation pass.
