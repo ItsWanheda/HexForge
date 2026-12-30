@@ -60,13 +60,14 @@ Each compiler/optimization result records:
 - Import, string, symbol, code-address, data-address, and unknown-target counts.
 - Resolved/unresolved memory access counts, symbol-resolved memory accesses, operation distributions, unresolved-memory evidence, and unresolved control-flow kinds.
 - D6 resolved-reference count, confidence-level distribution, mean score across resolved findings, and truncation state.
+- Decoded-control-flow versus constant-propagation provenance counts for resolved control-flow references, plus decoded-memory and data-flow-resolved reference counts.
 - Cross-reference truncation, data-flow truncation, upstream analysis-limit state, and resolved memory accesses whose corresponding edge is absent from a truncated xref report.
 
 A destination classified as unknown can still be a resolved address edge: the destination is known, while its semantic identity is not. Conversely, an unresolved record does not acquire a target or score merely because the source instruction has a recognizable mnemonic.
 
 ## Compiler and optimization comparison
 
-Every successful O0/O1/O2/O3/Os/Oz profile (and optional LTO profile) is compared with that compiler's O0 result. The report records deltas for resolved references, function relationships/sites, constant uses, shared-data references, imports, strings, symbols, unknown targets, data references, unresolved control-flow and memory targets, and D6 mean reference score. It also records category-distribution deltas for edge kinds, target kinds, node kinds, and evidence provenance.
+Every successful O0/O1/O2/O3/Os/Oz profile (and optional LTO profile) is compared with that compiler's O0 result. The report records deltas for resolved references, function relationships/sites, constant uses, shared-data references, imports, strings, symbols, unknown targets, data references, decoded-control-flow versus constant-propagation control-flow evidence, decoded-memory and data-flow-resolved references, missing data-edge correspondence in truncated graphs, unresolved control-flow and memory targets, and D6 mean reference score. It also records category-distribution deltas for edge kinds, target kinds, node kinds, and evidence provenance.
 
 These are aggregate observations. Inlining, constant folding, load elimination, relocation changes, identical-code folding, linker behavior, symbol stripping, and LTO can legitimately change the reference inventory. Function or reference identities are not paired across compiler profiles without an independent mapping.
 
@@ -107,4 +108,4 @@ Repeat --compiler for additional locally available compilers. Use --include-lto 
 
 ## Execution status
 
-D9.6 implementation, documentation, fixture expansion, and regression cases have been added to the feature branch. The targeted unit tests and compiler/optimization matrix have **not** been executed in this implementation pass. No compiler or optimization profile is newly claimed as empirically validated.
+D9.6 implementation, documentation, fixture expansion, and 14 regression cases have been added to the feature branch. The targeted unit tests and compiler/optimization matrix have **not** been executed in this implementation pass. No compiler or optimization profile is newly claimed as empirically validated.
