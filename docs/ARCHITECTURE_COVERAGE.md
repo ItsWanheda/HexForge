@@ -65,3 +65,32 @@ Do not promote a mode from “initializes” to “validated” based only on su
 ## D9.1 result
 
 D9.1 adds an exhaustive decoder-construction regression test for every declared architecture mode and both endian settings, and records the existing compiler-fixture baseline and gaps. No claim is made that D9.1 completes semantic validation across every architecture. The next step is D9.2, compiler diversity, while retaining this inventory as the baseline for later optimization and semantic reliability measurements.
+
+
+## D9.2 — compiler diversity harness
+
+`tests/validate_compiler_diversity.py` builds the same native C fixture independently with each selected compiler and statically validates each resulting executable through HexForge. It supports the MSVC and clang-cl command-line styles as well as GCC/Clang-compatible drivers, including MinGW-w64 when its compiler is available or explicitly supplied.
+
+Example:
+
+```bash
+python tests/validate_compiler_diversity.py --compiler gcc --compiler clang
+```
+
+On a Visual Studio developer command prompt:
+
+```powershell
+python tests/validate_compiler_diversity.py --compiler cl
+```
+
+To retain generated binaries and the machine-readable report:
+
+```bash
+python tests/validate_compiler_diversity.py --output-dir artifacts/compiler-matrix
+```
+
+The report records compiler identity/version, target triple when exposed by the driver, exact build command, source and binary SHA-256, detected format/architecture, function and instruction counts, and D7 validation summary. Each compiler output is evaluated independently. Different compiler-generated layouts and instruction counts are expected and are recorded rather than compared as if compiler output had to be byte-identical.
+
+The harness never launches the generated fixture. It invokes only the compiler and HexForge's static structure/disassembly commands. It returns a non-zero status if any selected compiler fails to build or its output fails static validation.
+
+**Scope boundary:** this harness validates compiler diversity for the host target selected by each compiler driver. It does not itself configure cross-compilation sysroots, SDKs, ABIs, or target-specific linker environments. Those require explicit compiler/toolchain configuration and are tracked separately from host compiler diversity. A compiler is only counted as validated when its generated binary passes the structural, disassembly, and D7 checks.
