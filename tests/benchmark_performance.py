@@ -73,6 +73,39 @@ def memory_sampler(process: subprocess.Popen[Any]) -> tuple[Any, str]:
         return None, "unavailable: process exited before sampling"
 
 
+def json_shape_metrics(output: str) -> dict[str, Any] | None:
+    try:
+        document = json.loads(output)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    functions = document.get("functions")
+    xrefs = document.get("cross_reference_analysis")
+    call_graph = document.get("call_graph")
+    blocks = sum(
+        len(function.get("blocks", []))
+        for function in functions
+        if isinstance(function, dict) and isinstance(function.get("blocks"), list)
+    ) if isinstance(functions, list) else None
+    instructions = sum(
+        len(block.get("instructions", []))
+        for function in functions if isinstance(function, dict)
+        for block in function.get("blocks", [])
+        if isinstance(function.get("blocks"), list) and isinstance(block, dict)
+        and isinstance(block.get("instructions"), list)
+    ) if isinstance(functions, list) else None
+    return {
+        "function_count": document.get("function_count", len(functions) if isinstance(functions, list) else None),
+        "block_count": document.get("block_count", blocks),
+        "instruction_count": document.get("instruction_count", instructions),
+        "xref_node_count": xrefs.get("node_count") if isinstance(xrefs, dict) else None,
+        "xref_edge_count": xrefs.get("edge_count") if isinstance(xrefs, dict) else None,
+        "call_graph_node_count": call_graph.get("node_count") if isinstance(call_graph, dict) else None,
+        "call_graph_edge_count": call_graph.get("edge_count") if isinstance(call_graph, dict) else None,
+    }
+
+
 def run_once(command: list[str], timeout: float, sample_memory: bool) -> dict[str, Any]:
     started = time.perf_counter()
     with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
@@ -113,6 +146,7 @@ def run_once(command: list[str], timeout: float, sample_memory: bool) -> dict[st
             "elapsed_seconds": elapsed,
             "stdout_tail": stdout[-2000:],
             "stderr_tail": stderr[-2000:],
+            "analysis_shape": json_shape_metrics(stdout),
             "peak_rss_bytes": peak_rss,
             "memory_measurement": memory_method,
         }
