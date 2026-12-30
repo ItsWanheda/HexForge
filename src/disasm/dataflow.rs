@@ -520,6 +520,24 @@ fn analyze_function(
                     }
                 }
             }
+            if let Some(operation) = implicit_stack_operation(instruction, function.architecture) {
+                if *memory_budget == 0 {
+                    *truncated = true;
+                    break;
+                }
+                memory_accesses.push(MemoryAccess {
+                    function_address: function.address,
+                    instruction_address: instruction.address,
+                    operation: operation.to_string(),
+                    region: "implicit-stack".to_string(),
+                    base_register: Some(stack_pointer_register(function.architecture).to_string()),
+                    relative_offset: None,
+                    target: None,
+                    symbol: None,
+                    evidence: "implicit stack effect inferred from instruction semantics".to_string(),
+                });
+                *memory_budget = memory_budget.saturating_sub(1);
+            }
         }
     }
 
@@ -933,8 +951,45 @@ fn parse_signed_integer(value: &str) -> Option<i64> {
     Some(if negative { -parsed } else { parsed })
 }
 
+fn implicit_stack_operation(
+    instruction: &Instruction,
+    architecture: DisasmArchitecture,
+) -> Option<&'static str> {
+    if !matches!(
+        architecture,
+        DisasmArchitecture::X86_16 | DisasmArchitecture::X86_32 | DisasmArchitecture::X86_64
+    ) {
+        return None;
+    }
+    let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    match mnemonic.as_str() {
+        "push" | "pushf" | "pushfd" | "pushfq" | "pushad" | "pusha" | "call" | "lcall" => {
+            Some("write")
+        }
+        "pop" | "popf" | "popfd" | "popfq" | "popad" | "popa" | "ret" | "retf" | "lret" => {
+            Some("read")
+        }
+        _ => None,
+    }
+}
+
+fn stack_pointer_register(architecture: DisasmArchitecture) -> &'static str {
+    match architecture {
+        DisasmArchitecture::X86_16 => "sp",
+        DisasmArchitecture::X86_32 => "esp",
+        DisasmArchitecture::X86_64 => "rsp",
+        _ => "sp",
+    }
+}
+
 fn memory_operation(instruction: &Instruction, operand_index: usize) -> &'static str {
     let mnemonic = instruction.mnemonic.to_ascii_lowercase();
+    if matches!(
+        mnemonic.as_str(),
+        "cmp" | "test" | "bt" | "btc" | "btr" | "bts" | "prefetch" | "prefetchnta"
+    ) {
+        return "read";
+    }
     if matches!(mnemonic.as_str(), "lea" | "adr" | "adrp") {
         return "address-only";
     }
@@ -1644,6 +1699,68 @@ mod tests {
             flow.functions[0].memory_accesses[0].operation,
             "address-only"
         );
+    }
+
+
+    #[test]
+    fn x86_implicit_stack_effects_are_reported_for_push_call_and_return() {
+        let push = instruction(0xE000, "push", "rax", &["rax"], &[], FlowKind::Normal);
+        let call = instruction(0xE001, "call", "rax", &["rax"], &[], FlowKind::Call);
+        let ret = instruction(0xE002, "ret", "", &[], &[], FlowKind::Return);
+        let function = function(
+            0xE000,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xE000,
+                end: 0xE003,
+                instructions: vec![push, call, ret],
+                successors: Vec::new(),
+            }],
+        );
+        let flow = analyze(&report(vec![function], Vec::new()));
+        let accesses = &flow.functions[0].memory_accesses;
+        assert!(accesses.iter().any(|access| {
+            access.instruction_address == 0xE000
+                && access.region == "implicit-stack"
+                && access.operation == "write"
+                && access.base_register.as_deref() == Some("rsp")
+        }));
+        assert!(accesses.iter().any(|access| {
+            access.instruction_address == 0xE001
+                && access.region == "implicit-stack"
+                && access.operation == "write"
+        }));
+        assert!(accesses.iter().any(|access| {
+            access.instruction_address == 0xE002
+                && access.region == "implicit-stack"
+                && access.operation == "read"
+        }));
+    }
+
+    #[test]
+    fn compare_memory_operands_are_reads_not_writes() {
+        let compare = instruction(
+            0xE100,
+            "cmp",
+            "qword ptr [rbp - 8], rax",
+            &["rbp", "rax"],
+            &[],
+            FlowKind::Normal,
+        );
+        let function = function(
+            0xE100,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xE100,
+                end: 0xE101,
+                instructions: vec![compare],
+                successors: Vec::new(),
+            }],
+        );
+        let flow = analyze(&report(vec![function], Vec::new()));
+        let slot = &flow.functions[0].stack_variables[0];
+        assert_eq!(slot.read_count, 1);
+        assert_eq!(slot.write_count, 0);
     }
 
     #[test]
