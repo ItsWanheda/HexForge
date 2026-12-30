@@ -442,6 +442,13 @@ fn analyze_function(
         }
     }
 
+    let resolved_data_sources = cross_references
+        .iter()
+        .filter(|reference| {
+            reference.kind == XrefKind::Data && instructions.contains_key(&reference.from)
+        })
+        .map(|reference| reference.from)
+        .collect::<HashSet<_>>();
     let mut memory_accesses = Vec::new();
     let mut stack_variables = BTreeMap::<(String, i64), StackVariableAccumulator>::new();
     for block in &function.blocks {
@@ -461,33 +468,37 @@ fn analyze_function(
                         function_address: function.address,
                         instruction_address: instruction.address,
                         operation: operation.to_string(),
-                        region: "stack-relative".to_string(),
+                        region: if operation == "address-only" {
+                            "address-computation".to_string()
+                        } else {
+                            "stack-relative".to_string()
+                        },
                         base_register: Some(base.clone()),
                         relative_offset: parsed.displacement,
                         target: None,
                         symbol: None,
                         evidence: "decoded stack-relative memory operand".to_string(),
                     });
-                    if let Some(offset) = parsed.displacement {
-                        let accumulator = stack_variables
-                            .entry((base, offset))
-                            .or_default();
-                        match operation {
-                            "read" => accumulator.read_count += 1,
-                            "write" => accumulator.write_count += 1,
-                            "read_write" => {
-                                accumulator.read_count += 1;
-                                accumulator.write_count += 1;
+                    if operation != "address-only" {
+                        if let Some(offset) = parsed.displacement {
+                            let accumulator = stack_variables
+                                .entry((base, offset))
+                                .or_default();
+                            match operation {
+                                "read" => accumulator.read_count += 1,
+                                "write" => accumulator.write_count += 1,
+                                "read_write" => {
+                                    accumulator.read_count += 1;
+                                    accumulator.write_count += 1;
+                                }
+                                _ => {}
                             }
-                            _ => {}
+                            accumulator.access_sites.insert(instruction.address);
                         }
-                        accumulator.access_sites.insert(instruction.address);
                     }
                     *memory_budget = memory_budget.saturating_sub(1);
                 } else {
-                    let has_resolved_xref = cross_references.iter().any(|reference| {
-                        reference.from == instruction.address && reference.kind == XrefKind::Data
-                    });
+                    let has_resolved_xref = resolved_data_sources.contains(&instruction.address);
                     if !has_resolved_xref {
                         if *memory_budget == 0 {
                             *truncated = true;
@@ -1492,6 +1503,52 @@ mod tests {
         assert!(!flow.functions[0].register_dependencies.iter().any(|edge| {
             edge.definition == 0x7000 && edge.use_site == 0x7002 && edge.register == "rax"
         }));
+    }
+
+
+    #[test]
+    fn caller_register_definitions_are_linked_to_known_callee_arguments() {
+        let argument_value = instruction(
+            0xA000,
+            "mov",
+            "rdi, 0x55",
+            &[],
+            &["rdi"],
+            FlowKind::Normal,
+        );
+        let call = instruction(0xA001, "call", "0xB000", &["rdi"], &[], FlowKind::Call);
+        let function = function(
+            0xA000,
+            DisasmArchitecture::X86_64,
+            vec![BasicBlock {
+                start: 0xA000,
+                end: 0xA002,
+                instructions: vec![argument_value, call],
+                successors: Vec::new(),
+            }],
+        );
+        let xref = CrossReference {
+            from: 0xA001,
+            to: 0xB000,
+            kind: XrefKind::Call,
+            target_name: Some("callee".to_string()),
+        };
+        let mut input = report(vec![function], vec![xref]);
+        input.format = "ELF".to_string();
+
+        let flow = analyze(&input);
+        let arguments = &flow.functions[0].call_argument_flows;
+        assert!(arguments.iter().any(|argument| {
+            argument.call_site == 0xA001
+                && argument.callee_function == 0xB000
+                && argument.argument_register == "rdi"
+                && argument.definition_sites == vec![0xA000]
+        }));
+    }
+
+    #[test]
+    fn raw_x86_64_does_not_assume_a_platform_calling_convention() {
+        assert!(super::abi_argument_registers(DisasmArchitecture::X86_64, "raw").is_empty());
     }
 
     #[test]
